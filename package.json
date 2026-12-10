@@ -47,6 +47,7 @@
     "@types/yauzl": "3.4.0",
     "@types/yazl": "3.3.1",
     "@vitejs/plugin-react": "6.3.0",
+    "happy-dom": "21.0.4",
     "maplibre-gl": "6.21.0",
     "nitro": "3.0.261103-rc",
     "oxfmt": "0.82.0",

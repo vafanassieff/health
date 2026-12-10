@@ -1,13 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig.json",
-  "include": [
-    "src/**/*",
-    "test/**/*",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "drizzle.config.ts",
-    "drizzle.auth.config.ts"
-  ],
+  "include": ["src/**/*", "test/**/*", "vite.config.ts", "vitest.config.ts"],
   "exclude": ["node_modules", ".output", "data"],
   "compilerOptions": {
     "esModuleInterop": true,
@@ -21,6 +14,7 @@
     "forceConsistentCasingInFileNames": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "alwaysStrict": true,
     "noImplicitReturns": false,
     "noUncheckedIndexedAccess": true,

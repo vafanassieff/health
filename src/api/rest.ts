@@ -4,18 +4,18 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { publicOrigin } from '../server/request.ts'
 import { Settings } from '../settings.ts'
 
-import { callJson, refusalOf, type Tool } from './tool.ts'
+import { refusalOf, type Tool } from './tool.ts'
 
 // The public tools as REST operations under /api, with their OpenAPI document at
 // /api/openapi.json. A GET or a DELETE takes its input from the path and the query, a POST from
-// the path and its JSON body. The surrounding router authenticates the request (see
+// the path and its JSON body (a DELETE may send one too). The surrounding router authenticates the request (see
 // server/gate.ts).
 
 export const API_VERSION = '2.0.0'
 
 type JsonSchema = { readonly [key: string]: unknown }
 
-const schemaOf = (tool: Tool<any>): JsonSchema => {
+const schemaOf = (tool: Tool<unknown>): JsonSchema => {
   if (tool.input === undefined) return { type: 'object', properties: {} }
   const document = Schema.toJsonSchemaDocument(tool.input)
   return Object.keys(document.definitions).length === 0
@@ -23,11 +23,23 @@ const schemaOf = (tool: Tool<any>): JsonSchema => {
     : { ...document.schema, $defs: document.definitions }
 }
 
-const propertiesOf = (schema: JsonSchema): Record<string, JsonSchema> =>
-  Predicate.isObject(schema['properties']) ? (schema['properties'] as never) : {}
+const isSchema = (value: unknown): value is JsonSchema => Predicate.isObject(value)
 
-const requiredOf = (schema: JsonSchema): ReadonlyArray<string> =>
-  Array.isArray(schema['required']) ? schema['required'] : []
+const strings = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+
+const propertiesOf = (schema: JsonSchema): Record<string, JsonSchema> => {
+  const properties = schema['properties']
+  return isSchema(properties)
+    ? Object.fromEntries(
+        Object.entries(properties).flatMap(([key, value]) =>
+          isSchema(value) ? [[key, value]] : []
+        )
+      )
+    : {}
+}
+
+const requiredOf = (schema: JsonSchema) => strings(schema['required'])
 
 // The keys of the path: /races/{id} has `id`
 const pathKeys = (path: string) => [...path.matchAll(/\{(\w+)\}/gu)].map((match) => match[1] ?? '')
@@ -36,9 +48,11 @@ const pathKeys = (path: string) => [...path.matchAll(/\{(\w+)\}/gu)].map((match)
 const typesOf = (schema: JsonSchema): ReadonlyArray<string> => {
   const own = schema['type']
   const members = [schema['anyOf'], schema['oneOf']].flatMap((list) =>
-    Array.isArray(list) ? list.flatMap((member: JsonSchema) => typesOf(member)) : []
+    Array.isArray(list)
+      ? list.flatMap((member: unknown) => (isSchema(member) ? typesOf(member) : []))
+      : []
   )
-  return [...(typeof own === 'string' ? [own] : Array.isArray(own) ? own : []), ...members]
+  return [...(typeof own === 'string' ? [own] : strings(own)), ...members]
 }
 
 // A value of the path or the query (text) as the JSON its schema expects: a number, a boolean,
@@ -48,7 +62,7 @@ const coerce = (value: string | ReadonlyArray<string>, schema: JsonSchema | unde
   if (schema === undefined) return value
   const types = typesOf(schema)
   if (types.includes('array')) {
-    const items = Predicate.isObject(schema['items']) ? (schema['items'] as JsonSchema) : undefined
+    const items = isSchema(schema['items']) ? schema['items'] : undefined
     return (typeof value === 'string' ? [value] : value).map((item) => coerce(item, items))
   }
   const text = typeof value === 'string' ? value : (value.at(-1) ?? '')
@@ -60,7 +74,7 @@ const coerce = (value: string | ReadonlyArray<string>, schema: JsonSchema | unde
   if (types.includes('null') && text === 'null') return null
   if (types.includes('object') && !types.includes('string')) {
     try {
-      return JSON.parse(text)
+      return JSON.parse(text) as unknown
     } catch {
       return text
     }
@@ -88,16 +102,14 @@ const refused = (status: number, message: string) =>
     { status }
   )
 
-// A POST's JSON body: an object, or nothing
+// A request's JSON body: an object, or nothing
 const bodyOf = (request: HttpServerRequest.HttpServerRequest) =>
   request.text.pipe(
     Effect.map((text): Record<string, unknown> | undefined => {
       if (text.trim() === '') return {}
       try {
         const body: unknown = JSON.parse(text)
-        return Predicate.isObject(body) && !Array.isArray(body)
-          ? (body as Record<string, unknown>)
-          : undefined
+        return Predicate.isObject(body) && !Array.isArray(body) ? { ...body } : undefined
       } catch {
         return undefined
       }
@@ -105,7 +117,7 @@ const bodyOf = (request: HttpServerRequest.HttpServerRequest) =>
     Effect.orElseSucceed(() => undefined)
   )
 
-const operationOf = (tool: Tool<any>, schema: JsonSchema) => {
+const operationOf = (tool: Tool<unknown>, schema: JsonSchema) => {
   const { spec } = tool
   const inPath = pathKeys(spec.path)
   const properties = propertiesOf(schema)
@@ -153,7 +165,7 @@ const operationOf = (tool: Tool<any>, schema: JsonSchema) => {
 }
 
 // The OpenAPI 3.1 document of the tools given
-export const openApi = (tools: ReadonlyArray<Tool<any>>, origin: string) => {
+export const openApi = (tools: ReadonlyArray<Tool<unknown>>, origin: string) => {
   const paths: Record<string, Record<string, unknown>> = {}
   for (const tool of tools) {
     const path = (paths[tool.spec.path] ??= {})
@@ -201,13 +213,15 @@ export const layer = <R>(tools: ReadonlyArray<Tool<R>>) =>
             if (!(yield* on(tool))) return refused(404, 'Not found')
             const params = yield* HttpRouter.params
             const search = yield* HttpServerRequest.ParsedSearchParams
-            const body = tool.spec.method === 'POST' ? yield* bodyOf(request) : {}
+            const body = tool.spec.method === 'GET' ? {} : yield* bodyOf(request)
             if (body === undefined) return refused(400, 'The body is not a JSON object')
-            const exit = yield* callJson(tool, {
-              ...coerced(search, properties),
-              ...body,
-              ...coerced(params, properties),
-            }).pipe(Effect.provideContext(context), Effect.exit)
+            const exit = yield* tool
+              .call({
+                ...coerced(search, properties),
+                ...body,
+                ...coerced(params, properties),
+              })
+              .pipe(Effect.provideContext(context), Effect.exit)
             if (Exit.isSuccess(exit)) return HttpServerResponse.jsonUnsafe(exit.value ?? null)
             const refusal = yield* refusalOf(exit.cause)
             return refused(refusal.status, refusal.message)

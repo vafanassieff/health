@@ -47,7 +47,8 @@ const OAUTH_OPEN: ReadonlySet<string> = new Set([
 
 // What a browser fetches before any login: the built scripts, the themes and their fonts, the
 // icons and the manifest
-const OPEN = /^\/(?:assets|themes|fonts)\/|^\/(?:favicon\.ico|manifest\.json|[\w-]+\.(?:png|svg))$/u
+const OPEN =
+  /^\/(?:assets|themes|fonts|models)\/|^\/(?:favicon\.ico|manifest\.webmanifest|[\w-]+\.(?:png|svg))$/u
 
 // A state-changing request from another site (CSRF): browsers say where it comes from with
 // Sec-Fetch-Site, older ones with Origin. Without either, not a browser: it needs the cookie.

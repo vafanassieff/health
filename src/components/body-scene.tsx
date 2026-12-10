@@ -52,7 +52,7 @@ export interface SceneProps {
   // Each structure's highest pain over the period
   readonly heat: ReadonlyMap<string, number>
   // What a strength session works (the Renfo page), under the pains
-  readonly worked?: ReadonlyMap<string, 'primary' | 'secondary'>
+  readonly worked?: ReadonlyMap<string, 'primary' | 'secondary'> | undefined
   readonly onHover: (id: string | null) => void
   readonly onPick: (id: string, point: BodyPoint) => void
   readonly onPin: (time: string) => void

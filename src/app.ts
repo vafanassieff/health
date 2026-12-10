@@ -19,6 +19,7 @@ import { Areas } from './races/areas.ts'
 import { Races } from './races/races.ts'
 import { Terrain } from './races/terrain.ts'
 import { Reader } from './reader.ts'
+import { Settings } from './settings.ts'
 import { Stats } from './stats.ts'
 import { DemoMedia } from './strength/demo-media.ts'
 import { Logbook } from './strength/logbook.ts'
@@ -72,6 +73,8 @@ export const Services = Layer.mergeAll(
   Races.layer.pipe(Layer.provideMerge(Areas.layer), Layer.provideMerge(Terrain.layer)),
   Auth.layer,
   OAuth.layer,
+  // The theme and the optional features
+  Settings.layer,
   // The exercises' animations, fetched from Garmin's catalog once and kept in data/demos
   DemoMedia.layer
 ).pipe(
@@ -88,6 +91,6 @@ export const Services = Layer.mergeAll(
 // The server's layer, on Node
 export const App = Services.pipe(Layer.provideMerge(Platform))
 
-// The background jobs: the Garmin and Withings syncs every 3 hours (each ingests what it wrote),
+// The background jobs: the Garmin and Withings syncs every hour (each ingests what it wrote),
 // and the ingest of data/ every 5 minutes for what lands there otherwise (an export's backfill)
 export const Jobs = Layer.mergeAll(GarminSync.scheduler, WithingsSync.scheduler, Ingest.scheduler)

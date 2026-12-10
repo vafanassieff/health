@@ -3,7 +3,7 @@ import { McpProtocol, McpSchema, McpServer } from 'effect/ai'
 
 import { Settings } from '../settings.ts'
 
-import { callJson, refusalOf, type Tool } from './tool.ts'
+import { refusalOf, type Tool } from './tool.ts'
 
 // The MCP (streamable HTTP, at /mcp): the public tools, each with its input's JSON Schema. The
 // tools of an optional part of the app that is off (see features.ts) are neither listed nor
@@ -12,7 +12,7 @@ import { callJson, refusalOf, type Tool } from './tool.ts'
 export const MCP_VERSION = '2.0.0'
 
 // MCP wants an object at the root
-const inputSchema = (tool: Tool<any>) => {
+const inputSchema = (tool: Tool<unknown>) => {
   if (tool.input === undefined) return { type: 'object', properties: {} }
   const document = Schema.toJsonSchemaDocument(tool.input)
   return Object.keys(document.definitions).length === 0
@@ -20,7 +20,7 @@ const inputSchema = (tool: Tool<any>) => {
     : { ...document.schema, $defs: document.definitions }
 }
 
-const describe = (tool: Tool<any>) =>
+const describe = (tool: Tool<unknown>) =>
   new McpSchema.Tool({
     name: tool.spec.name,
     title: tool.spec.title,
@@ -61,10 +61,7 @@ export const registrations = <R>(tools: ReadonlyArray<Tool<R>>) =>
             if (tool === undefined || !(yield* on(tool))) {
               return yield* new Cause.NoSuchElementError(`Unknown tool: ${name}`)
             }
-            const exit = yield* callJson(tool, payload).pipe(
-              Effect.provideContext(context),
-              Effect.exit
-            )
+            const exit = yield* tool.call(payload).pipe(Effect.provideContext(context), Effect.exit)
             if (Exit.isSuccess(exit)) return text(exit.value ?? null)
             const refusal = yield* refusalOf(exit.cause)
             return text(refusal.message, true)

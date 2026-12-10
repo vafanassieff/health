@@ -42,24 +42,23 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {
 }) {}
 
 // The input's schema: a struct, so /api can tell its path and query keys apart
-export type InputSchema = Schema.Codec<any, any, never, never> & {
-  readonly fields?: Schema.Struct.Fields
-}
+export type InputSchema = Schema.Decoder<unknown>
 
-export interface Tool<R = never> {
+export interface Tool<out R = never> {
   readonly spec: ToolSpec
-  readonly input: InputSchema | undefined
-  // The handler on a decoded input
-  readonly handle: (input: any) => Effect.Effect<unknown, unknown, R>
+  // The input's schema, for its JSON Schema
+  readonly input: Schema.Top | undefined
+  // The input as JSON clients send it (the MCP's arguments, a POST's body), decoded and handled
+  readonly call: (input: unknown) => Effect.Effect<unknown, unknown, R>
 }
 
 // A tool with an input: its handler gets the decoded value
-export function tool<S extends InputSchema, X extends Effect.Effect<unknown, unknown, any>>(
+export function tool<S extends InputSchema, X extends Effect.Effect<unknown, unknown, unknown>>(
   spec: ToolSpec,
   options: { readonly input: S; readonly handler: (input: S['Type']) => X }
 ): Tool<Effect.Services<X>>
 // A tool without input
-export function tool<X extends Effect.Effect<unknown, unknown, any>>(
+export function tool<X extends Effect.Effect<unknown, unknown, unknown>>(
   spec: ToolSpec,
   options: { readonly handler: () => X }
 ): Tool<Effect.Services<X>>
@@ -67,10 +66,21 @@ export function tool(
   spec: ToolSpec,
   options: {
     readonly input?: InputSchema
-    readonly handler: (input: any) => Effect.Effect<unknown, unknown, any>
+    readonly handler: (input: never) => Effect.Effect<unknown, unknown, unknown>
   }
-): Tool<any> {
-  return { spec, input: options.input, handle: options.handler }
+): Tool<unknown> {
+  const { handler, input } = options
+  if (input === undefined) return { spec, input, call: () => handler(undefined as never) }
+  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(input))
+  return {
+    spec,
+    input,
+    call: (given) =>
+      decode(given ?? {}).pipe(
+        Effect.mapError((error) => new BadRequest({ message: error.message })),
+        Effect.flatMap((decoded) => handler(decoded as never))
+      ),
+  }
 }
 
 // The services a list of tools needs
@@ -104,12 +114,3 @@ export const refusalOf = (cause: Cause.Cause<unknown>): Effect.Effect<Refusal> =
     message: 'The server could not answer.',
   })
 }
-
-// The input as JSON clients send it (the MCP's arguments, a POST's body), decoded and handled
-export const callJson = <R>(self: Tool<R>, input: unknown): Effect.Effect<unknown, unknown, R> =>
-  self.input === undefined
-    ? self.handle(undefined)
-    : Schema.decodeUnknownEffect(Schema.toCodecJson(self.input))(input ?? {}).pipe(
-        Effect.mapError((error) => new BadRequest({ message: error.message })),
-        Effect.flatMap(self.handle)
-      )

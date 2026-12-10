@@ -234,7 +234,7 @@ function BucketTable({
   readonly rows: ReadonlyArray<BedtimeBucket | DurationBucket>
   readonly label: string
   // The row to flag (the plateau), by its label
-  readonly mark?: string
+  readonly mark?: string | undefined
 }) {
   return (
     <div className="table-wrap">

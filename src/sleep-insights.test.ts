@@ -606,9 +606,9 @@ describe('regularityOf', () => {
       weekend: 5,
       weekday: 5,
     })
-    const gap = [...late.slice(1), night({ day: weekendDays[0], bed_min: null }), ...usual]
+    const gap = [...late.slice(1), night({ day: weekendDays[0] ?? '', bed_min: null }), ...usual]
     expect(regularityOf(gap).social_jetlag).toEqual({ kind: 'few', weekend: 4, weekday: 5 })
-    const weekdayGap = [...late, ...usual.slice(1), night({ day: weekdays[0], wake_min: null })]
+    const weekdayGap = [...late, ...usual.slice(1), night({ day: weekdays[0] ?? '', wake_min: null })]
     expect(regularityOf(weekdayGap).social_jetlag).toEqual({ kind: 'few', weekend: 5, weekday: 4 })
   })
 

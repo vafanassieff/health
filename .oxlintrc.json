@@ -59,6 +59,7 @@
       }
     ],
     "eslint/no-shadow": "off",
+    "eslint/no-redeclare": "off",
     "eslint/no-unmodified-loop-condition": "off",
     "import/max-dependencies": "off",
     "import/no-unassigned-import": "off"

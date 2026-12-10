@@ -142,36 +142,71 @@ const rpc = (
   }),
 })
 
+interface Listed {
+  readonly name: string
+  readonly inputSchema: { readonly type: string; readonly required?: ReadonlyArray<string> }
+  readonly annotations: Record<string, boolean | string>
+}
+
+interface Answer {
+  readonly error?: unknown
+  readonly result: {
+    readonly tools: ReadonlyArray<Listed>
+    readonly content: ReadonlyArray<{ readonly text: string }>
+    readonly isError?: boolean
+    readonly serverInfo: { readonly name: string }
+    readonly protocolVersion: string
+  }
+}
+
 // A JSON-RPC answer, as JSON or as the first event of an SSE stream
 const answer = async (response: Response) => {
   const text = await response.text()
   const json = (response.headers.get('content-type') ?? '').includes('text/event-stream')
     ? (/^data: (.+)$/mu.exec(text)?.[1] ?? 'null')
     : text
-  return JSON.parse(json) as { result?: any; error?: any }
+  return JSON.parse(json) as Answer
+}
+
+const textOf = (called: Answer) => called.result.content[0]?.text ?? ''
+
+const json = async <A = Record<string, unknown>>(response: Response) => (await response.json()) as A
+
+interface Document {
+  readonly paths: Record<
+    string,
+    Record<
+      string,
+      {
+        readonly operationId: string
+        readonly parameters: ReadonlyArray<{ readonly name: string; readonly in: string }>
+        readonly requestBody?: unknown
+      }
+    >
+  >
 }
 
 describe('the MCP', () => {
   it.effect('lists the tools of the parts that are on, with their input schemas', () =>
     withServer([], async (fetch) => {
       const { result } = await answer(await fetch('/mcp', rpc('tools/list', {})))
-      expect(result.tools.map((listed: { name: string }) => listed.name)).toEqual(['echo', 'write'])
+      expect(result.tools.map((listed) => listed.name)).toEqual(['echo', 'write'])
       const [first, second] = result.tools
-      expect(first.inputSchema.type).toBe('object')
-      expect(first.inputSchema.required).toEqual(['id'])
-      expect(first.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true })
-      expect(second.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+      expect(first?.inputSchema.type).toBe('object')
+      expect(first?.inputSchema.required).toEqual(['id'])
+      expect(first?.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true })
+      expect(second?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
     })
   )
 
   it.effect('lists and calls an optional tool once its part is on', () =>
     withServer(['caffeine'], async (fetch) => {
       const { result } = await answer(await fetch('/mcp', rpc('tools/list', {})))
-      expect(result.tools.map((listed: { name: string }) => listed.name)).toContain('coffee')
+      expect(result.tools.map((listed) => listed.name)).toContain('coffee')
       const called = await answer(
         await fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
       )
-      expect(JSON.parse(called.result.content[0].text)).toEqual({ cups: 2 })
+      expect(JSON.parse(textOf(called))).toEqual({ cups: 2 })
     })
   )
 
@@ -180,7 +215,7 @@ describe('the MCP', () => {
       const called = await answer(
         await fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 3, limit: 2 } }))
       )
-      expect(JSON.parse(called.result.content[0].text)).toEqual({ id: 3, limit: 2 })
+      expect(JSON.parse(textOf(called))).toEqual({ id: 3, limit: 2 })
       const invalid = await answer(
         await fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 'three' } }))
       )
@@ -199,7 +234,7 @@ describe('the MCP', () => {
         )
       )
       expect(defect.result.isError).toBe(true)
-      expect(defect.result.content[0].text).not.toContain('secret')
+      expect(textOf(defect)).not.toContain('secret')
       const off = await answer(
         await fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
       )
@@ -245,8 +280,8 @@ describe('/api', () => {
     withServer([], async (fetch) => {
       const response = await fetch('/api/echo/7?limit=5&deep=true&tags=a&tags=b')
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ id: 7, limit: 5, deep: true, tags: ['a', 'b'] })
-      expect((await (await fetch('/api/echo/7?tags=a')).json()).tags).toEqual(['a'])
+      expect(await json(response)).toEqual({ id: 7, limit: 5, deep: true, tags: ['a', 'b'] })
+      expect((await json(await fetch('/api/echo/7?tags=a')))['tags']).toEqual(['a'])
       expect((await fetch('/api/echo/seven')).status).toBe(400)
     })
   )
@@ -255,14 +290,14 @@ describe('/api', () => {
     withServer([], async (fetch) => {
       const post = (body: unknown) =>
         fetch('/api/things/4', { method: 'POST', body: JSON.stringify(body) })
-      expect(await (await post({})).json()).toEqual({ written: 4 })
+      expect(await json(await post({}))).toEqual({ written: 4 })
       expect((await post({ fail: 'refused' })).status).toBe(400)
       const missing = await post({ fail: 'missing' })
       expect(missing.status).toBe(404)
-      expect(await missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'No thing 4.' })
+      expect(await json(missing)).toMatchObject({ code: 'NOT_FOUND', message: 'No thing 4.' })
       const defect = await post({ fail: 'defect' })
       expect(defect.status).toBe(500)
-      expect(JSON.stringify(await defect.json())).not.toContain('secret')
+      expect(JSON.stringify(await json(defect))).not.toContain('secret')
       expect((await fetch('/api/things/4', { method: 'POST', body: '[1]' })).status).toBe(400)
     })
   )
@@ -270,12 +305,12 @@ describe('/api', () => {
   it.effect('hides the tools of a part that is off, from the routes and the document', () =>
     withServer([], async (fetch) => {
       expect((await fetch('/api/coffee')).status).toBe(404)
-      const document = await (await fetch('/api/openapi.json')).json()
+      const document = await json<Document>(await fetch('/api/openapi.json'))
       expect(Object.keys(document.paths)).toEqual(['/echo/{id}', '/things/{id}'])
-      const operation = document.paths['/echo/{id}'].get
-      expect(operation.operationId).toBe('echo')
+      const operation = document.paths['/echo/{id}']?.['get']
+      expect(operation?.operationId).toBe('echo')
       expect(
-        operation.parameters.map((parameter: { name: string; in: string }) => [
+        operation?.parameters.map((parameter: { name: string; in: string }) => [
           parameter.name,
           parameter.in,
         ])
@@ -285,13 +320,13 @@ describe('/api', () => {
         ['deep', 'query'],
         ['tags', 'query'],
       ])
-      expect(document.paths['/things/{id}'].post.requestBody).toBeDefined()
+      expect(document.paths['/things/{id}']?.['post']?.requestBody).toBeDefined()
     })
   )
 
   it.effect('serves the tools of a part that is on', () =>
     withServer(['caffeine'], async (fetch) => {
-      expect(await (await fetch('/api/coffee')).json()).toEqual({ cups: 2 })
+      expect(await json(await fetch('/api/coffee'))).toEqual({ cups: 2 })
     })
   )
 })
