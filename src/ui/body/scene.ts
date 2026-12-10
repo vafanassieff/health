@@ -1,11 +1,10 @@
+import { Array as Arr, pipe } from 'effect'
 import {
-  type BufferGeometry,
   Color,
   DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
-  type Object3D,
   PerspectiveCamera,
   Raycaster,
   Scene as Stage,
@@ -15,13 +14,13 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
+import type { BufferGeometry, Object3D } from 'three'
 import { acceleratedRaycast, computeBoundsTree, SAH } from 'three-mesh-bvh'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 import {
-  type BodyPoint,
   isShown,
   painLevel,
   pinRadius,
@@ -29,21 +28,13 @@ import {
   structureLabel,
   structureOf,
 } from '../../anatomy/catalog.ts'
+import type { BodyPoint } from '../../anatomy/catalog.ts'
 
-import type { BodySceneProps } from './BodyScene.ts'
-import {
-  clickOf,
-  type Hit,
-  type HoloLook,
-  hoverOf,
-  lookKey,
-  lookOf,
-  PIN,
-  pointOf,
-  screenOf,
-} from './look.ts'
+import type { BodySceneProps } from './body-scene.ts'
+import { clickOf, hoverOf, lookKey, lookOf, PIN, pointOf, screenOf } from './look.ts'
+import type { Hit, HoloLook } from './look.ts'
 
-// The body map's scene in plain three.js, in the browser only: BodyScene.ts's mount imports this
+// The body map's scene in plain three.js, in the browser only: body-scene.ts's mount imports this
 // module on demand, so three.js stays out of the server and of the entry chunk. The model keeps
 // the identity transform, so a hit point is the model-space point a note stores.
 
@@ -120,7 +111,11 @@ const makeTip = () => {
 
 // The pins' own key: what of them is drawn
 const pinsKey = (pins: BodySceneProps['pins']) =>
-  pins.map((pin) => `${pin.time}|${pin.body.pain}|${pin.body.point?.join(',') ?? ''}`).join(';')
+  pipe(
+    pins,
+    Arr.map((pin) => `${pin.time}|${pin.body.pain}|${pin.body.point?.join(',') ?? ''}`),
+    Arr.join(';')
+  )
 
 export const createScene = (
   host: HTMLElement,
@@ -186,7 +181,9 @@ export const createScene = (
   const materialOf = (look: HoloLook) => {
     const key = lookKey(look)
     const known = materials.get(key)
-    if (known !== undefined) return known
+    if (known !== undefined) {
+      return known
+    }
     const made = holoMaterial(look)
     materials.set(key, made)
     return made
@@ -224,7 +221,9 @@ export const createScene = (
   }
   // Nothing moves by itself: a frame when asked
   const invalidate = () => {
-    if (frame === 0 && !disposed) frame = requestAnimationFrame(draw)
+    if (frame === 0 && !disposed) {
+      frame = requestAnimationFrame(draw)
+    }
   }
   controls.addEventListener('change', invalidate)
 
@@ -234,7 +233,9 @@ export const createScene = (
     const height = host.clientHeight
     const ratio = Math.min(Math.max(devicePixelRatio, 1), 2)
     const size = `${width}x${height}@${ratio}`
-    if (width === 0 || height === 0 || size === sized) return
+    if (width === 0 || height === 0 || size === sized) {
+      return
+    }
     sized = size
     renderer.setPixelRatio(ratio)
     renderer.setSize(width, height)
@@ -259,9 +260,13 @@ export const createScene = (
   }
 
   const clearPins = () => {
-    for (const dot of dots) dot.geometry.dispose()
+    for (const dot of dots) {
+      dot.geometry.dispose()
+    }
     pins.traverse((object) => {
-      if (isMesh(object) && object.material instanceof MeshBasicMaterial) object.material.dispose()
+      if (isMesh(object) && object.material instanceof MeshBasicMaterial) {
+        object.material.dispose()
+      }
     })
     pins.clear()
     dots = []
@@ -269,12 +274,16 @@ export const createScene = (
 
   const drawPins = () => {
     const key = pinsKey(props.pins)
-    if (key === drawnPins) return
+    if (key === drawnPins) {
+      return
+    }
     drawnPins = key
     clearPins()
     for (const pin of props.pins) {
       const point = pin.body.point
-      if (point === undefined) continue
+      if (point === undefined) {
+        continue
+      }
       const color = palette.pain[painLevel(pin.body.pain)]
       const geometry = new SphereGeometry(pinRadius(pin.body.pain), 16, 12)
       // Over the model, whatever is in front
@@ -313,7 +322,9 @@ export const createScene = (
   const pointer = new Vector2()
   const hitsAt = (event: MouseEvent): Array<Hit> => {
     const bounds = host.getBoundingClientRect()
-    if (bounds.width === 0 || bounds.height === 0) return []
+    if (bounds.width === 0 || bounds.height === 0) {
+      return []
+    }
     pointer.set(
       ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
       -((event.clientY - bounds.top) / bounds.height) * 2 + 1
@@ -321,17 +332,22 @@ export const createScene = (
     camera.updateMatrixWorld()
     raycaster.setFromCamera(pointer, camera)
     const seen = new Set<string>()
-    return raycaster
-      .intersectObjects([...parts.filter((part) => part.visible), ...dots], false)
-      .flatMap((hit) => {
-        if (seen.has(hit.object.name)) return []
+    return Arr.flatMap(
+      raycaster.intersectObjects([...Arr.filter(parts, (part) => part.visible), ...dots], false),
+      (hit) => {
+        if (seen.has(hit.object.name)) {
+          return []
+        }
         seen.add(hit.object.name)
         return [{ name: hit.object.name, point: pointOf(hit.point) }]
-      })
+      }
+    )
   }
 
   const hover = (next: typeof hovered) => {
-    if (next === null && hovered === null) return
+    if (next === null && hovered === null) {
+      return
+    }
     hovered = next
     paint()
     invalidate()
@@ -340,7 +356,9 @@ export const createScene = (
   const onPointerMove = (event: PointerEvent) => {
     const next = hoverOf(hitsAt(event))
     // The label stays where the structure was first touched
-    if (next?.id !== hovered?.id) hover(next)
+    if (next?.id !== hovered?.id) {
+      hover(next)
+    }
   }
   const onPointerOut = () => hover(null)
   const onPointerDown = (event: PointerEvent) => {
@@ -352,10 +370,16 @@ export const createScene = (
       pressed.hits,
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y)
     )
-    if (click === null) return
-    if (click.tag === 'pin') events.onPin(click.time)
-    else if (click.tag === 'pick') events.onPick(click.id, click.point)
-    else hover(null)
+    if (click === null) {
+      return
+    }
+    if (click.tag === 'pin') {
+      events.onPin(click.time)
+    } else if (click.tag === 'pick') {
+      events.onPick(click.id, click.point)
+    } else {
+      hover(null)
+    }
   }
   host.addEventListener('pointermove', onPointerMove, { passive: true })
   host.addEventListener('pointerdown', onPointerDown, { passive: true })
@@ -370,11 +394,15 @@ export const createScene = (
     gltf.scene.updateMatrixWorld(true)
     const found: Array<Mesh> = []
     gltf.scene.traverse((object) => {
-      if (isMesh(object)) found.push(object)
+      if (isMesh(object)) {
+        found.push(object)
+      }
     })
     // The page left while the model came
     if (disposed) {
-      for (const source of found) source.geometry.dispose()
+      for (const source of found) {
+        source.geometry.dispose()
+      }
       return
     }
     const state = { ...props, hovered: null, palette }
@@ -395,7 +423,7 @@ export const createScene = (
   }
   const loaded = load()
   // A scene left before its model came never has its failure read
-  void loaded.catch(() => undefined)
+  void loaded.catch(() => {})
 
   resize()
   apply()
@@ -419,8 +447,12 @@ export const createScene = (
       controls.removeEventListener('change', invalidate)
       controls.dispose()
       clearPins()
-      for (const part of parts) part.geometry.dispose()
-      for (const material of materials.values()) material.dispose()
+      for (const part of parts) {
+        part.geometry.dispose()
+      }
+      for (const material of materials.values()) {
+        material.dispose()
+      }
       renderer.dispose()
       renderer.forceContextLoss()
       box.remove()

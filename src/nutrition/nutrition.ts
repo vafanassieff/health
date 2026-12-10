@@ -1,6 +1,14 @@
-import { join } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Schema, Semaphore } from 'effect'
+import {
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Semaphore,
+  Array as Arr,
+} from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import type { NUTRITION_SPANS } from '../api/periods.ts'
@@ -8,41 +16,20 @@ import { addDays, earlierDay, parisToday } from '../days.ts'
 import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 
-import { type Classified, dayType, type DoneSession, type PlannedSession } from './day-type.ts'
-import { type DayIdeas, dayIdeas } from './ideas.ts'
-import { type Lever, type LeverFacts, leversOf, type LeverWindows, leverWindows } from './levers.ts'
-import { type PeakWeight, peakWeight } from './peak.ts'
-import {
-  type DayTarget,
-  DEFAULT_PLAN,
-  type NutritionPlan,
-  NutritionPlanJson,
-  type Phase,
-  PLAN_PATH,
-  phaseOn,
-  targetFor,
-} from './plan.ts'
-import {
-  NO_SUPPLEMENTS,
-  type Supplement,
-  type SupplementDay,
-  type Supplements,
-  SupplementsJson,
-  SUPPLEMENTS_PATH,
-  supplementsOn,
-} from './supplements.ts'
-import {
-  type BodyRow,
-  type DailyWeighIns,
-  dailyWeighIns,
-  type Status,
-  statusOf,
-  type Trend,
-  trendOf,
-  type WeighIn,
-  type WeightDay,
-  weightDays,
-} from './trend.ts'
+import { dayType } from './day-type.ts'
+import type { Classified, DoneSession, PlannedSession } from './day-type.ts'
+import { dayIdeas } from './ideas.ts'
+import type { DayIdeas } from './ideas.ts'
+import { leversOf, leverWindows } from './levers.ts'
+import type { Lever, LeverFacts, LeverWindows } from './levers.ts'
+import { peakWeight } from './peak.ts'
+import type { PeakWeight } from './peak.ts'
+import { DEFAULT_PLAN, NutritionPlanJson, PLAN_PATH, phaseOn, targetFor } from './plan.ts'
+import type { DayTarget, NutritionPlan, Phase } from './plan.ts'
+import { NO_SUPPLEMENTS, SupplementsJson, SUPPLEMENTS_PATH, supplementsOn } from './supplements.ts'
+import type { Supplement, SupplementDay, Supplements } from './supplements.ts'
+import { dailyWeighIns, statusOf, trendOf, weightDays } from './trend.ts'
+import type { BodyRow, DailyWeighIns, Status, Trend, WeighIn, WeightDay } from './trend.ts'
 
 // The nutrition page's and the coach's answer: today's target from the day's type, the weight
 // trend against the plan, the phase, today's supplements, the peak weight and its levers, and a day
@@ -74,7 +61,9 @@ export interface NutritionView extends NutritionToday {
 
 // The weight protein is counted per kg of: the peak window's mean, else the latest weigh-in
 const proteinWeight = (peak: PeakWeight, latest: WeighIn | null) => {
-  if (peak.kind !== 'no-weigh-in') return { kg: peak.weight_kg, from: peak.from, to: peak.to }
+  if (peak.kind !== 'no-weigh-in') {
+    return { kg: peak.weight_kg, from: peak.from, to: peak.to }
+  }
   return latest === null ? null : { kg: latest.weight_kg, from: latest.day, to: latest.day }
 }
 
@@ -132,6 +121,8 @@ export class NutritionError extends Schema.TaggedError<NutritionError>()('Nutrit
 
 const decodePlan = Schema.decodeUnknownEffect(Schema.fromJsonString(NutritionPlanJson))
 const decodeSupplements = Schema.decodeUnknownEffect(Schema.fromJsonString(SupplementsJson))
+// The files as they are written: indented, as the value given
+const encodeIndented = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
 
 // A day's sessions as read: its activities (moving time as the pages count it, minutes in HR zones
 // 4–5) and its calendar's workouts
@@ -189,7 +180,7 @@ export const leverFactsOn = Effect.fnUntraced(function* (windows: LeverWindows) 
     active_days: counts?.active_days ?? 0,
     strength_sessions: counts?.strength_sessions ?? 0,
     running_km: counts?.running_km ?? 0,
-    steps: steps.map((day) => day.steps),
+    steps: Arr.map(steps, (day) => day.steps),
     nights: slept,
   } satisfies LeverFacts
 })
@@ -217,6 +208,7 @@ export class Nutrition extends Context.Service<
     Nutrition,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const database = yield* Database
       const dataDir = yield* Config.String('DATA_DIR')
       const lock = yield* Semaphore.make(1)
@@ -231,7 +223,7 @@ export class Nutrition extends Context.Service<
         decode: (text: string) => Effect.Effect<A, { readonly message: string }>,
         fallback: A
       ) =>
-        fs.readFileString(join(dataDir, file)).pipe(
+        fs.readFileString(path.join(dataDir, file)).pipe(
           Effect.flatMap((text) =>
             Effect.mapError(decode(text), (error) => broken(file, error.message))
           ),
@@ -245,11 +237,12 @@ export class Nutrition extends Context.Service<
 
       // A file of data/ replaced whole, one write at a time
       const writeJson = (file: string, value: unknown) =>
-        lock
-          .withPermits(1)(
-            writeAtomic(fs, join(dataDir, file), `${JSON.stringify(value, null, 2)}\n`)
-          )
-          .pipe(Effect.mapError((error) => broken(file, error.message)))
+        encodeIndented(value).pipe(
+          Effect.flatMap((text) =>
+            lock.withPermits(1)(writeAtomic(fs, path.join(dataDir, file), `${text}\n`))
+          ),
+          Effect.mapError((error) => broken(file, error.message))
+        )
 
       const plan = Effect.map(
         readJson(PLAN_PATH, decodePlan, DEFAULT_PLAN),

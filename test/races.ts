@@ -1,5 +1,7 @@
 import { crc32, deflateSync } from 'node:zlib'
 
+import { Array as Arr, pipe } from 'effect'
+
 // Made-up courses and elevation tiles for the races' tests
 
 // A straight course north out of Chamonix (45.92 N, 6.87 E), a point every 10 m, of these legs
@@ -22,22 +24,24 @@ export const syntheticCourse = (
     }
   }
   points.push({ lat: 45.92 + d / metresPerDegree, lon: 6.87, ele })
-  const up = legs.reduce((sum, [, rise]) => sum + Math.max(0, rise), 0)
-  const down = legs.reduce((sum, [, rise]) => sum + Math.max(0, -rise), 0)
+  const up = Arr.reduce(legs, 0, (sum, [, rise]) => sum + Math.max(0, rise))
+  const down = Arr.reduce(legs, 0, (sum, [, rise]) => sum + Math.max(0, -rise))
   return { points, distance: d, up, down }
 }
 
 export const gpxText = (
   points: ReadonlyArray<{ readonly lat: number; readonly lon: number; readonly ele?: number }>
 ) =>
-  `<?xml version="1.0"?>\n<gpx version="1.1" creator="test"><trk><name>Test</name><trkseg>\n${points
-    .map(
+  `<?xml version="1.0"?>\n<gpx version="1.1" creator="test"><trk><name>Test</name><trkseg>\n${pipe(
+    points,
+    Arr.map(
       (p) =>
         `  <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${
           p.ele === undefined ? '' : `<ele>${p.ele.toFixed(1)}</ele>`
         }<time>2027-09-25T05:00:00Z</time></trkpt>`
-    )
-    .join('\n')}\n</trkseg></trk></gpx>\n`
+    ),
+    Arr.join('\n')
+  )}\n</trkseg></trk></gpx>\n`
 
 const chunk = (type: string, data: Uint8Array) => {
   const head = Buffer.alloc(8)
@@ -46,6 +50,15 @@ const chunk = (type: string, data: Uint8Array) => {
   const crc = Buffer.alloc(4)
   crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0)
   return Buffer.concat([head, data, crc])
+}
+
+// PNG's Paeth predictor: of the three neighbours, the closest to left + up - corner
+const paethOf = (left: number, up: number, corner: number) => {
+  const p = left + up - corner
+  if (Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - corner)) {
+    return left
+  }
+  return Math.abs(p - up) <= Math.abs(p - corner) ? up : corner
 }
 
 // A terrarium PNG, RGB, of `size` × `size` pixels whose altitude is metres(x, y); each row with the
@@ -78,14 +91,7 @@ export const terrariumPng = (
       const left = x >= 3 ? (pixels[at - 3] ?? 0) : 0
       const up = y > 0 ? (pixels[at - stride] ?? 0) : 0
       const corner = x >= 3 && y > 0 ? (pixels[at - stride - 3] ?? 0) : 0
-      const p = left + up - corner
-      const paeth =
-        Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - corner)
-          ? left
-          : Math.abs(p - up) <= Math.abs(p - corner)
-            ? up
-            : corner
-      const predicted = [0, left, up, (left + up) >> 1, paeth][kind] ?? 0
+      const predicted = [0, left, up, (left + up) >> 1, paethOf(left, up, corner)][kind] ?? 0
       raw[y * (stride + 1) + 1 + x] = (value - predicted + 256) % 256
     }
   }

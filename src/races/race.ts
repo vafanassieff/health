@@ -1,19 +1,14 @@
-import { Result, Schema } from 'effect'
+import { Formatter, Order, Result, Schema, pipe, String as Str, Array as Arr } from 'effect'
 
 import { parsePace } from '../garmin/workout-builder.ts'
 import { round } from '../numbers.ts'
 
-import { type Course, type Segment, segmentCourse, totals } from './course.ts'
-import {
-  type Fuel,
-  fuelling,
-  gelEvery,
-  type Run,
-  timeAt,
-  timeline,
-  type Timeline,
-} from './pacing.ts'
-import { type Slug, SlugSchema } from './slug.ts'
+import { segmentCourse, totals } from './course.ts'
+import type { Course, Segment } from './course.ts'
+import { fuelling, gelEvery, timeAt, timeline } from './pacing.ts'
+import type { Fuel, Run, Timeline } from './pacing.ts'
+import { SlugSchema } from './slug.ts'
+import type { Slug } from './slug.ts'
 
 // A race's files and what get_race says of them, without I/O. In data/races/: <slug>.gpx (the
 // course, the source of truth), <slug>.json (its facts), <slug>.plan.json (the plan the MCP writes).
@@ -30,25 +25,32 @@ export const HHMMSchema = Schema.String.check(
 ).pipe(Schema.brand('HHMM'))
 export type HHMM = typeof HHMMSchema.Type
 
-export { type Slug, SlugSchema }
+export { SlugSchema } from './slug.ts'
+export type { Slug } from './slug.ts'
 
 // "Marathon du Mont-Blanc", 2027-06-27 → marathon-du-mont-blanc-2027 (the year once); null when
 // no letter or digit is left
 export const slugOf = (name: string, date: string): Slug | null => {
-  const words = name
-    .normalize('NFD')
-    .replaceAll(/\p{M}/gu, '')
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/gu, '-')
-    .replaceAll(/^-|-$/gu, '')
-  if (words === '') return null
-  const year = date.slice(0, 4)
+  const words = pipe(
+    name,
+    Str.normalize('NFD'),
+    Str.replaceAll(/\p{M}/gu, ''),
+    Str.toLowerCase,
+    Str.replaceAll(/[^a-z0-9]+/gu, '-'),
+    Str.replaceAll(/^-|-$/gu, '')
+  )
+  if (words === '') {
+    return null
+  }
+  const year = Str.slice(date, 0, 4)
   // The year last, never cut off: a long name's next edition gets its own slug
-  const cut = (text: string, max: number) => text.slice(0, max).replace(/-$/u, '')
-  const base = words
-    .split('-')
-    .filter((word) => word !== year)
-    .join('-')
+  const cut = (text: string, max: number) => pipe(text, Str.slice(0, max), Str.replace(/-$/u, ''))
+  const base = pipe(
+    words,
+    Str.split('-'),
+    Arr.filter((word) => word !== year),
+    Arr.join('-')
+  )
   return SlugSchema.make(base === '' ? year : `${cut(base, 64 - year.length - 1)}-${year}`)
 }
 
@@ -60,12 +62,12 @@ export const uploadRefusal = (file: {
   readonly name: string
   readonly type: string
   readonly size: number
-}): 'size' | 'gpx' | null =>
-  file.size > MAX_GPX_BYTES
-    ? 'size'
-    : /\.gpx$/iu.test(file.name) || /xml|gpx/iu.test(file.type)
-      ? null
-      : 'gpx'
+}): 'size' | 'gpx' | null => {
+  if (file.size > MAX_GPX_BYTES) {
+    return 'size'
+  }
+  return /\.gpx$/iu.test(file.name) || /xml|gpx/iu.test(file.type) ? null : 'gpx'
+}
 
 export const racePaths = (slug: Slug) => ({
   gpx: `races/${slug}.gpx`,
@@ -143,7 +145,7 @@ export const RacePlanJson = Schema.Struct({
   ),
 })
 export type RacePlan = typeof RacePlanJson.Type
-export type PlanEntry = RacePlan['segments'][number]
+type PlanEntry = RacePlan['segments'][number]
 
 // plan_race's input: entries by segment number, a pace as 365 or "6'05/km"
 export const PlanInputSchema = Schema.Struct({
@@ -178,11 +180,15 @@ export const planFile = (
     if (segment === undefined) {
       return Result.fail(`segment ${entry.segment} : le parcours en a ${segments.length}`)
     }
-    if (seen.has(entry.segment)) return Result.fail(`segment ${entry.segment} donné deux fois`)
+    if (seen.has(entry.segment)) {
+      return Result.fail(`segment ${entry.segment} donné deux fois`)
+    }
     seen.add(entry.segment)
     const paceS = pace === undefined ? undefined : parsePace(pace, SLOWEST_PACE_S)
     if (pace !== undefined && paceS === undefined) {
-      return Result.fail(`segment ${entry.segment} : allure ${JSON.stringify(pace)} illisible`)
+      return Result.fail(
+        `segment ${entry.segment} : allure ${Formatter.formatJson(pace)} illisible`
+      )
     }
     entries.push({
       ...entry,
@@ -196,16 +202,16 @@ export const planFile = (
 }
 
 // The plan's fuel numbers, or these
-export const DEFAULT_FUEL: Fuel = { carbs_g_per_h: 60, gel_carbs_g: 25, water_ml_per_h: 500 }
+const DEFAULT_FUEL: Fuel = { carbs_g_per_h: 60, gel_carbs_g: 25, water_ml_per_h: 500 }
 
-const minutesOf = (time: HHMM) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
+const minutesOf = (time: HHMM) => Number(Str.slice(time, 0, 2)) * 60 + Number(Str.slice(time, 3, 5))
 
 // The clock time `seconds` after `start`, "+1 j" past midnight
 export const clockOf = (start: HHMM, seconds: number) => {
   const minutes = minutesOf(start) + Math.round(seconds / 60)
   const days = Math.floor(minutes / 1440)
-  const hh = String(Math.floor((minutes % 1440) / 60)).padStart(2, '0')
-  const mm = String(minutes % 60).padStart(2, '0')
+  const hh = Str.padStart(String(Math.floor((minutes % 1440) / 60)), 2, '0')
+  const mm = Str.padStart(String(minutes % 60), 2, '0')
   return `${hh}:${mm}${days > 0 ? ` +${days} j` : ''}`
 }
 
@@ -228,7 +234,7 @@ export interface RaceSummary {
   readonly predicted_s: number | null
 }
 
-export type Passing =
+type Passing =
   | {
       readonly kind: 'aid'
       readonly km: number
@@ -319,7 +325,8 @@ export const raceView = ({
   const segments = segmentCourse(course)
   const { matched, warnings } = matchPlan(plan, segments)
   const fuel: Fuel = { ...DEFAULT_FUEL, ...pick(plan) }
-  const outside = [...(facts.aid_stations ?? []), ...(facts.cutoffs ?? [])].filter(
+  const outside = Arr.filter(
+    [...(facts.aid_stations ?? []), ...(facts.cutoffs ?? [])],
     (point) => point.km > all.km + 0.05
   )
   for (const point of outside) {
@@ -337,7 +344,7 @@ export const raceView = ({
     ele_max: Math.round(all.ele_max),
     planned: plan !== null,
     facts,
-    segments: segments.map(({ from: _from, to: _to, ...segment }) => ({
+    segments: Arr.map(segments, ({ from: _from, to: _to, ...segment }) => ({
       ...segment,
       from_km: round(segment.from_km, 2) ?? 0,
       to_km: round(segment.to_km, 2) ?? 0,
@@ -384,7 +391,7 @@ const timesOf = (
     segments,
     reference,
     new Map(
-      [...plan].flatMap(([index, entry]) =>
+      Arr.flatMap([...plan], ([index, entry]) =>
         entry.pace_s === undefined ? [] : [[index, entry.pace_s] as const]
       )
     )
@@ -400,7 +407,9 @@ export const raceTimes = ({
   readonly plan: RacePlan | null
   readonly reference: Run | null
 }): Timeline | null => {
-  if (reference === null) return null
+  if (reference === null) {
+    return null
+  }
   const segments = segmentCourse(course)
   return timesOf(course, segments, matchPlan(plan, segments).matched, reference)
 }
@@ -423,34 +432,38 @@ const predict = ({
   const clock = (seconds: number) => (start === undefined ? null : clockOf(start, seconds))
   const { gels, per_segment } = fuelling(times, segments, fuel)
   const at = (km: number) => Math.round(timeAt(times, km * 1000))
-  const passings: Array<Passing> = [
-    ...(facts.aid_stations ?? []).map((aid) => ({
-      kind: 'aid' as const,
-      km: aid.km,
-      name: aid.name,
-      offers: aid.offers ?? null,
-      at_s: at(aid.km),
-      clock: clock(at(aid.km)),
-    })),
-    ...(facts.cutoffs ?? []).map((cutoff) => ({
-      kind: 'cutoff' as const,
-      km: cutoff.km,
-      name: cutoff.name ?? null,
-      at_s: at(cutoff.km),
-      cutoff: cutoff.time,
-      timing:
-        start === undefined
-          ? null
-          : {
-              clock: clockOf(start, at(cutoff.km)),
-              margin_s: secondsUntil(start, cutoff.time) - at(cutoff.km),
-            },
-    })),
-  ].toSorted((a, b) => a.km - b.km)
+  const passings: Array<Passing> = Arr.sortWith(
+    [
+      ...Arr.map(facts.aid_stations ?? [], (aid) => ({
+        kind: 'aid' as const,
+        km: aid.km,
+        name: aid.name,
+        offers: aid.offers ?? null,
+        at_s: at(aid.km),
+        clock: clock(at(aid.km)),
+      })),
+      ...Arr.map(facts.cutoffs ?? [], (cutoff) => ({
+        kind: 'cutoff' as const,
+        km: cutoff.km,
+        name: cutoff.name ?? null,
+        at_s: at(cutoff.km),
+        cutoff: cutoff.time,
+        timing:
+          start === undefined
+            ? null
+            : {
+                clock: clockOf(start, at(cutoff.km)),
+                margin_s: secondsUntil(start, cutoff.time) - at(cutoff.km),
+              },
+      })),
+    ],
+    (passing) => passing.km,
+    Order.Number
+  )
   return {
     total_s: Math.round(times.t.at(-1) ?? 0),
     reference,
-    segments: segments.map((segment, i) => {
+    segments: Arr.map(segments, (segment, i) => {
       const startS = at(segment.from_km)
       const endS = at(segment.to_km)
       const fuelled = per_segment[i]
@@ -466,6 +479,6 @@ const predict = ({
       }
     }),
     passings,
-    gels: gels.map((gel) => ({ at_s: Math.round(gel.at_s), km: round(gel.km, 2) ?? 0 })),
+    gels: Arr.map(gels, (gel) => ({ at_s: Math.round(gel.at_s), km: round(gel.km, 2) ?? 0 })),
   }
 }

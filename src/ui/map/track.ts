@@ -1,5 +1,6 @@
 // A course on the race map, without a map: its points and its marks, the point under a pointer
 // or at a distance, and the course as the GeoJSON MapLibre draws.
+import { Array as Arr, Number as Num, Option, pipe } from 'effect'
 
 // A course point: longitude, latitude, altitude (m), metres from the start, predicted seconds
 export type TrackPoint = readonly [number, number, number, number, number | null]
@@ -11,7 +12,7 @@ export interface MapMark {
 }
 
 // The flight: 12 s a 10 km, between 20 s and 2 min
-export const flightMs = (km: number) => Math.min(120_000, Math.max(20_000, km * 1200))
+export const flightMs = (km: number) => Num.clamp(km * 1200, { minimum: 20_000, maximum: 120_000 })
 
 // The index of the course point nearest a position (a few thousand points: a scan is enough)
 export const nearest = (track: ReadonlyArray<TrackPoint>, lon: number, lat: number) => {
@@ -30,14 +31,17 @@ export const nearest = (track: ReadonlyArray<TrackPoint>, lon: number, lat: numb
 
 // The course point at a distance (km): the finish past it
 export const pointAt = (track: ReadonlyArray<TrackPoint>, km: number) => {
-  const i = track.findIndex((point) => point[3] >= km * 1000)
+  const i = Option.getOrElse(
+    Arr.findFirstIndex(track, (point) => point[3] >= km * 1000),
+    () => -1
+  )
   return i === -1 ? track.length - 1 : i
 }
 
 // Each step of the course as a line with its grade (%), for the color
 export const routeOf = (track: ReadonlyArray<TrackPoint>) => ({
   type: 'FeatureCollection' as const,
-  features: track.slice(1).map((point, i) => {
+  features: Arr.map(track.slice(1), (point, i) => {
     const previous = track[i] ?? point
     const run = point[3] - previous[3]
     return {
@@ -56,7 +60,7 @@ export const routeOf = (track: ReadonlyArray<TrackPoint>) => ({
 
 export const pointsOf = (track: ReadonlyArray<TrackPoint>, indices: ReadonlyArray<number>) => ({
   type: 'FeatureCollection' as const,
-  features: indices.flatMap((i) => {
+  features: Arr.flatMap(indices, (i) => {
     const point = track[i]
     return point === undefined
       ? []
@@ -77,15 +81,17 @@ export const marksOf = (
 ): ReadonlyArray<MapMark> => {
   const at = (km: number) => (other: { readonly km: number }) => Math.abs(other.km - km) < 0.05
   return [
-    ...aids.map((aid): MapMark => {
-      const cutoff = cutoffs.find(at(aid.km))
+    ...Arr.map(aids, (aid): MapMark => {
+      const cutoff = Option.getOrUndefined(Arr.findFirst(cutoffs, at(aid.km)))
       return cutoff === undefined
         ? { km: aid.km, label: aid.name, kind: 'aid' }
         : { km: aid.km, label: `${aid.name} ⏱ ${cutoff.time}`, kind: 'cutoff' }
     }),
-    ...cutoffs
-      .filter((cutoff) => !aids.some(at(cutoff.km)))
-      .map((cutoff): MapMark => ({ km: cutoff.km, label: `⏱ ${cutoff.time}`, kind: 'cutoff' })),
+    ...pipe(
+      cutoffs,
+      Arr.filter((cutoff) => !Arr.some(aids, at(cutoff.km))),
+      Arr.map((cutoff): MapMark => ({ km: cutoff.km, label: `⏱ ${cutoff.time}`, kind: 'cutoff' }))
+    ),
   ]
 }
 
@@ -93,7 +99,7 @@ export const marksOf = (
 export const sameTrack = (a: ReadonlyArray<TrackPoint>, b: ReadonlyArray<TrackPoint>) =>
   a === b ||
   (a.length === b.length &&
-    a.every((point, i) => {
+    Arr.every(a, (point, i) => {
       const other = b[i]
-      return other !== undefined && point.every((value, k) => value === other[k])
+      return other !== undefined && Arr.every(point, (value, k) => value === other[k])
     }))

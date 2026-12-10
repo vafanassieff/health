@@ -1,5 +1,6 @@
 // A route for maps: simplified (Douglas-Peucker) then encoded as a Google polyline (precision 5,
 // what Leaflet and MapLibre plugins decode)
+import { Array as Arr, Number as Num, Option, String as Str } from 'effect'
 
 export type Point = readonly [lat: number, lon: number]
 
@@ -21,16 +22,20 @@ const segmentDistance = (
   const dy = b[1] - a[1]
   const length = dx * dx + dy * dy
   const t =
-    length === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length))
+    length === 0
+      ? 0
+      : Num.clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length, { minimum: 0, maximum: 1 })
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
 }
 
 // Keeps the points the route cannot lose without moving more than `tolerance` metres. Iterative:
 // a long activity's thousands of points would overflow a recursion.
 export const simplify = (points: ReadonlyArray<Point>, tolerance = 5): Array<Point> => {
-  if (points.length < 3) return [...points]
+  if (points.length < 3) {
+    return [...points]
+  }
   const project = projector(points)
-  const projected = points.map((point) => project(point))
+  const projected = Arr.map(points, (point) => project(point))
   const keep = new Uint8Array(points.length)
   keep[0] = 1
   keep[points.length - 1] = 1
@@ -43,7 +48,9 @@ export const simplify = (points: ReadonlyArray<Point>, tolerance = 5): Array<Poi
       const point = projected[index]
       const a = projected[first]
       const b = projected[last]
-      if (point === undefined || a === undefined || b === undefined) continue
+      if (point === undefined || a === undefined || b === undefined) {
+        continue
+      }
       const d = segmentDistance(point, a, b)
       if (d > distance) {
         farthest = index
@@ -55,7 +62,7 @@ export const simplify = (points: ReadonlyArray<Point>, tolerance = 5): Array<Poi
       stack.push([first, farthest], [farthest, last])
     }
   }
-  return points.filter((_, index) => keep[index] === 1)
+  return Arr.filter(points, (_, index) => keep[index] === 1)
 }
 
 const encodeValue = (value: number) => {
@@ -93,12 +100,12 @@ export const decode = (encoded: string): Array<Point> => {
     let result = 0
     let byte = 0x20
     while (byte >= 0x20 && index < encoded.length) {
-      byte = (encoded.codePointAt(index) ?? 63) - 63
+      byte = (Option.getOrUndefined(Str.codePointAt(encoded, index)) ?? 63) - 63
       index += 1
       result |= (byte & 0x1f) << shift
       shift += 5
     }
-    return result & 1 ? ~(result >> 1) : result >> 1
+    return (result & 1) === 1 ? ~(result >> 1) : result >> 1
   }
   while (index < encoded.length) {
     lat += next()

@@ -1,9 +1,11 @@
+import { Array as Arr, String as Str } from 'effect'
+
 import type { Feature } from '../features.ts'
 
 import { AppRoute } from './routes.ts'
 
 // The app's pages, in the header's order. On a phone the first ones are the tab bar and the rest
-// sit in its Plus sheet (see App.ts). A page of an optional part shows while that part is on.
+// sit in its Plus sheet (see app.ts). A page of an optional part shows while that part is on.
 export interface Page {
   readonly href: string
   readonly label: string
@@ -12,7 +14,7 @@ export interface Page {
   readonly feature?: Feature
 }
 
-export const PAGES: ReadonlyArray<Page> = [
+const PAGES: ReadonlyArray<Page> = [
   { href: AppRoute.Home.href(), label: 'Stats', exact: true },
   { href: AppRoute.Activities.href(), label: 'Activités', exact: true },
   { href: AppRoute.Runs.href(), label: 'Courses', exact: false },
@@ -30,7 +32,7 @@ export const PAGES: ReadonlyArray<Page> = [
 
 // The pages of the parts that are on
 export const pagesOf = (features: ReadonlyArray<Feature>): ReadonlyArray<Page> =>
-  PAGES.filter((page) => page.feature === undefined || features.includes(page.feature))
+  Arr.filter(PAGES, (page) => page.feature === undefined || features.includes(page.feature))
 
 const TABS = 4
 
@@ -41,4 +43,4 @@ export const tabsOf = (pages: ReadonlyArray<Page>) => ({
 })
 
 export const isActive = (page: Page, path: string): boolean =>
-  path === page.href || (!page.exact && path.startsWith(`${page.href}/`))
+  path === page.href || (!page.exact && Str.startsWith(path, `${page.href}/`))

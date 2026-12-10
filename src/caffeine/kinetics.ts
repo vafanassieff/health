@@ -1,10 +1,11 @@
-import { Option } from 'effect'
+import { Number as Num, Option, pipe, Array as Arr } from 'effect'
 
 import { addDays, minuteOf, parisInstant, parisWall } from '../days.ts'
 import { clock } from '../format.ts'
 import type { Plan } from '../sleep-insights.ts'
 
-import { type CaffeineRow, type Instant, instantOf } from './intake.ts'
+import { instantOf } from './intake.ts'
+import type { CaffeineRow, Instant } from './intake.ts'
 
 // The caffeine in the body, estimated: first-order elimination with one half-life, a population
 // mean, never the user's own (nothing here measures it). Instants are epoch ms; Paris wall times
@@ -54,9 +55,12 @@ export const doseFrom = (intake: { readonly time: string; readonly mg: number })
 
 // The caffeine left at `at`: every dose taken by then, halved each HALF_LIFE_H
 export const caffeineAt = (doses: ReadonlyArray<Dose>, at: number) =>
-  doses
-    .filter((dose) => dose.at <= at)
-    .reduce((sum, dose) => sum + dose.mg * 0.5 ** ((at - dose.at) / (HALF_LIFE_H * HOUR_MS)), 0)
+  pipe(
+    doses,
+    Arr.filter((dose) => dose.at <= at),
+    Arr.map((dose) => dose.mg * 0.5 ** ((at - dose.at) / (HALF_LIFE_H * HOUR_MS))),
+    Num.sumAll
+  )
 
 // How long before bedtime a standard coffee is down to BEDTIME_LEFT_MG: h·log2(95/25), 9 h 37 min
 // 48 s, to the second
@@ -66,9 +70,12 @@ export const CUTOFF_BEFORE_MS =
 // The estimate every `stepMin` minutes from `from`, and at `to`
 export const curveOf = (doses: ReadonlyArray<Dose>, from: number, to: number, stepMin: number) => {
   const step = stepMin * 60_000
-  return Array.from({ length: Math.ceil((to - from) / step) + 1 }, (_, index) =>
-    Math.min(from + index * step, to)
-  ).map((at) => ({ at, mg: caffeineAt(doses, at) }))
+  return Arr.map(
+    Array.from({ length: Math.ceil((to - from) / step) + 1 }, (_, index) =>
+      Math.min(from + index * step, to)
+    ),
+    (at) => ({ at, mg: caffeineAt(doses, at) })
+  )
 }
 
 // Where tonight's bedtime comes from: the sleep analysis's advice, or 23:30 and why
@@ -111,7 +118,9 @@ export type ShortNight =
 // Last night's sleep and today's intakes: the warning from SHORT_NIGHT_INTAKES on a short night.
 // sleep_h is floored to the hundredth, so a short night never reads 6.5
 export const shortNightOf = (sleepS: number | null, intakes: number): ShortNight => {
-  if (sleepS === null) return { kind: 'unknown' }
+  if (sleepS === null) {
+    return { kind: 'unknown' }
+  }
   const sleepH = Math.floor(sleepS / 36) / 100
   return sleepS < SHORT_NIGHT_H * 3600
     ? { kind: 'short', sleep_h: sleepH, warning: intakes >= SHORT_NIGHT_INTAKES }
@@ -154,18 +163,20 @@ export const todayView = (input: {
   // Last night's sleep (daily.sleep_s), null before the watch syncs it
   readonly night_s: number | null
 }): CaffeineToday => {
-  const doses = input.recent.map(doseFrom)
-  const intakes = input.recent
-    .filter((row) => row.day === input.today)
-    .map((row) => ({ ...row, clock: parisWall(Date.parse(row.time)).clock }))
-  const total = intakes.reduce((sum, intake) => sum + intake.mg, 0)
+  const doses = Arr.map(input.recent, doseFrom)
+  const intakes = pipe(
+    input.recent,
+    Arr.filter((row) => row.day === input.today),
+    Arr.map((row) => ({ ...row, clock: parisWall(Date.parse(row.time)).clock }))
+  )
+  const total = Arr.reduce(intakes, 0, (sum, intake) => sum + intake.mg)
   const cutoff = input.bedtime - CUTOFF_BEFORE_MS
   return {
     today: input.today,
     intakes,
     total_mg: Math.round(total),
     over_day_limit: total > DAY_LIMIT_MG,
-    strong: intakes.filter((intake) => intake.mg > DOSE_LIMIT_MG),
+    strong: Arr.filter(intakes, (intake) => intake.mg > DOSE_LIMIT_MG),
     now_mg: Math.round(caffeineAt(doses, input.now)),
     bedtime: momentOf(input.bedtime),
     bedtime_source: input.source,
@@ -190,12 +201,12 @@ export const dailyHistory = (
   rows: ReadonlyArray<CaffeineRow>,
   days: ReadonlyArray<string>
 ): Array<CaffeineDay> =>
-  days.map((day) => {
-    const of = rows.filter((row) => row.day === day)
+  Arr.map(days, (day) => {
+    const of = Arr.filter(rows, (row) => row.day === day)
     const last = of.at(-1)
     return {
       day,
-      mg: Math.round(of.reduce((sum, row) => sum + row.mg, 0)),
+      mg: Math.round(Arr.reduce(of, 0, (sum, row) => sum + row.mg)),
       count: of.length,
       last_min: last === undefined ? null : minuteOf(parisWall(Date.parse(last.time)).clock),
     }

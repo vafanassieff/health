@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, Record as Rec } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import { BODY, lengthOf, type Move, MOVES, poseAt } from './moves.ts'
+import { BODY, lengthOf, MOVES, poseAt } from './moves.ts'
+import type { Move } from './moves.ts'
 import { fixedShapes, joints3, movingShapes, viewOf } from './moves3d.ts'
 
 const distance = (a: ReadonlyArray<number> | undefined, b: ReadonlyArray<number> | undefined) =>
@@ -9,8 +11,8 @@ const distance = (a: ReadonlyArray<number> | undefined, b: ReadonlyArray<number>
     : Math.hypot((b[0] ?? 0) - (a[0] ?? 0), (b[1] ?? 0) - (a[1] ?? 0), (b[2] ?? 0) - (a[2] ?? 0))
 
 describe('the moves in three dimensions', () => {
-  it('keep the limbs’ lengths in space, the two sides apart, every view', () => {
-    for (const [id, move] of Object.entries(MOVES) as Array<[string, Move]>) {
+  test('keep the limbs’ lengths in space, the two sides apart, every view', () => {
+    for (const [id, move] of Rec.toEntries(MOVES) as Array<[string, Move]>) {
       for (let t = 0; t < lengthOf(move); t += 0.5) {
         const j = joints3(poseAt(move, t), move.view)
         for (const leg of [j.legs.near, j.legs.far]) {
@@ -27,10 +29,10 @@ describe('the moves in three dimensions', () => {
     }
   })
 
-  it('stand the camera outside the move, looking at it', () => {
-    for (const [id, move] of Object.entries(MOVES) as Array<[string, Move]>) {
+  test('stand the camera outside the move, looking at it', () => {
+    for (const [id, move] of Rec.toEntries(MOVES) as Array<[string, Move]>) {
       const view = viewOf(move)
-      expect(view.position.every(Number.isFinite), id).toBe(true)
+      expect(Arr.every(view.position, Number.isFinite), id).toBe(true)
       expect(distance(view.position, view.target), id).toBeGreaterThan(1.5)
       expect(distance(view.position, view.target), id).toBeLessThan(15)
       for (const shape of fixedShapes(move)) {

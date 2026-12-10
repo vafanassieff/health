@@ -1,5 +1,6 @@
-import { Effect, Option, Schema, Stream } from 'effect'
-import { HttpRouter, type HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http'
+import { Effect, Option, Schema, Stream, String as Str } from 'effect'
+import { HttpRouter, HttpServerResponse, Multipart } from 'effect/http'
+import type { HttpServerRequest } from 'effect/http'
 
 import { FactsInputSchema, MAX_GPX_BYTES, uploadRefusal } from '../races/race.ts'
 import { Races } from '../races/races.ts'
@@ -7,7 +8,7 @@ import { Settings } from '../settings.ts'
 
 import { seeOther, sized } from './request.ts'
 
-// A new race from its page's form (ui/pages/RacesPage.ts): a multipart POST to /races with its
+// A new race from its page's form (ui/pages/races-page.ts): a multipart POST to /races with its
 // name, date and GPX; the file goes to data/races/, then the browser to the race's page, or back
 // to the form with why not.
 
@@ -33,7 +34,9 @@ const formOf = (request: Request) =>
     () => ({ fields: new Map<string, string>(), files: new Map<string, UploadedFile>() }),
     (form, part) => {
       if (part._tag === 'Field') {
-        if (!form.fields.has(part.key)) form.fields.set(part.key, part.value)
+        if (!form.fields.has(part.key)) {
+          form.fields.set(part.key, part.value)
+        }
         return Effect.succeed(form)
       }
       return Effect.map(part.contentEffect, (bytes) => {
@@ -47,7 +50,7 @@ const formOf = (request: Request) =>
 
 const back = (error: UploadError, detail?: string) =>
   seeOther(
-    `/races?error=${error}${detail === undefined ? '' : `&detail=${encodeURIComponent(detail.slice(0, 200))}`}`
+    `/races?error=${error}${detail === undefined ? '' : `&detail=${encodeURIComponent(Str.slice(detail, 0, 200))}`}`
   )
 
 export const layer = HttpRouter.use(
@@ -63,18 +66,23 @@ export const layer = HttpRouter.use(
         if (!(yield* settings.enabled('races'))) {
           return HttpServerResponse.text('Not found\n', { status: 404 })
         }
-        if (!sized(request, MAX_FORM)) return back('size')
+        if (!sized(request, MAX_FORM)) {
+          return back('size')
+        }
         const form = yield* formOf(request).pipe(
           Effect.catch((error) =>
             // Not a form this page sends (or cut short): as one without its fields
             Effect.succeed<UploadError>(error.reason._tag === 'BodyTooLarge' ? 'size' : 'fields')
           )
         )
-        if (typeof form === 'string') return back(form)
+        if (typeof form === 'string') {
+          return back(form)
+        }
         const file = form.files.get('gpx')
+        const name = form.fields.get('name')
         const start = form.fields.get('start_time')
         const facts = Schema.decodeUnknownOption(FactsInputSchema)({
-          name: form.fields.get('name')?.trim(),
+          name: name === undefined ? undefined : Str.trim(name),
           date: form.fields.get('date'),
           ...(start === undefined || start === '' ? {} : { start_time: start }),
         })
@@ -82,16 +90,20 @@ export const layer = HttpRouter.use(
           return back('fields')
         }
         const refusal = uploadRefusal({ ...file, size: file.bytes.length })
-        if (refusal !== null) return back(refusal)
+        if (refusal !== null) {
+          return back(refusal)
+        }
         return yield* races
           .add({ facts: facts.value, gpx: new TextDecoder().decode(file.bytes) })
           .pipe(
             Effect.match({
               onSuccess: (slug) => seeOther(`/races/${slug}`),
               onFailure: (error) => {
-                if (error._tag === 'TerrainError') return back('terrain', error.message)
+                if (error._tag === 'TerrainError') {
+                  return back('terrain', error.message)
+                }
                 return back(
-                  error.reason === 'exists' ? 'exists' : error.reason === 'file' ? 'file' : 'gpx',
+                  error.reason === 'exists' || error.reason === 'file' ? error.reason : 'gpx',
                   error.message
                 )
               },

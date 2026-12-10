@@ -1,4 +1,12 @@
-import { Option, Schema } from 'effect'
+import {
+  Option,
+  Schema,
+  Record as Rec,
+  Array as Arr,
+  Number as Num,
+  pipe,
+  String as Str,
+} from 'effect'
 
 import { instantOf, InstantSchema } from '../../caffeine/intake.ts'
 import { EFFORTS, nextSetKg } from '../../strength/loads.ts'
@@ -11,25 +19,27 @@ import type { RunExercise, SessionRun } from '../../strength/strength.ts'
 // function of the run and the clock's time, so the player's update stays pure; the run is what
 // this browser keeps to survive a reload.
 
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const Entry = Schema.Struct({
-  reps: Schema.NullOr(Schema.Number),
-  kg: Schema.NullOr(Schema.Number),
-  seconds: Schema.NullOr(Schema.Number),
+  reps: Schema.NullOr(Schema.Finite),
+  kg: Schema.NullOr(Schema.Finite),
+  seconds: Schema.NullOr(Schema.Finite),
   effort: Schema.NullOr(Schema.Literals(EFFORTS)),
 })
 export type Entry = typeof Entry.Type
 
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const Run = Schema.Struct({
   key: Schema.String,
   started: Schema.NullOr(InstantSchema),
   index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   phase: Schema.Literals(['overview', 'work', 'rest', 'done']),
   // A timed step's clock: when it started (epoch ms)
-  clockFrom: Schema.NullOr(Schema.Number),
-  restEnds: Schema.NullOr(Schema.Number),
+  clockFrom: Schema.NullOr(Schema.Finite),
+  restEnds: Schema.NullOr(Schema.Finite),
   entries: Schema.Record(Schema.String, Entry),
   // The working load of each exercise, moved set by set
-  kg: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
+  kg: Schema.Record(Schema.String, Schema.NullOr(Schema.Finite)),
   note: Schema.String,
 })
 export type Run = typeof Run.Type
@@ -45,13 +55,15 @@ export const fresh = (session: SessionRun): Run => ({
   clockFrom: null,
   restEnds: null,
   entries: {},
-  kg: Object.fromEntries(
-    Object.values(session.exercises).map((exercise) => [exercise.id, exercise.advice.kg])
+  kg: Rec.fromEntries(
+    Arr.map(Rec.values(session.exercises), (exercise) => [exercise.id, exercise.advice.kg])
   ),
   note: '',
 })
 
-const decodeRun = Schema.decodeUnknownOption(Schema.fromJsonString(Run))
+const RunJson = Schema.fromJsonString(Run)
+const decodeRun = Schema.decodeUnknownOption(RunJson)
+const encodeRun = Schema.encodeOption(RunJson)
 
 // The run this browser kept for this session, else a new one
 export const restored = (stored: string | null, session: SessionRun): Run =>
@@ -63,7 +75,7 @@ export const restored = (stored: string | null, session: SessionRun): Run =>
 
 // What is kept of a run: nothing until it starts
 export const kept = (run: Run) =>
-  run.phase === 'overview' ? null : Schema.encodeSync(Schema.fromJsonString(Run))(run)
+  run.phase === 'overview' ? null : Option.getOrNull(encodeRun(run))
 
 // --- The current step
 
@@ -80,7 +92,9 @@ export interface Current {
 
 export const currentOf = (session: SessionRun, run: Run): Current | undefined => {
   const step = session.steps[run.index]
-  if (step === undefined) return undefined
+  if (step === undefined) {
+    return undefined
+  }
   const exercise = session.exercises[step.exercise]
   return {
     step,
@@ -121,27 +135,37 @@ export const begin = (session: SessionRun, run: Run, now: number): Run => ({
 
 export const startClock = (run: Run, now: number): Run => ({ ...run, clockFrom: now })
 
+// The loads after a set: its exercise's carried from the left side to the right one, then moved
+// with how the set went
+const movedKg = (run: Run, { step, exercise }: Current, done: Entry): Run['kg'] => {
+  if (!step.logged || done.kg === null) {
+    return run.kg
+  }
+  if (step.side === 'left') {
+    return { ...run.kg, [step.exercise]: done.kg }
+  }
+  return exercise === undefined
+    ? run.kg
+    : {
+        ...run.kg,
+        [step.exercise]: nextSetKg(
+          done.kg,
+          done,
+          exercise.advice.reps ?? step.reps,
+          exercise.advice.step_kg
+        ),
+      }
+}
+
 // The step done: its entry kept, the load moved, then the rest or the next step
 export const finish = (session: SessionRun, run: Run, done: Entry, now: number): Run => {
   const current = currentOf(session, run)
-  if (current === undefined) return run
-  const { step, exercise } = current
+  if (current === undefined) {
+    return run
+  }
+  const { step } = current
   const entries = step.logged ? { ...run.entries, [step.key]: done } : run.entries
-  const lastSide = step.side !== 'left'
-  const kg =
-    step.logged && lastSide && exercise !== undefined && done.kg !== null
-      ? {
-          ...run.kg,
-          [step.exercise]: nextSetKg(
-            done.kg,
-            done,
-            exercise.advice.reps ?? step.reps,
-            exercise.advice.step_kg
-          ),
-        }
-      : step.logged && step.side === 'left' && done.kg !== null
-        ? { ...run.kg, [step.exercise]: done.kg }
-        : run.kg
+  const kg = movedKg(run, current, done)
   const next = run.index + 1
   if (next >= session.steps.length) {
     return { ...run, entries, kg, phase: 'done', clockFrom: null, restEnds: null }
@@ -162,7 +186,9 @@ export const finish = (session: SessionRun, run: Run, done: Entry, now: number):
 // The rest over: the next step, its clock started at once when it is a drill
 export const advance = (session: SessionRun, run: Run, now: number): Run => {
   const next = run.index + 1
-  if (next >= session.steps.length) return { ...run, phase: 'done', restEnds: null }
+  if (next >= session.steps.length) {
+    return { ...run, phase: 'done', restEnds: null }
+  }
   return {
     ...run,
     index: next,
@@ -174,7 +200,9 @@ export const advance = (session: SessionRun, run: Run, now: number): Run => {
 
 export const edit = (session: SessionRun, run: Run, patch: Partial<Entry>): Run => {
   const current = currentOf(session, run)
-  if (current === undefined) return run
+  if (current === undefined) {
+    return run
+  }
   return {
     ...run,
     entries: { ...run.entries, [current.step.key]: { ...current.entry, ...patch } },
@@ -214,7 +242,7 @@ export const resume = (run: Run): Run => ({
 // --- The clocks' ends and their beeps
 
 // A beep, named so that it sounds once however many ticks see it due
-export interface Ping {
+interface Ping {
   readonly what: string
   readonly frequency: number
   readonly ms: number
@@ -235,7 +263,9 @@ const over = (what: string): Ping => ({ what, frequency: 990, ms: 400 })
 export const tick = (session: SessionRun, run: Run, now: number): Ticked => {
   if (run.phase === 'rest' && run.restEnds !== null) {
     const remaining = Math.ceil((run.restEnds - now) / 1000)
-    if (remaining > 3) return { run, ping: null, buzz: null }
+    if (remaining > 3) {
+      return { run, ping: null, buzz: null }
+    }
     return remaining > 0
       ? { run, ping: countdown(`rest-${run.index}-${remaining}`), buzz: null }
       : {
@@ -247,7 +277,9 @@ export const tick = (session: SessionRun, run: Run, now: number): Ticked => {
   const current = currentOf(session, run)
   if (run.phase === 'work' && run.clockFrom !== null && current?.timed === true) {
     const remaining = Math.ceil(current.target - (now - run.clockFrom) / 1000)
-    if (remaining > 3) return { run, ping: null, buzz: null }
+    if (remaining > 3) {
+      return { run, ping: null, buzz: null }
+    }
     return remaining > 0
       ? { run, ping: countdown(`work-${run.index}-${remaining}`), buzz: null }
       : {
@@ -262,10 +294,12 @@ export const tick = (session: SessionRun, run: Run, now: number): Ticked => {
 // --- What goes to the logbook
 
 export const loggedSets = (session: SessionRun, entries: Run['entries']): Array<LoggedSet> =>
-  session.steps.flatMap((step) => {
+  Arr.flatMap(session.steps, (step) => {
     const done = entries[step.key]
     const exercise = session.exercises[step.exercise]
-    if (!step.logged || done === undefined || exercise === undefined) return []
+    if (!step.logged || done === undefined || exercise === undefined) {
+      return []
+    }
     return [
       {
         exercise: step.exercise,
@@ -286,15 +320,18 @@ export const loggedSets = (session: SessionRun, entries: Run['entries']): Array<
 
 // The kilos lifted, every rep counted
 export const volumeOf = (sets: ReadonlyArray<LoggedSet>) =>
-  sets.reduce((sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0), 0)
+  Arr.reduce(sets, 0, (sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0))
 
 // The sets by exercise in the order done: an exercise may come back in a circuit
 export const byExercise = (sets: ReadonlyArray<LoggedSet>) => {
   const groups: Array<{ readonly name: string; readonly sets: Array<LoggedSet> }> = []
   for (const set of sets) {
     const current = groups.at(-1)
-    if (current?.sets[0]?.exercise === set.exercise) current.sets.push(set)
-    else groups.push({ name: set.name, sets: [set] })
+    if (current?.sets[0]?.exercise === set.exercise) {
+      current.sets.push(set)
+    } else {
+      groups.push({ name: set.name, sets: [set] })
+    }
   }
   return groups
 }
@@ -303,10 +340,10 @@ export const byExercise = (sets: ReadonlyArray<LoggedSet>) => {
 
 // What was typed, a comma or a point for the decimals; null when it is no number
 export const typedNumber = (text: string): number | null => {
-  const trimmed = text.replace(',', '.').trim()
+  const trimmed = pipe(text, Str.replace(',', '.'), Str.trim)
   const parsed = Number(trimmed)
   return trimmed === '' || !Number.isFinite(parsed) ? null : Math.max(0, parsed)
 }
 
 export const stepped = (value: number | null, by: number) =>
-  Math.max(0, Math.round(((value ?? 0) + by) * 100) / 100)
+  Math.max(0, Num.round((value ?? 0) + by, 2))

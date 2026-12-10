@@ -1,3 +1,5 @@
+import { Array as Arr, Option } from 'effect'
+
 import { addDays } from './days.ts'
 import { mean, present } from './numbers.ts'
 
@@ -54,8 +56,13 @@ interface Normal {
 // The mean and population SD of 7 values or more
 const normalOf = (values: ReadonlyArray<number>): Normal | null => {
   const average = mean(values)
-  if (average === null || values.length < MIN_NIGHTS) return null
-  return { mean: average, sd: Math.sqrt(mean(values.map((value) => (value - average) ** 2)) ?? 0) }
+  if (average === null || values.length < MIN_NIGHTS) {
+    return null
+  }
+  return {
+    mean: average,
+    sd: Math.sqrt(mean(Arr.map(values, (value) => (value - average) ** 2)) ?? 0),
+  }
 }
 
 type Assessment =
@@ -72,7 +79,9 @@ const assess = (
   worse: 'below' | 'above',
   floor: number
 ): Assessment => {
-  if (raw === null) return { kind: 'missing', reason: `${label} non mesurée cette nuit` }
+  if (raw === null) {
+    return { kind: 'missing', reason: `${label} non mesurée cette nuit` }
+  }
   if (normal === null) {
     return { kind: 'missing', reason: `pas assez de nuits pour la normale de la ${label}` }
   }
@@ -90,16 +99,25 @@ const measureOf = (assessment: Assessment) =>
 const reasonOf = (assessment: Assessment) =>
   assessment.kind === 'normal' ? null : assessment.reason
 
+// Red on both measures off; orange on one, or on what holds green back
+const lightOf = (offs: number, held: boolean): Light => {
+  if (offs === 2) {
+    return 'red'
+  }
+  return offs === 1 || held ? 'orange' : 'green'
+}
+
 export const verdict = (today: string, readings: ReadonlyArray<Reading>): Verdict => {
-  const night = readings.find((reading) => reading.day === today)
+  const night = Option.getOrUndefined(Arr.findFirst(readings, (reading) => reading.day === today))
   if (night === undefined || (night.hrv === null && night.resting_hr === null)) {
     return { kind: 'no-night' }
   }
-  const before = readings.filter(
+  const before = Arr.filter(
+    readings,
     (reading) => reading.day >= addDays(today, -NORMAL_DAYS) && reading.day < today
   )
-  const hrvs = present(before.map((reading) => reading.hrv))
-  const restings = present(before.map((reading) => reading.resting_hr))
+  const hrvs = present(Arr.map(before, (reading) => reading.hrv))
+  const restings = present(Arr.map(before, (reading) => reading.resting_hr))
   const hrvNormal = normalOf(hrvs)
   const restingNormal = normalOf(restings)
   if (hrvNormal === null && restingNormal === null) {
@@ -108,11 +126,11 @@ export const verdict = (today: string, readings: ReadonlyArray<Reading>): Verdic
   const hrv = assess('HRV', night.hrv, hrvNormal, 'below', 4)
   const resting = assess('FC au repos', night.resting_hr, restingNormal, 'above', 3)
   const recovering = (night.recovery_time_h ?? 0) > RECOVERING_H
-  const offs = [hrv, resting].filter((assessment) => assessment.kind === 'off').length
+  const offs = Arr.filter([hrv, resting], (assessment) => assessment.kind === 'off').length
   const missing = hrv.kind === 'missing' || resting.kind === 'missing'
   return {
     kind: 'judged',
-    light: offs === 2 ? 'red' : offs === 1 || recovering || missing ? 'orange' : 'green',
+    light: lightOf(offs, recovering || missing),
     reasons: present([
       reasonOf(hrv),
       reasonOf(resting),
@@ -143,13 +161,17 @@ export const plannedBurn = (
   rest: number | null,
   planned: ReadonlyArray<{ readonly kcal: number | null; readonly minutes: number | null }>
 ): Burn => {
-  if (rest === null) return { kind: 'no-rest' }
-  const priced = planned.flatMap(({ kcal, minutes }) =>
+  if (rest === null) {
+    return { kind: 'no-rest' }
+  }
+  const priced = Arr.flatMap(planned, ({ kcal, minutes }) =>
     kcal === null || minutes === null ? [] : [{ kcal, minutes }]
   )
-  if (priced.length < planned.length) return { kind: 'session-unknown', rest }
+  if (priced.length < planned.length) {
+    return { kind: 'session-unknown', rest }
+  }
   const sessions = Math.round(
-    priced.reduce((sum, { kcal, minutes }) => sum + kcal - (rest / 1440) * minutes, 0)
+    Arr.reduce(priced, 0, (sum, { kcal, minutes }) => sum + kcal - (rest / 1440) * minutes)
   )
   return { kind: 'known', rest, sessions, total: rest + sessions }
 }

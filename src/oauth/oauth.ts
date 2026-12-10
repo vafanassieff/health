@@ -1,8 +1,24 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- timingSafeEqual has no Effect equivalent
+import { timingSafeEqual } from 'node:crypto'
 
-import { Clock, Config, Context, Effect, Layer, Option, Predicate } from 'effect'
+import {
+  Clock,
+  Config,
+  Context,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Predicate,
+  Schema,
+  String as Str,
+  Array as Arr,
+  pipe,
+} from 'effect'
+import { Digest, SecureRandom } from 'effect/crypto'
+import { Base64Url } from 'effect/encoding'
 import type { SqlError } from 'effect/sql'
 
 import { failureLog } from '../auth.ts'
@@ -31,7 +47,7 @@ const RACE_MS = 30_000
 const ACCESS_PREFIX = 'gma_'
 const REFRESH_PREFIX = 'gmr_'
 
-export const migrationsFolder = migrationsOf('auth')
+const migrationsFolder = migrationsOf('auth')
 
 // RFC 6749's error answers (and RFC 7591's for the registration)
 export type OAuthError = { readonly error: string; readonly error_description: string }
@@ -93,26 +109,32 @@ export interface GrantView {
 
 // One of this server's tokens, by its look: never a password to check
 export const isOAuthToken = (value: string) =>
-  value.startsWith(ACCESS_PREFIX) || value.startsWith(REFRESH_PREFIX)
+  Str.startsWith(value, ACCESS_PREFIX) || Str.startsWith(value, REFRESH_PREFIX)
 
 // The same MCP: a trailing slash aside
 const sameResource = (asked: string, resource: string) =>
-  asked.replace(/\/$/u, '') === resource.replace(/\/$/u, '')
+  Str.replace(asked, /\/$/u, '') === Str.replace(resource, /\/$/u, '')
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
-// A client's redirect URIs, from their JSON
+const utf8 = new TextEncoder()
+// A client's redirect URIs, from their JSON (this server wrote it: anything else is a defect)
+const RedirectUris = Schema.fromJsonString(Schema.Array(Schema.String))
 const redirectUrisOf = (client: Pick<ClientRow, 'redirect_uris'>) =>
-  JSON.parse(client.redirect_uris) as ReadonlyArray<string>
-const randomToken = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`
-const iso = (ms: number) => new Date(ms).toISOString()
+  Effect.orDie(Schema.decodeEffect(RedirectUris)(client.redirect_uris))
+const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms))
 
 // An https address, or http on this machine (a native app's loopback, RFC 8252); no fragment
 export const redirectAllowed = (uri: string) => {
-  if (uri.length > 512) return false
+  if (uri.length > 512) {
+    return false
+  }
   try {
     const url = new URL(uri)
-    if (url.hash !== '' || url.username !== '' || url.password !== '') return false
-    if (url.protocol === 'https:') return true
+    if (url.hash !== '' || url.username !== '' || url.password !== '') {
+      return false
+    }
+    if (url.protocol === 'https:') {
+      return true
+    }
     return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   } catch {
     return false
@@ -123,12 +145,16 @@ const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/u
 const challengePattern = /^[A-Za-z0-9_-]{43}$/u
 
 // PKCE S256: the verifier's SHA-256, base64url, is the challenge given to /authorize
-export const pkceMatches = (verifier: string, challenge: string) => {
-  if (!verifierPattern.test(verifier)) return false
-  const computed = Buffer.from(createHash('sha256').update(verifier).digest('base64url'))
+export const pkceMatches = Effect.fnUntraced(function* (verifier: string, challenge: string) {
+  if (!verifierPattern.test(verifier)) {
+    return false
+  }
+  const digest = yield* Digest.Digest
+  const hash = yield* digest.digest(Digest.sha256, utf8.encode(verifier))
+  const computed = Buffer.from(Base64Url.encode(hash))
   const expected = Buffer.from(challenge)
   return computed.length === expected.length && timingSafeEqual(computed, expected)
-}
+})
 
 interface PendingCode {
   readonly client_id: string
@@ -174,14 +200,18 @@ export class OAuth extends Context.Service<
   static readonly layer = Layer.effect(
     OAuth,
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const digest = yield* Digest.Digest
+      const random = yield* SecureRandom.SecureRandom
       const passwordPath = yield* Config.String('PASSWORD_PATH').pipe(
-        Config.withDefault(join('.tokens', 'password'))
+        Config.withDefault(path.join('.tokens', 'password'))
       )
-      const path = yield* Config.String('AUTH_DATABASE_PATH').pipe(
-        Config.withDefault(join(dirname(passwordPath), 'auth.db'))
+      const file = yield* Config.String('AUTH_DATABASE_PATH').pipe(
+        Config.withDefault(path.join(path.dirname(passwordPath), 'auth.db'))
       )
-      yield* Effect.promise(() => mkdir(dirname(path), { recursive: true, mode: 0o700 }))
-      const { sql, transaction } = yield* connect(path, migrationsFolder, {
+      yield* Effect.orDie(fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 }))
+      const { sql, transaction } = yield* connect(file, yield* migrationsFolder, {
         foreignKeys: true,
       }).pipe(Effect.orDie)
       // A failing query is a defect: the request fails, nothing is half done (a read is one
@@ -190,6 +220,10 @@ export class OAuth extends Context.Service<
       const write = <A>(effect: Effect.Effect<A, SqlError.SqlError>) =>
         Effect.orDie(transaction(effect))
       const now = Clock.currentTimeMillis
+      const sha256 = (value: string) => digest.digestHex(Digest.sha256, utf8.encode(value))
+      // 32 random bytes: a code, a token after its prefix
+      const secret = Effect.map(random.randomBytes(32), Base64Url.encode)
+      const randomToken = (prefix: string) => Effect.map(secret, (value) => `${prefix}${value}`)
 
       // Codes live a minute, in memory: one use each
       const codes = new Map<string, PendingCode>()
@@ -198,7 +232,9 @@ export class OAuth extends Context.Service<
 
       const register = Effect.fn('OAuth.register')(function* (body: unknown, from: string) {
         const at = yield* now
-        if (registrations.blocked(from, at)) return 'throttled' as const
+        if (registrations.blocked(from, at)) {
+          return 'throttled' as const
+        }
         registrations.record(from, at)
         if (!Predicate.isObject(body)) {
           return failure('invalid_client_metadata', 'A JSON object is expected.')
@@ -206,10 +242,10 @@ export class OAuth extends Context.Service<
         const metadata = body
         const uris = metadata['redirect_uris']
         if (
-          !Array.isArray(uris) ||
+          !Arr.isArray(uris) ||
           uris.length === 0 ||
           uris.length > 5 ||
-          !uris.every((uri): uri is string => typeof uri === 'string' && redirectAllowed(uri))
+          !Arr.every(uris, (uri): uri is string => typeof uri === 'string' && redirectAllowed(uri))
         ) {
           return failure(
             'invalid_redirect_uri',
@@ -219,22 +255,23 @@ export class OAuth extends Context.Service<
         const grantTypes = metadata['grant_types']
         if (
           grantTypes !== undefined &&
-          !(Array.isArray(grantTypes) && grantTypes.includes('authorization_code'))
+          !(Arr.isArray(grantTypes) && grantTypes.includes('authorization_code'))
         ) {
           return failure('invalid_client_metadata', 'Only the authorization code grant.')
         }
         const named = metadata['client_name']
         const name =
-          typeof named === 'string' && named.trim() !== ''
-            ? named.trim().slice(0, 100)
+          typeof named === 'string' && Str.trim(named) !== ''
+            ? pipe(named, Str.trim, Str.slice(0, 100))
             : 'Application MCP'
-        const id = randomUUID()
+        const id = yield* random.uuidV4()
+        const redirectUris = yield* Effect.orDie(Schema.encodeEffect(RedirectUris)(uris))
         yield* write(
           Effect.gen(function* () {
             yield* sql`INSERT INTO clients ${sql.insert({
               id,
               name,
-              redirect_uris: JSON.stringify(uris),
+              redirect_uris: redirectUris,
               created_at: iso(at),
             })}`
             // The idle registrations past the newest IDLE_CLIENTS, but the young ones (one may be
@@ -267,12 +304,16 @@ export class OAuth extends Context.Service<
             ? []
             : yield* read(sql<Pick<ClientRow, 'id' | 'name' | 'redirect_uris'>>`
                 SELECT id, name, redirect_uris FROM clients WHERE id = ${request.client_id}`)
-        if (client === undefined) return 'client' satisfies Refusal
+        if (client === undefined) {
+          return 'client' satisfies Refusal
+        }
         const redirect = request.redirect_uri
-        if (redirect === undefined || !redirectUrisOf(client).includes(redirect)) {
+        if (redirect === undefined || !Arr.contains(yield* redirectUrisOf(client), redirect)) {
           return 'redirect' satisfies Refusal
         }
-        if (request.response_type !== 'code') return 'response_type' satisfies Refusal
+        if (request.response_type !== 'code') {
+          return 'response_type' satisfies Refusal
+        }
         const challenge = request.code_challenge
         if (
           request.code_challenge_method !== 'S256' ||
@@ -304,13 +345,19 @@ export class OAuth extends Context.Service<
         allowed: boolean
       ) {
         const checked = yield* check(request, resource)
-        if (typeof checked === 'string') return checked
+        if (typeof checked === 'string') {
+          return checked
+        }
         const back = new URL(checked.redirect_uri)
         if (allowed) {
           const at = yield* now
-          for (const [key, pending] of codes) if (pending.expires <= at) codes.delete(key)
-          const code = randomBytes(32).toString('base64url')
-          codes.set(sha256(code), {
+          for (const [key, pending] of codes) {
+            if (pending.expires <= at) {
+              codes.delete(key)
+            }
+          }
+          const code = yield* secret
+          codes.set(yield* sha256(code), {
             client_id: checked.client_id,
             redirect_uri: checked.redirect_uri,
             code_challenge: checked.code_challenge,
@@ -321,19 +368,24 @@ export class OAuth extends Context.Service<
         } else {
           back.searchParams.set('error', 'access_denied')
         }
-        if (checked.state !== undefined) back.searchParams.set('state', checked.state)
+        if (checked.state !== undefined) {
+          back.searchParams.set('state', checked.state)
+        }
         // RFC 9207: which server answers
         back.searchParams.set('iss', issuer)
         return { location: back.toString() }
       })
 
+      const matches = (verifier: string, challenge: string) =>
+        Effect.provideService(pkceMatches(verifier, challenge), Digest.Digest, digest)
+
       // New tokens: an access token, and a refresh token to put on the grant
-      const mint = (at: number) => {
-        const access = randomToken(ACCESS_PREFIX)
-        const refresh = randomToken(REFRESH_PREFIX)
+      const mint = Effect.fnUntraced(function* (at: number) {
+        const access = yield* randomToken(ACCESS_PREFIX)
+        const refresh = yield* randomToken(REFRESH_PREFIX)
         return {
-          access: { hash: sha256(access), expires_at: iso(at + ACCESS_MS) },
-          refresh: { hash: sha256(refresh), expires_at: iso(at + REFRESH_MS) },
+          access: { hash: yield* sha256(access), expires_at: iso(at + ACCESS_MS) },
+          refresh: { hash: yield* sha256(refresh), expires_at: iso(at + REFRESH_MS) },
           answer: {
             access_token: access,
             token_type: 'Bearer',
@@ -342,7 +394,7 @@ export class OAuth extends Context.Service<
             scope: SCOPE,
           } satisfies TokenAnswer,
         }
-      }
+      })
 
       // The expired: access tokens, and grants whose refresh token expired
       const sweep = (at: number) =>
@@ -358,15 +410,17 @@ export class OAuth extends Context.Service<
         yield* sweep(at)
         const clientId = field('client_id')
         const asked = field('resource')
-        if (clientId === null) return failure('invalid_request', 'client_id is missing.')
-        switch (field('grant_type')) {
+        if (clientId === null) {
+          return failure('invalid_request', 'client_id is missing.')
+        }
+        switch (field('grant_type') ?? '') {
           case 'authorization_code': {
             const code = field('code')
             const verifier = field('code_verifier')
             if (code === null || verifier === null) {
               return failure('invalid_request', 'code and code_verifier are required.')
             }
-            const key = sha256(code)
+            const key = yield* sha256(code)
             const pending = codes.get(key)
             codes.delete(key)
             if (
@@ -374,18 +428,20 @@ export class OAuth extends Context.Service<
               pending.expires <= at ||
               pending.client_id !== clientId ||
               pending.redirect_uri !== field('redirect_uri') ||
-              !pkceMatches(verifier, pending.code_challenge) ||
+              !(yield* matches(verifier, pending.code_challenge)) ||
               (asked !== null && !sameResource(asked, pending.resource))
             ) {
               return failure('invalid_grant', 'The code is invalid, used or expired.')
             }
-            const minted = mint(at)
+            const minted = yield* mint(at)
             const created = yield* write(
               Effect.gen(function* () {
                 const [client] = yield* sql<Pick<ClientRow, 'id'>>`
                   SELECT id FROM clients WHERE id = ${clientId}`
-                if (client === undefined) return false
-                const grantId = randomUUID()
+                if (client === undefined) {
+                  return false
+                }
+                const grantId = yield* random.uuidV4()
                 yield* sql`INSERT INTO grants ${sql.insert({
                   id: grantId,
                   client_id: clientId,
@@ -404,14 +460,18 @@ export class OAuth extends Context.Service<
                 return true
               })
             )
-            if (!created) return failure('invalid_client', 'The client is no longer registered.')
+            if (!created) {
+              return failure('invalid_client', 'The client is no longer registered.')
+            }
             return minted.answer
           }
           case 'refresh_token': {
             const refresh = field('refresh_token')
-            if (refresh === null) return failure('invalid_request', 'refresh_token is required.')
-            const hash = sha256(refresh)
-            const minted = mint(at)
+            if (refresh === null) {
+              return failure('invalid_request', 'refresh_token is required.')
+            }
+            const hash = yield* sha256(refresh)
+            const minted = yield* mint(at)
             // One transaction: two refreshes with one token never both win
             const rotated = yield* write(
               Effect.gen(function* () {
@@ -462,7 +522,7 @@ export class OAuth extends Context.Service<
       })
 
       const revoke = Effect.fn('OAuth.revoke')(function* (given: string) {
-        const hash = sha256(given)
+        const hash = yield* sha256(given)
         yield* write(
           Effect.gen(function* () {
             const [access] = yield* sql<Pick<AccessTokenRow, 'grant_id'>>`
@@ -476,12 +536,17 @@ export class OAuth extends Context.Service<
       })
 
       const verify = Effect.fn('OAuth.verify')(function* (given: string, resource: string) {
-        if (!given.startsWith(ACCESS_PREFIX)) return false
+        if (!Str.startsWith(given, ACCESS_PREFIX)) {
+          return false
+        }
         const at = yield* now
+        const hash = yield* sha256(given)
         const [found] = yield* read(sql<Pick<GrantRow, 'id' | 'resource'>>`
           SELECT g.id, g.resource FROM access_tokens t JOIN grants g ON g.id = t.grant_id
-          WHERE t.hash = ${sha256(given)} AND t.expires_at > ${iso(at)}`)
-        if (found === undefined || found.resource !== resource) return false
+          WHERE t.hash = ${hash} AND t.expires_at > ${iso(at)}`)
+        if (found === undefined || found.resource !== resource) {
+          return false
+        }
         yield* write(sql`UPDATE grants SET used_at = ${iso(at)} WHERE id = ${found.id}`)
         return true
       })
@@ -490,14 +555,16 @@ export class OAuth extends Context.Service<
         SELECT g.id, c.name AS client_name, c.redirect_uris, g.created_at, g.used_at
         FROM grants g JOIN clients c ON c.id = g.client_id
         ORDER BY g.used_at DESC`).pipe(
-        Effect.map((rows) =>
-          rows.map(({ redirect_uris, ...row }): GrantView => ({
-            ...row,
-            redirect_host: Option.fromNullishOr(redirectUrisOf({ redirect_uris })[0]).pipe(
-              Option.map((uri) => new URL(uri).host),
-              Option.getOrElse(() => '')
-            ),
-          }))
+        Effect.flatMap(
+          Effect.forEach(({ redirect_uris, ...row }) =>
+            Effect.map(redirectUrisOf({ redirect_uris }), (uris): GrantView => ({
+              ...row,
+              redirect_host: Arr.head(uris).pipe(
+                Option.map((uri) => new URL(uri).host),
+                Option.getOrElse(() => '')
+              ),
+            }))
+          )
         )
       )
 
@@ -518,5 +585,5 @@ export class OAuth extends Context.Service<
         ),
       })
     })
-  )
+  ).pipe(Layer.provide(Layer.merge(Digest.layerWebCrypto, SecureRandom.layerWebCrypto)))
 }

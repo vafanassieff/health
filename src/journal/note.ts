@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, String as Str } from 'effect'
 
 import { PAIN_KINDS, PAIN_WHEN, SIDES } from './body-terms.ts'
 
@@ -13,7 +13,7 @@ const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u))
 // note undecodable.
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -2, maximum: 2 }))
 
-// A pain pinned on the body map (ui/pages/BodyPage.ts) or logged with log_note: the structure is an id
+// A pain pinned on the body map (ui/pages/body-page.ts) or logged with log_note: the structure is an id
 // of data/anatomy/structures.json (e.g. vastus_lateralis_r)
 export const NoteBodyJson = Schema.Struct({
   structure: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,64}$/u)),
@@ -40,6 +40,6 @@ export type JournalNote = typeof JournalNoteJson.Type
 
 // Its file, relative to data/ (no ':' in a file name)
 export const notePath = (time: string) =>
-  `journal/${time.slice(0, 4)}/${time.replaceAll(':', '-')}.json`
+  `journal/${Str.slice(time, 0, 4)}/${Str.replaceAll(time, ':', '-')}.json`
 
 export const decodeNote = Schema.decodeUnknownOption(JournalNoteJson)

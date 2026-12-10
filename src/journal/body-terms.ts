@@ -1,5 +1,6 @@
 // The words of a pain pinned on the body map (see note.ts's NoteBody): no imports, for the
 // browser's bundle. The values are the API's; the labels are the page's, in French.
+import { Array as Arr, pipe } from 'effect'
 
 export const SIDES = ['left', 'right', 'midline'] as const
 export type Side = (typeof SIDES)[number]
@@ -68,6 +69,10 @@ export const painSummary = (
   body: { readonly pain: number; readonly kind: PainKind; readonly when: ReadonlyArray<PainWhen> },
   where: string
 ) => {
-  const moments = body.when.map((moment) => PAIN_WHEN_LABEL[moment]).join(', ')
+  const moments = pipe(
+    body.when,
+    Arr.map((moment) => PAIN_WHEN_LABEL[moment]),
+    Arr.join(', ')
+  )
   return `${PAIN_KIND_PHRASE[body.kind]} ${body.pain}/10, ${where}${moments === '' ? '' : ` : ${moments}`}.`
 }

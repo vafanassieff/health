@@ -1,3 +1,5 @@
+import { Array as Arr, Number as Num, Order, pipe } from 'effect'
+
 import { addDays, mondayOf } from '../days.ts'
 
 // The strength sessions done, without I/O: the sessions per week against the target, each key
@@ -29,7 +31,7 @@ export interface WeekCount {
   readonly sessions: number
 }
 
-export interface ProgressPoint {
+interface ProgressPoint {
   readonly day: string
   readonly activity_id: number
   readonly sets: number
@@ -78,28 +80,38 @@ export const weeklyCounts = (
 export const epley = (kg: number | null, reps: number | null): number | null =>
   kg === null || reps === null || kg <= 0 || reps < 1 || reps > 12
     ? null
-    : Math.round(kg * (1 + reps / 30) * 10) / 10
+    : Num.round(kg * (1 + reps / 30), 1)
 
-export const keyOf = (set: Pick<SetRow, 'category' | 'exercise_name'>) =>
+const keyOf = (set: Pick<SetRow, 'category' | 'exercise_name'>) =>
   set.category === null || set.exercise_name === null
     ? null
     : `${set.category}/${set.exercise_name}`
 
-const maxOrNull = (values: ReadonlyArray<number | null>) => {
-  const present = values.filter((value) => value !== null)
-  return present.length === 0 ? null : Math.max(...present)
-}
+const maxOrNull = (values: ReadonlyArray<number | null>) =>
+  pipe(
+    values,
+    Arr.filter((value) => value !== null),
+    Arr.match({ onEmpty: () => null, onNonEmpty: Arr.max(Order.Number) })
+  )
 
 const pointOf = (activity: StrengthActivity, sets: ReadonlyArray<SetRow>): ProgressPoint => ({
   day: activity.day,
   activity_id: activity.id,
   sets: sets.length,
-  reps: sets.reduce((sum, set) => sum + (set.reps ?? 0), 0),
-  top_kg: maxOrNull(sets.map((set) => set.weight_kg)),
-  e1rm_kg: maxOrNull(sets.map((set) => epley(set.weight_kg, set.reps))),
-  volume_kg: Math.round(sets.reduce((sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0), 0)),
-  seconds: Math.round(sets.reduce((sum, set) => sum + (set.duration_s ?? 0), 0)),
+  reps: Arr.reduce(sets, 0, (sum, set) => sum + (set.reps ?? 0)),
+  top_kg: maxOrNull(Arr.map(sets, (set) => set.weight_kg)),
+  e1rm_kg: maxOrNull(Arr.map(sets, (set) => epley(set.weight_kg, set.reps))),
+  volume_kg: Math.round(
+    Arr.reduce(sets, 0, (sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0))
+  ),
+  seconds: Math.round(Arr.reduce(sets, 0, (sum, set) => sum + (set.duration_s ?? 0))),
 })
+
+// Oldest first, the sessions of a day in their ids' order
+const byDay = Order.combine(
+  Order.mapInput(Order.String, (activity: StrengthActivity) => activity.day),
+  Order.mapInput(Order.Number, (activity: StrengthActivity) => activity.id)
+)
 
 // Each exercise of `keys` (the programme's), then any other done in two sessions or more: its
 // points session by session, oldest first; `nameOf` names a key
@@ -109,24 +121,29 @@ export const progressions = (
   keys: ReadonlyArray<string>,
   nameOf: (key: string) => string
 ): Array<Progression> => {
-  const dayOrder = activities.toSorted((a, b) => a.day.localeCompare(b.day) || a.id - b.id)
+  const dayOrder = Arr.sort(activities, byDay)
   const byKey = Map.groupBy(
-    sets.filter((set) => keyOf(set) !== null),
+    Arr.filter(sets, (set) => keyOf(set) !== null),
     (set) => keyOf(set) ?? ''
   )
   const pointsOf = (key: string) => {
     const byActivity = Map.groupBy(byKey.get(key) ?? [], (set) => set.activity_id)
-    return dayOrder.flatMap((activity) => {
+    return Arr.flatMap(dayOrder, (activity) => {
       const done = byActivity.get(activity.id)
       return done === undefined ? [] : [pointOf(activity, done)]
     })
   }
-  const others = [...byKey.keys()].filter(
-    (key) => !keys.includes(key) && new Set(byKey.get(key)?.map((set) => set.activity_id)).size >= 2
+  const others = Arr.filter(
+    [...byKey.keys()],
+    (key) =>
+      !keys.includes(key) &&
+      new Set(Arr.map(byKey.get(key) ?? [], (set) => set.activity_id)).size >= 2
   )
-  return [...new Set([...keys, ...others])]
-    .map((key) => ({ key, name: nameOf(key), points: pointsOf(key) }))
-    .filter((progression) => progression.points.length > 0)
+  return pipe(
+    [...new Set([...keys, ...others])],
+    Arr.map((key) => ({ key, name: nameOf(key), points: pointsOf(key) })),
+    Arr.filter((progression) => progression.points.length > 0)
+  )
 }
 
 // The newest session, its sets grouped by exercise in the order done
@@ -135,30 +152,36 @@ export const lastSession = (
   activities: ReadonlyArray<StrengthActivity>,
   nameOf: (key: string) => string
 ): LastSession | null => {
-  const [activity] = activities.toSorted((a, b) => b.day.localeCompare(a.day) || b.id - a.id)
-  if (activity === undefined) return null
-  const own = sets
-    .filter((set) => set.activity_id === activity.id)
-    .toSorted((a, b) => a.idx - b.idx)
+  const [activity] = Arr.sort(activities, Order.flip(byDay))
+  if (activity === undefined) {
+    return null
+  }
+  const own = pipe(
+    sets,
+    Arr.filter((set) => set.activity_id === activity.id),
+    Arr.sortWith((set) => set.idx, Order.Number)
+  )
   // Consecutive sets of one exercise are one line; the same exercise later again is a new one
   const exercises: Array<{ key: string | null; name: string; sets: Array<SetRow> }> = []
   for (const set of own) {
     const key = keyOf(set)
     const current = exercises.at(-1)
-    if (current !== undefined && current.key === key) current.sets.push(set)
-    else
+    if (current?.key === key) {
+      current.sets.push(set)
+    } else {
       exercises.push({
         key,
         name: key === null ? 'exercice non reconnu' : nameOf(key),
         sets: [set],
       })
+    }
   }
   return {
     activity,
-    exercises: exercises.map(({ key, name, sets: done }) => ({
+    exercises: Arr.map(exercises, ({ key, name, sets: done }) => ({
       key,
       name,
-      sets: done.map(({ reps, weight_kg, duration_s }) => ({ reps, weight_kg, duration_s })),
+      sets: Arr.map(done, ({ reps, weight_kg, duration_s }) => ({ reps, weight_kg, duration_s })),
     })),
   }
 }

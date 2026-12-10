@@ -1,4 +1,7 @@
-import { type Catalog, structureLabel, structureOf, type Tissue } from '../anatomy/catalog.ts'
+import { Array as Arr, Order, pipe } from 'effect'
+
+import { structureLabel, structureOf } from '../anatomy/catalog.ts'
+import type { Catalog, Tissue } from '../anatomy/catalog.ts'
 
 import type { Side } from './body-terms.ts'
 import type { NoteBody } from './note.ts'
@@ -66,10 +69,12 @@ export const namesOf = (
 }
 
 const trendOf = (pins: ReadonlyArray<BodyPin>): StructureTrend | null => {
-  const [first] = pins
-  const last = pins.at(-1)
-  if (first === undefined || last === undefined) return null
-  const series = pins.map((pin) => ({ day: pin.day, pain: pin.body.pain }))
+  if (!Arr.isReadonlyArrayNonEmpty(pins)) {
+    return null
+  }
+  const first = Arr.headNonEmpty(pins)
+  const last = Arr.lastNonEmpty(pins)
+  const series = Arr.map(pins, (pin) => ({ day: pin.day, pain: pin.body.pain }))
   return {
     structure: first.body.structure,
     side: first.body.side,
@@ -78,11 +83,20 @@ const trendOf = (pins: ReadonlyArray<BodyPin>): StructureTrend | null => {
     first_day: first.day,
     last_day: last.day,
     latest_pain: last.body.pain,
-    max_pain: Math.max(...series.map((point) => point.pain)),
+    max_pain: pipe(
+      pins,
+      Arr.map((pin) => pin.body.pain),
+      Arr.max(Order.Number)
+    ),
     change: last.body.pain - first.body.pain,
     series,
   }
 }
+
+const worstNowFirst = Order.combine(
+  Order.mapInput(Order.flip(Order.Number), (trend: StructureTrend) => trend.latest_pain),
+  Order.mapInput(Order.flip(Order.String), (trend: StructureTrend) => trend.last_day)
+)
 
 // `notes` in day, then time order (Tools.bodyNotes')
 export const bodyHistory = (
@@ -90,7 +104,7 @@ export const bodyHistory = (
   notes: ReadonlyArray<BodyNote>,
   catalog: Catalog | null
 ): BodyHistory => {
-  const pins = notes.map((note): BodyPin => {
+  const pins = Arr.map(notes, (note): BodyPin => {
     const structure = structureOf(catalog, note.body.structure)
     return {
       ...note,
@@ -99,12 +113,11 @@ export const bodyHistory = (
       region: structure?.region ?? null,
     }
   })
-  const structures = [
-    ...Map.groupBy(pins, (pin) => `${pin.body.structure}/${pin.body.side}`).values(),
-  ]
-    .flatMap((group) => trendOf(group) ?? [])
-    .toSorted((a, b) => b.latest_pain - a.latest_pain || b.last_day.localeCompare(a.last_day))
-  return { ...period, pins, structures }
+  const trends = Arr.flatMapNullishOr(
+    [...Map.groupBy(pins, (pin) => `${pin.body.structure}/${pin.body.side}`).values()],
+    trendOf
+  )
+  return { ...period, pins, structures: Arr.sort(trends, worstNowFirst) }
 }
 
 // Each structure's heat on the model: its highest pain, both sides together

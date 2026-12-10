@@ -1,14 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, String as Str } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import {
-  epley,
-  lastSession,
-  progressions,
-  sessionIdOf,
-  type SetRow,
-  type StrengthActivity,
-  weeklyCounts,
-} from './history.ts'
+import { epley, lastSession, progressions, sessionIdOf, weeklyCounts } from './history.ts'
+import type { SetRow, StrengthActivity } from './history.ts'
 import { painFlags, workedStructures } from './pain.ts'
 
 const activity = (
@@ -30,7 +24,7 @@ const set = (
   weight_kg: number | null,
   duration_s: number | null = null
 ): SetRow => {
-  const [category = null, exercise_name = null] = key === null ? [] : key.split('/')
+  const [category = null, exercise_name = null] = key === null ? [] : Str.split(key, '/')
   return { activity_id, idx, category, exercise_name, reps, weight_kg, duration_s }
 }
 
@@ -39,16 +33,18 @@ const PLANK = 'PLANK/SIDE_PLANK_WITH_FEET_ON_BENCH'
 const names = (key: string) => (key === SPLIT ? 'Fente bulgare' : key)
 
 describe('the history', () => {
-  it('counts the sessions per week, empty weeks included, oldest first', () => {
-    expect(weeklyCounts(['2026-11-30', '2026-12-03', '2026-12-10'], '2026-12-11', 3)).toEqual([
-      { week: '2026-11-23', sessions: 0 },
-      { week: '2026-11-30', sessions: 2 },
-      { week: '2026-12-07', sessions: 1 },
-    ])
+  test('counts the sessions per week, empty weeks included, oldest first', () => {
+    expect(weeklyCounts(['2026-11-30', '2026-12-03', '2026-12-10'], '2026-12-11', 3)).toStrictEqual(
+      [
+        { week: '2026-11-23', sessions: 0 },
+        { week: '2026-11-30', sessions: 2 },
+        { week: '2026-12-07', sessions: 1 },
+      ]
+    )
     expect(weeklyCounts([], '2026-12-11', 12)).toHaveLength(12)
   })
 
-  it('estimates the one-repetition maximum from 1 to 12 reps only', () => {
+  test('estimates the one-repetition maximum from 1 to 12 reps only', () => {
     expect(epley(20, 10)).toBe(26.7)
     expect(epley(20, 1)).toBe(20.7)
     expect(epley(20, 13)).toBeNull()
@@ -56,7 +52,7 @@ describe('the history', () => {
     expect(epley(0, 8)).toBeNull()
   })
 
-  it('follows each programme exercise session by session, and any other done twice', () => {
+  test('follows each programme exercise session by session, and any other done twice', () => {
     const activities = [activity(2, '2026-12-03'), activity(1, '2026-11-30')]
     const sets = [
       set(1, 0, SPLIT, 10, 10),
@@ -68,9 +64,9 @@ describe('the history', () => {
       set(2, 2, null, 10, null),
     ]
     const found = progressions(sets, activities, [SPLIT, 'DEADLIFT/ROMANIAN_DEADLIFT'], names)
-    expect(found.map((p) => p.key)).toEqual([SPLIT, PLANK])
+    expect(Arr.map(found, (p) => p.key)).toStrictEqual([SPLIT, PLANK])
     expect(found[0]).toMatchObject({ name: 'Fente bulgare' })
-    expect(found[0]?.points).toEqual([
+    expect(found[0]?.points).toStrictEqual([
       {
         day: '2026-11-30',
         activity_id: 1,
@@ -92,10 +88,10 @@ describe('the history', () => {
         seconds: 0,
       },
     ])
-    expect(found[1]?.points.map((p) => p.seconds)).toEqual([20, 25])
+    expect(Arr.map(found[1]?.points ?? [], (p) => p.seconds)).toStrictEqual([20, 25])
   })
 
-  it('shows the last session by exercise, in the order done', () => {
+  test('shows the last session by exercise, in the order done', () => {
     const sets = [
       set(2, 0, SPLIT, 8, 14),
       set(2, 1, SPLIT, 8, 14),
@@ -105,7 +101,7 @@ describe('the history', () => {
     ]
     const last = lastSession(sets, [activity(1, '2026-11-30'), activity(2, '2026-12-03')], names)
     expect(last?.activity.id).toBe(2)
-    expect(last?.exercises.map((e) => [e.name, e.sets.length])).toEqual([
+    expect(Arr.map(last?.exercises ?? [], (e) => [e.name, e.sets.length])).toStrictEqual([
       ['Fente bulgare', 2],
       [PLANK, 1],
       ['Fente bulgare', 1],
@@ -114,7 +110,7 @@ describe('the history', () => {
     expect(lastSession([], [], names)).toBeNull()
   })
 
-  it('reads the programme session from the workout the watch ran', () => {
+  test('reads the programme session from the workout the watch ran', () => {
     expect(sessionIdOf(activity(1, '2026-12-03', 'Renfo B - jeu 03/12 - Hanches'))).toBe('B')
     expect(sessionIdOf({ name: 'Renfo A - lun 30/11', workout_name: null })).toBe('A')
     expect(sessionIdOf(activity(1, '2026-12-03'))).toBeNull()
@@ -139,7 +135,7 @@ describe('the pain rule', () => {
     },
   ]
 
-  it('regresses an exercise loading a structure at 3/10 or more, its worst pain kept', () => {
+  test('regresses an exercise loading a structure at 3/10 or more, its worst pain kept', () => {
     const flags = painFlags(
       exercises,
       [
@@ -149,7 +145,7 @@ describe('the pain rule', () => {
       ],
       3
     )
-    expect(flags).toEqual([
+    expect(flags).toStrictEqual([
       {
         exercise_id: 'split_squat',
         exercise: 'Fente bulgare',
@@ -169,14 +165,14 @@ describe('the pain rule', () => {
     ])
   })
 
-  it('says nothing below the threshold', () => {
+  test('says nothing below the threshold', () => {
     expect(
       painFlags(exercises, [{ structure: 'rectus_femoris_r', day: '2026-11-24', pain: 2 }], 3)
-    ).toEqual([])
-    expect(painFlags(exercises, [], 3)).toEqual([])
+    ).toStrictEqual([])
+    expect(painFlags(exercises, [], 3)).toStrictEqual([])
   })
 
-  it('marks what the week works, primary over secondary', () => {
+  test('marks what the week works, primary over secondary', () => {
     const worked = workedStructures(exercises)
     expect(worked.get('rectus_femoris_r')).toBe('primary')
     expect(worked.get('patellar_ligament_r')).toBe('secondary')

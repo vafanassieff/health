@@ -1,6 +1,6 @@
 import { expect, layer } from '@effect/vitest'
-import { Effect, Exit, Layer, Option } from 'effect'
-import { describe, it } from 'vitest'
+import { Effect, Layer, Option } from 'effect'
+import { describe, test } from 'vitest'
 
 import { anatomyCatalog, put, testLayer } from '../../test/fixtures.ts'
 import { Storage } from '../ingest.ts'
@@ -8,7 +8,7 @@ import { Storage } from '../ingest.ts'
 import { Anatomy, anatomyFile, readableCatalog } from './anatomy.ts'
 
 describe('the anatomy files', () => {
-  it('serves only its two files, whatever the name asked', () => {
+  test('serves only its two files, whatever the name asked', () => {
     expect(anatomyFile('runner.glb')).toBe('runner.glb')
     expect(anatomyFile('structures.json')).toBe('structures.json')
     for (const name of [
@@ -30,16 +30,16 @@ describe('the anatomy files', () => {
 
 layer(testLayer(Anatomy.layer.pipe(Layer.provideMerge(Storage))), { excludeTestServices: true })(
   'Anatomy',
-  (it) => {
-    it.effect('reads the catalog: none without the model, refused when unreadable', () =>
+  (test) => {
+    test.effect('reads the catalog: none without the model, refused when unreadable', () =>
       Effect.gen(function* () {
         const anatomy = yield* Anatomy
-        expect(yield* anatomy.catalog).toEqual(Option.none())
+        expect(yield* anatomy.catalog).toStrictEqual(Option.none())
         expect(yield* readableCatalog(anatomy)).toBeNull()
 
         yield* put('anatomy/structures.json', '{"vastus_lateralis_r": {"kind": "organ"}}')
-        const broken = yield* anatomy.catalog.pipe(Effect.exit)
-        expect(Exit.isFailure(broken) && JSON.stringify(broken.cause)).toMatch(/CatalogBroken/u)
+        const broken = yield* Effect.flip(anatomy.catalog)
+        expect(broken._tag).toBe('CatalogBroken')
         expect(yield* readableCatalog(anatomy)).toBeNull()
 
         yield* put('anatomy/structures.json', anatomyCatalog)
@@ -47,21 +47,23 @@ layer(testLayer(Anatomy.layer.pipe(Layer.provideMerge(Storage))), { excludeTestS
         expect(catalog['vastus_lateralis_r']?.french).toBe('vaste latéral (quadriceps)')
         // The asset's extra keys are not the catalog's
         expect(catalog['vastus_lateralis_r']).not.toHaveProperty('source')
-        expect(yield* readableCatalog(anatomy)).toEqual(catalog)
+        expect(yield* readableCatalog(anatomy)).toStrictEqual(catalog)
       })
     )
 
-    it.effect('reads a file once per version: its ETag, then not modified', () =>
+    test.effect('reads a file once per version: its ETag, then not modified', () =>
       Effect.gen(function* () {
         const anatomy = yield* Anatomy
-        expect(yield* anatomy.file('runner.glb', null)).toEqual({ _tag: 'Missing' })
+        expect(yield* anatomy.file('runner.glb', null)).toStrictEqual({ _tag: 'Missing' })
         yield* put('anatomy/runner.glb', new Uint8Array([103, 108, 84, 70]))
         const found = yield* anatomy.file('runner.glb', null)
-        if (found._tag !== 'Found') throw new Error(`expected the file, got ${found._tag}`)
-        expect(new Uint8Array(found.bytes)).toEqual(new Uint8Array([103, 108, 84, 70]))
+        if (found._tag !== 'Found') {
+          throw new Error(`expected the file, got ${found._tag}`)
+        }
+        expect(new Uint8Array(found.bytes)).toStrictEqual(new Uint8Array([103, 108, 84, 70]))
         expect(found.etag).toMatch(/^"4-\d+"$/u)
         expect(found.type).toBe('model/gltf-binary')
-        expect(yield* anatomy.file('runner.glb', found.etag)).toEqual({
+        expect(yield* anatomy.file('runner.glb', found.etag)).toStrictEqual({
           _tag: 'NotModified',
           etag: found.etag,
         })
@@ -73,7 +75,7 @@ layer(testLayer(Anatomy.layer.pipe(Layer.provideMerge(Storage))), { excludeTestS
       })
     )
 
-    it.effect('never hands the page a structures.json that is not the catalog', () =>
+    test.effect('never hands the page a structures.json that is not the catalog', () =>
       Effect.gen(function* () {
         const anatomy = yield* Anatomy
         yield* put('anatomy/structures.json', '{"vastus_lateralis_r": {"kind": "organ"}}')

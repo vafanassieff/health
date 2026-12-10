@@ -1,3 +1,5 @@
+import { Array as Arr } from 'effect'
+
 import { addDays } from '../days.ts'
 import { mean, round } from '../numbers.ts'
 
@@ -25,7 +27,7 @@ interface Range {
 
 // within: both dates before the deficit ends; fastest-only: only the fastest (or no slowest
 // date at all); after: even the fastest comes after it
-export type DeficitFit = 'within' | 'fastest-only' | 'after'
+type DeficitFit = 'within' | 'fastest-only' | 'after'
 
 export type Goal = { readonly kg: Range; readonly gap_kg: Range } &
   // The weight is inside the range or under it
@@ -45,7 +47,7 @@ export type Goal = { readonly kg: Range; readonly gap_kg: Range } &
   )
 
 // The window's weigh-ins: all of them, and those with a fat %
-export interface WeighInCount {
+interface WeighInCount {
   readonly all: number
   readonly with_fat: number
 }
@@ -84,7 +86,9 @@ const daysFor = (weeks: number) => Math.ceil(Number((weeks * 7).toFixed(6)))
 
 // Where a goal's fastest and slowest dates fall against the deficit's last day
 const deficitFit = (fastest: string, slowest: string | null, end: string): DeficitFit => {
-  if (fastest > end) return 'after'
+  if (fastest > end) {
+    return 'after'
+  }
   return slowest !== null && slowest <= end ? 'within' : 'fastest-only'
 }
 
@@ -100,8 +104,12 @@ const goalOf = (
     min: round(Math.max(0, weight - kg.max), 2) ?? 0,
     max: round(Math.max(0, weight - kg.min), 2) ?? 0,
   }
-  if (gap.min === 0) return { kind: 'reached', kg, gap_kg: gap }
-  if (loss.max === 0) return { kind: 'no-pace', kg, gap_kg: gap }
+  if (gap.min === 0) {
+    return { kind: 'reached', kg, gap_kg: gap }
+  }
+  if (loss.max === 0) {
+    return { kind: 'no-pace', kg, gap_kg: gap }
+  }
   const at = (gapKg: number, kgPerWeek: number) => {
     const weeks = gapKg / kgPerWeek
     return { weeks: round(weeks, 1) ?? 0, by: addDays(today, daysFor(weeks)) }
@@ -133,10 +141,12 @@ export const peakWeight = (input: {
 }): PeakWeight => {
   const { plan, phase, weighIns, today } = input
   const from = addDays(today, -(LEAN_WINDOW_DAYS - 1))
-  const window = weighIns.filter((weighIn) => weighIn.day >= from && weighIn.day <= today)
-  const weight = round(mean(window.map((weighIn) => weighIn.weight_kg)), 2)
-  if (weight === null) return { kind: 'no-weigh-in', from, to: today }
-  const withFat = window.flatMap(({ weight_kg, body_fat_pct }) =>
+  const window = Arr.filter(weighIns, (weighIn) => weighIn.day >= from && weighIn.day <= today)
+  const weight = round(mean(Arr.map(window, (weighIn) => weighIn.weight_kg)), 2)
+  if (weight === null) {
+    return { kind: 'no-weigh-in', from, to: today }
+  }
+  const withFat = Arr.flatMap(window, ({ weight_kg, body_fat_pct }) =>
     body_fat_pct === null ? [] : [{ weight_kg, fat: body_fat_pct }]
   )
   const known = {
@@ -152,11 +162,13 @@ export const peakWeight = (input: {
     ),
     weigh_ins: { all: window.length, with_fat: withFat.length },
   }
-  if (withFat.length < MIN_LEAN_WEIGH_INS) return { kind: 'too-few', ...known }
-  const lean = mean(withFat.map((weighIn) => weighIn.weight_kg * (1 - weighIn.fat / 100))) ?? 0
+  if (withFat.length < MIN_LEAN_WEIGH_INS) {
+    return { kind: 'too-few', ...known }
+  }
+  const lean = mean(Arr.map(withFat, (weighIn) => weighIn.weight_kg * (1 - weighIn.fat / 100))) ?? 0
   // The lean mass if the true fat % were BIA_ERROR_POINTS higher or lower
   const leanShift =
-    ((mean(withFat.map((weighIn) => weighIn.weight_kg)) ?? 0) * BIA_ERROR_POINTS) / 100
+    ((mean(Arr.map(withFat, (weighIn) => weighIn.weight_kg)) ?? 0) * BIA_ERROR_POINTS) / 100
   const peakKg = {
     min: round(atFat(lean, RUNNER_BODY_FAT_PCT.min), 2) ?? 0,
     max: round(atFat(lean, RUNNER_BODY_FAT_PCT.max), 2) ?? 0,
@@ -164,7 +176,7 @@ export const peakWeight = (input: {
   return {
     kind: 'estimated',
     ...known,
-    body_fat_pct: round(mean(withFat.map((weighIn) => weighIn.fat)), 2) ?? 0,
+    body_fat_pct: round(mean(Arr.map(withFat, (weighIn) => weighIn.fat)), 2) ?? 0,
     lean_kg: round(lean, 2) ?? 0,
     bia_kg: {
       min: round(atFat(lean - leanShift, RUNNER_BODY_FAT_PCT.min), 2) ?? 0,

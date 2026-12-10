@@ -7,9 +7,10 @@ import type { Feature } from '../features.ts'
 // The app's pages: one route a page, its params and search decoded here. A search value that
 // does not decode is dropped from the URL; a default is never printed.
 
-const withDefault = <S extends Schema.Top>(schema: S, value: S['Type']) =>
-  schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value as never)))
+const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) =>
+  schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)))
 
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const AppRoute = Route.union({
   Home: Route.make('/'),
   Activities: Route.make('/activities', {

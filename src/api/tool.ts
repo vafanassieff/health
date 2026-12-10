@@ -44,33 +44,51 @@ export class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {
 // The input's schema: a struct, so /api can tell its path and query keys apart
 export type InputSchema = Schema.Decoder<unknown>
 
-export interface Tool<out R = never> {
+// A tool over the services R, failing with E
+export interface Tool<out R = never, out E = never> {
   readonly spec: ToolSpec
   // The input's schema, for its JSON Schema
   readonly input: Schema.Top | undefined
   // The input as JSON clients send it (the MCP's arguments, a POST's body), decoded and handled
-  readonly call: (input: unknown) => Effect.Effect<unknown, unknown, R>
+  readonly call: (input: unknown) => Effect.Effect<unknown, E, R>
 }
+
+// Any tool, for what reads its spec and its input's schema only
+export type AnyTool = Tool<unknown, unknown>
+
+interface WithInput<S extends InputSchema, X> {
+  readonly input: S
+  readonly handler: (input: S['Type']) => X
+}
+
+interface WithoutInput<X> {
+  readonly input?: undefined
+  readonly handler: () => X
+}
+
+const takesInput = <S extends InputSchema, X>(
+  options: WithInput<S, X> | WithoutInput<X>
+): options is WithInput<S, X> => options.input !== undefined
 
 // A tool with an input: its handler gets the decoded value
 export function tool<S extends InputSchema, X extends Effect.Effect<unknown, unknown, unknown>>(
   spec: ToolSpec,
-  options: { readonly input: S; readonly handler: (input: S['Type']) => X }
-): Tool<Effect.Services<X>>
+  options: WithInput<S, X>
+): Tool<Effect.Services<X>, Effect.Error<X> | BadRequest>
 // A tool without input
 export function tool<X extends Effect.Effect<unknown, unknown, unknown>>(
   spec: ToolSpec,
   options: { readonly handler: () => X }
-): Tool<Effect.Services<X>>
-export function tool(
+): Tool<Effect.Services<X>, Effect.Error<X>>
+export function tool<S extends InputSchema, A, E, R>(
   spec: ToolSpec,
-  options: {
-    readonly input?: InputSchema
-    readonly handler: (input: never) => Effect.Effect<unknown, unknown, unknown>
+  options: WithInput<S, Effect.Effect<A, E, R>> | WithoutInput<Effect.Effect<A, E, R>>
+): Tool<R, E | BadRequest> {
+  if (!takesInput(options)) {
+    const { handler } = options
+    return { spec, input: undefined, call: () => handler() }
   }
-): Tool<unknown> {
   const { handler, input } = options
-  if (input === undefined) return { spec, input, call: () => handler(undefined as never) }
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(input))
   return {
     spec,
@@ -78,18 +96,21 @@ export function tool(
     call: (given) =>
       decode(given ?? {}).pipe(
         Effect.mapError((error) => new BadRequest({ message: error.message })),
-        Effect.flatMap((decoded) => handler(decoded as never))
+        Effect.flatMap(handler)
       ),
   }
 }
 
-// The services a list of tools needs
-export type ToolServices<T> = T extends ReadonlyArray<Tool<infer R>> ? R : never
+// The services a list of tools needs, and what they fail with
+export type ToolServices<T> = T extends ReadonlyArray<Tool<infer R, unknown>> ? R : never
+export type ToolFailures<T> = T extends ReadonlyArray<Tool<unknown, infer E>> ? E : never
 
 export interface Refusal {
   readonly status: 400 | 404 | 500
   readonly message: string
 }
+
+const isNotFound = Schema.is(NotFound)
 
 const said = (error: unknown) =>
   Predicate.hasProperty(error, 'message') &&
@@ -107,7 +128,7 @@ export const refusalOf = (cause: Cause.Cause<unknown>): Effect.Effect<Refusal> =
   const failure = Option.getOrUndefined(Cause.findErrorOption(cause))
   const message = said(failure)
   if (message !== undefined) {
-    return Effect.succeed({ status: failure instanceof NotFound ? 404 : 400, message })
+    return Effect.succeed({ status: isNotFound(failure) ? 404 : 400, message })
   }
   return Effect.as(Effect.logError('API call failed', cause), {
     status: 500,

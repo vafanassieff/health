@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, Array as Arr, Option } from 'effect'
 
 // The nutrition plan agreed with the coach, without I/O: data/nutrition/plan.json (the source of
 // truth, as every file of data/), read on each request and never copied into SQLite, as the races.
@@ -54,7 +54,7 @@ export const NutritionPlanJson = Schema.Struct({
 }).check(
   Schema.makeFilter(
     (plan) =>
-      plan.phases.every((phase, index) => (plan.phases[index - 1]?.to ?? '') < phase.from) ||
+      Arr.every(plan.phases, (phase, index) => (plan.phases[index - 1]?.to ?? '') < phase.from) ||
       'phases : dans l’ordre des dates, sans chevauchement'
   )
 )
@@ -80,7 +80,8 @@ export const DEFAULT_PLAN: NutritionPlan = {
 
 // The phase `day` falls in, null outside every phase
 export const phaseOn = (phases: ReadonlyArray<Phase>, day: string): Phase | null =>
-  phases.find((phase) => phase.from <= day && day <= phase.to) ?? null
+  Option.getOrUndefined(Arr.findFirst(phases, (phase) => phase.from <= day && day <= phase.to)) ??
+  null
 
 export interface DayTarget {
   readonly kcal: number

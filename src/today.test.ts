@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { addDays } from './days.ts'
-import { plannedBurn, type Reading, verdict } from './today.ts'
+import { plannedBurn, verdict } from './today.ts'
+import type { Reading } from './today.ts'
 
 const TODAY = '2026-11-23'
 
@@ -29,21 +31,24 @@ const judge = (night: Partial<Reading>, before = history(28)) =>
   verdict(TODAY, [tonight(night), ...before])
 
 describe('verdict', () => {
-  it('waits for the night: no reading for today, or one without either measure', () => {
-    expect(verdict(TODAY, history(28))).toEqual({ kind: 'no-night' })
-    expect(judge({ hrv: null, resting_hr: null })).toEqual({ kind: 'no-night' })
+  test('waits for the night: no reading for today, or one without either measure', () => {
+    expect(verdict(TODAY, history(28))).toStrictEqual({ kind: 'no-night' })
+    expect(judge({ hrv: null, resting_hr: null })).toStrictEqual({ kind: 'no-night' })
     // Before even counting the nights
-    expect(verdict(TODAY, history(3))).toEqual({ kind: 'no-night' })
-    expect(judge({ hrv: null, resting_hr: null }, history(3))).toEqual({ kind: 'no-night' })
+    expect(verdict(TODAY, history(3))).toStrictEqual({ kind: 'no-night' })
+    expect(judge({ hrv: null, resting_hr: null }, history(3))).toStrictEqual({ kind: 'no-night' })
   })
 
-  it('needs 7 nights for a normal', () => {
-    expect(judge({}, history(6))).toEqual({ kind: 'too-few', nights: { hrv: 6, resting_hr: 6 } })
+  test('needs 7 nights for a normal', () => {
+    expect(judge({}, history(6))).toStrictEqual({
+      kind: 'too-few',
+      nights: { hrv: 6, resting_hr: 6 },
+    })
     expect(judge({}, history(7))).toMatchObject({ kind: 'judged', light: 'green' })
   })
 
-  it('is green on both measures within their normal', () => {
-    expect(judge({ hrv: 44, resting_hr: 53 })).toEqual({
+  test('is green on both measures within their normal', () => {
+    expect(judge({ hrv: 44, resting_hr: 53 })).toStrictEqual({
       kind: 'judged',
       light: 'green',
       reasons: [],
@@ -53,7 +58,7 @@ describe('verdict', () => {
     })
   })
 
-  it('holds back while Garmin counts more than 12 hours of recovery', () => {
+  test('holds back while Garmin counts more than 12 hours of recovery', () => {
     expect(judge({ recovery_time_h: 12 })).toMatchObject({ light: 'green' })
     expect(judge({ recovery_time_h: 13 })).toMatchObject({
       light: 'orange',
@@ -61,7 +66,7 @@ describe('verdict', () => {
     })
   })
 
-  it('is orange with one measure off its normal, red with both', () => {
+  test('is orange with one measure off its normal, red with both', () => {
     expect(judge({ resting_hr: 57 })).toMatchObject({
       light: 'orange',
       reasons: ['FC au repos 57 (normale 54)'],
@@ -76,7 +81,7 @@ describe('verdict', () => {
     })
   })
 
-  it('needs 3 bpm or 4 ms off a steady normal, one SD off a noisy one', () => {
+  test('needs 3 bpm or 4 ms off a steady normal, one SD off a noisy one', () => {
     expect(judge({ resting_hr: 56, hrv: 37 })).toMatchObject({ light: 'green' })
     expect(judge({ resting_hr: 57 })).toMatchObject({ light: 'orange' })
     expect(judge({ hrv: 36 })).toMatchObject({ light: 'orange' })
@@ -89,7 +94,7 @@ describe('verdict', () => {
     expect(judge({ resting_hr: 60 }, noisy)).toMatchObject({ light: 'orange' })
   })
 
-  it("judges against the 28 days before: not tonight's, nor older ones", () => {
+  test("judges against the 28 days before: not tonight's, nor older ones", () => {
     // Tonight's 70 would lift its own normal past 57 were it counted
     expect(judge({ resting_hr: 70 })).toMatchObject({
       resting_hr: { value: 70, normal: 54 },
@@ -103,14 +108,14 @@ describe('verdict', () => {
     })
   })
 
-  it('is never green on one measure', () => {
+  test('is never green on one measure', () => {
     expect(judge({ hrv: null })).toMatchObject({
       light: 'orange',
       reasons: ['HRV non mesurée cette nuit'],
       hrv: null,
     })
     // HRV recorded on 6 nights only: no normal for it
-    const sparse = history(28).map((reading, index) =>
+    const sparse = Arr.map(history(28), (reading, index) =>
       index < 6 ? reading : { ...reading, hrv: null }
     )
     expect(judge({}, sparse)).toMatchObject({
@@ -123,7 +128,7 @@ describe('verdict', () => {
 })
 
 describe('the limit', () => {
-  it('is the unrounded bound, the value the rounded reading', () => {
+  test('is the unrounded bound, the value the rounded reading', () => {
     // Mean 40.5, normal 41, limit 36.5: 37 is within it (41 − 4 = 37 would call it off)
     expect(judge({ hrv: 37 }, history(28, { hrv: [40, 41] }))).toMatchObject({
       light: 'green',
@@ -147,10 +152,15 @@ describe('the limit', () => {
 })
 
 describe('plannedBurn', () => {
-  it('adds each session net of the resting burn of its minutes', () => {
-    expect(plannedBurn(null, [])).toEqual({ kind: 'no-rest' })
-    expect(plannedBurn(1440, [])).toEqual({ kind: 'known', rest: 1440, sessions: 0, total: 1440 })
-    expect(plannedBurn(1440, [{ kcal: 600, minutes: 60 }])).toEqual({
+  test('adds each session net of the resting burn of its minutes', () => {
+    expect(plannedBurn(null, [])).toStrictEqual({ kind: 'no-rest' })
+    expect(plannedBurn(1440, [])).toStrictEqual({
+      kind: 'known',
+      rest: 1440,
+      sessions: 0,
+      total: 1440,
+    })
+    expect(plannedBurn(1440, [{ kcal: 600, minutes: 60 }])).toStrictEqual({
       kind: 'known',
       rest: 1440,
       sessions: 540,
@@ -161,15 +171,15 @@ describe('plannedBurn', () => {
         { kcal: 600, minutes: 60 },
         { kcal: 200, minutes: 30 },
       ])
-    ).toEqual({ kind: 'known', rest: 1440, sessions: 710, total: 2150 })
+    ).toStrictEqual({ kind: 'known', rest: 1440, sessions: 710, total: 2150 })
   })
 
-  it('says when a session has no cost rather than leaving it out', () => {
-    expect(plannedBurn(1440, [{ kcal: null, minutes: 30 }])).toEqual({
+  test('says when a session has no cost rather than leaving it out', () => {
+    expect(plannedBurn(1440, [{ kcal: null, minutes: 30 }])).toStrictEqual({
       kind: 'session-unknown',
       rest: 1440,
     })
-    expect(plannedBurn(1440, [{ kcal: 300, minutes: null }])).toEqual({
+    expect(plannedBurn(1440, [{ kcal: 300, minutes: null }])).toStrictEqual({
       kind: 'session-unknown',
       rest: 1440,
     })

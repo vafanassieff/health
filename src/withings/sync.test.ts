@@ -1,12 +1,21 @@
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-
+import * as NodeServices from '@effect/platform-node/NodeServices'
 import { expect, layer } from '@effect/vitest'
-import { Effect, Option } from 'effect'
+import {
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Schema,
+  String as Str,
+  Array as Arr,
+} from 'effect'
+import { HttpClient } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { dataDir, put, rows, sql, testLayer } from '../../test/fixtures.ts'
-import { fakeGarmin, json, type FakeRequest } from '../../test/garmin.ts'
+import { fakeGarmin, json } from '../../test/garmin.ts'
+import type { FakeRequest } from '../../test/garmin.ts'
 import { Withings } from '../app.ts'
 import { parisToday } from '../days.ts'
 import { Database } from '../db.ts'
@@ -42,7 +51,9 @@ const withings =
     if (request.url.pathname === '/v2/oauth2') {
       expect(body.get('client_id')).toBe('client')
       expect(body.get('client_secret')).toBe('secret')
-      if (body.get('grant_type') !== 'authorization_code') return fake.refresh(body)
+      if (body.get('grant_type') !== 'authorization_code') {
+        return fake.refresh(body)
+      }
       expect(body.get('redirect_uri')).toBe(CALLBACK)
       expect(body.get('code')).toBe('code-1')
       return json({
@@ -56,8 +67,10 @@ const withings =
       })
     }
     if (request.url.pathname === '/measure') {
-      const token = (request.headers['authorization'] ?? '').replace('Bearer ', '')
-      if (fake.refusedTokens?.has(token)) return json({ status: 401 })
+      const token = Str.replace(request.headers['authorization'] ?? '', 'Bearer ', '')
+      if (fake.refusedTokens?.has(token)) {
+        return json({ status: 401 })
+      }
       expect(body.get('action')).toBe('getmeas')
       expect(body.get('category')).toBe('1')
       return (fake.measure ?? twoPages)(body)
@@ -75,7 +88,7 @@ const withingsLayer = (fake: Fake) => {
 
 // Each refresh hands the next pair of tokens
 const rotate = (body: URLSearchParams) => {
-  const n = Number(body.get('refresh_token')?.split('-')[1] ?? 0) + 1
+  const n = Number(Str.split(body.get('refresh_token') ?? '', '-')[1] ?? 0) + 1
   return json({
     status: 0,
     body: {
@@ -87,9 +100,16 @@ const rotate = (body: URLSearchParams) => {
   })
 }
 
-const sessionPath = Effect.map(Database, ({ path }) =>
-  join(dirname(path), 'session', 'withings.json')
-)
+const sessionPath = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const database = yield* Database
+  return path.join(path.dirname(database.path), 'session', 'withings.json')
+})
+
+// A session file as another process (or an earlier run) wrote it
+const sessionFile = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+const isRefresh = (request: FakeRequest) =>
+  new URLSearchParams(request.body).get('grant_type') === 'refresh_token'
 
 // Withings' consent asked, its state as the callback brings it back
 const authorize = Effect.gen(function* () {
@@ -120,8 +140,8 @@ const ok = withingsLayer({
   refusedTokens: new Set(['access-1']),
 })
 
-layer(ok.layer, { excludeTestServices: true })('WithingsSync', (it) => {
-  it.effect(
+layer(ok.layer, { excludeTestServices: true })('WithingsSync', (test) => {
+  test.effect(
     'connects, then syncs every page into data/ and SQLite, refreshing a refused token',
     () =>
       Effect.gen(function* () {
@@ -142,17 +162,21 @@ layer(ok.layer, { excludeTestServices: true })('WithingsSync', (it) => {
         const state = yield* authorize
         expect(yield* callback(state)).toBe('connected')
         expect(yield* callback(state)).toBe('failed')
-        expect(statSync(yield* sessionPath).mode & 0o777).toBe(0o600)
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        expect((yield* fs.stat(yield* sessionPath)).mode & 0o777).toBe(0o600)
 
         const outcome = yield* run
         expect(outcome).toMatchObject({ _tag: 'Synced' })
         // The whole history the first time: a file a month, empty ones too
-        const root = join(yield* dataDir, 'withings')
-        const files = readdirSync(root).filter((file) => file.endsWith('.json'))
+        const root = path.join(yield* dataDir, 'withings')
+        const files = Arr.filter(yield* fs.readDirectory(root), (file) =>
+          Str.endsWith(file, '.json')
+        )
         expect(files[0]).toBe('2009-01.json')
-        expect(files.at(-1)).toBe(`${today.slice(0, 7)}.json`)
+        expect(files.at(-1)).toBe(`${Str.slice(today, 0, 7)}.json`)
         expect(outcome._tag === 'Synced' && outcome.files_written).toBe(files.length)
-        expect(yield* rows(sql`SELECT day, weight_kg, source FROM body`)).toEqual([
+        expect(yield* rows(sql`SELECT day, weight_kg, source FROM body`)).toStrictEqual([
           { day: today, weight_kg: 70.2, source: 'WITHINGS' },
         ])
         // Refreshed once, the rotated refresh token saved
@@ -161,16 +185,14 @@ layer(ok.layer, { excludeTestServices: true })('WithingsSync', (it) => {
           refresh_token: 'refresh-2',
           user_id: '1234',
         })
-        const pages = ok.log.filter((request) => request.url.pathname === '/measure')
-        expect(pages.map((request) => new URLSearchParams(request.body).get('offset'))).toEqual([
-          null,
-          null,
-          '1',
-        ])
+        const pages = Arr.filter(ok.log, (request) => request.url.pathname === '/measure')
+        expect(
+          Arr.map(pages, (request) => new URLSearchParams(request.body).get('offset'))
+        ).toStrictEqual([null, null, '1'])
 
         // Garmin's month of the same weigh-in and another: the Withings row stays
-        yield* put(`connect/body/${today.slice(0, 7)}.json`, {
-          startDate: `${today.slice(0, 7)}-01`,
+        yield* put(`connect/body/${Str.slice(today, 0, 7)}.json`, {
+          startDate: `${Str.slice(today, 0, 7)}-01`,
           endDate: today,
           dateWeightList: [
             {
@@ -188,7 +210,7 @@ layer(ok.layer, { excludeTestServices: true })('WithingsSync', (it) => {
           ],
         })
         yield* Ingest.use((ingest) => ingest.run())
-        expect(yield* rows(sql`SELECT weight_kg, source FROM body ORDER BY time`)).toEqual([
+        expect(yield* rows(sql`SELECT weight_kg, source FROM body ORDER BY time`)).toStrictEqual([
           { weight_kg: 70.2, source: 'WITHINGS' },
           { weight_kg: 69.9, source: 'INDEX_SCALE' },
         ])
@@ -203,8 +225,8 @@ const refusing = (status: number) =>
   withingsLayer({ refresh: () => json({ status }), refusedTokens: new Set(['access-1']) })
 
 const loggedOut = refusing(401)
-layer(loggedOut.layer, { excludeTestServices: true })('WithingsSync, refresh refused', (it) => {
-  it.effect('says the session is lost when Withings refuses the refresh', () =>
+layer(loggedOut.layer, { excludeTestServices: true })('WithingsSync, refresh refused', (test) => {
+  test.effect('says the session is lost when Withings refuses the refresh', () =>
     Effect.gen(function* () {
       yield* connectNow
       expect(yield* run).toMatchObject({
@@ -216,8 +238,8 @@ layer(loggedOut.layer, { excludeTestServices: true })('WithingsSync, refresh ref
 })
 
 const limited = refusing(601)
-layer(limited.layer, { excludeTestServices: true })('WithingsSync, rate limited', (it) => {
-  it.effect('fails, keeping the session, when Withings rate limits the refresh', () =>
+layer(limited.layer, { excludeTestServices: true })('WithingsSync, rate limited', (test) => {
+  test.effect('fails, keeping the session, when Withings rate limits the refresh', () =>
     Effect.gen(function* () {
       yield* connectNow
       expect(yield* run).toMatchObject({
@@ -230,33 +252,50 @@ layer(limited.layer, { excludeTestServices: true })('WithingsSync, rate limited'
 })
 
 // Another process refreshed first: Withings refuses the spent refresh token, the file has the
-// new session
+// new session as it answers
 let racedPath = ''
-const raced = withingsLayer({
-  refresh: () => {
-    writeFileSync(
-      racedPath,
-      JSON.stringify({
-        access_token: 'access-other',
-        refresh_token: 'refresh-other',
-        user_id: '1234',
-        expires_at: '2100-01-01T00:00:00.000Z',
-        saved_at: '2100-01-01T00:00:00.000Z',
+const spent = fakeGarmin(
+  withings({
+    refresh: () => json({ status: 401 }),
+    refusedTokens: new Set(['access-1']),
+    measure: () => json({ status: 0, body: { measuregrps: [], more: 0 } }),
+  })
+)
+const raced = {
+  log: spent.log,
+  layer: testLayer(
+    Withings,
+    Layer.effect(
+      HttpClient.HttpClient,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const http = yield* HttpClient.HttpClient
+        const elsewhere = sessionFile({
+          access_token: 'access-other',
+          refresh_token: 'refresh-other',
+          user_id: '1234',
+          expires_at: '2100-01-01T00:00:00.000Z',
+          saved_at: '2100-01-01T00:00:00.000Z',
+        }).pipe(
+          Effect.flatMap((session) => fs.writeFileString(racedPath, session)),
+          Effect.orDie
+        )
+        return HttpClient.tap(http, () => {
+          const last = spent.log.at(-1)
+          return last !== undefined && isRefresh(last) ? elsewhere : Effect.void
+        })
       })
-    )
-    return json({ status: 401 })
-  },
-  refusedTokens: new Set(['access-1']),
-  measure: () => json({ status: 0, body: { measuregrps: [], more: 0 } }),
-})
+    ).pipe(Layer.provide(Layer.merge(spent.layer, NodeServices.layer)))
+  ),
+}
 
-layer(raced.layer, { excludeTestServices: true })('WithingsSync, refreshed elsewhere', (it) => {
-  it.effect('takes the session another process refreshed', () =>
+layer(raced.layer, { excludeTestServices: true })('WithingsSync, refreshed elsewhere', (test) => {
+  test.effect('takes the session another process refreshed', () =>
     Effect.gen(function* () {
       yield* connectNow
       racedPath = yield* sessionPath
       expect(yield* run).toMatchObject({ _tag: 'Synced' })
-      const pages = raced.log.filter((request) => request.url.pathname === '/measure')
+      const pages = Arr.filter(raced.log, (request) => request.url.pathname === '/measure')
       expect(pages.at(-1)?.headers['authorization']).toBe('Bearer access-other')
     })
   )
@@ -281,15 +320,17 @@ const broken: ReadonlyArray<readonly [string, (body: URLSearchParams) => Respons
 
 for (const [error, measure] of broken) {
   const hostile = withingsLayer({ refresh: rotate, measure })
-  layer(hostile.layer, { excludeTestServices: true })(`WithingsSync, ${error}`, (it) => {
-    it.effect('fails without writing a month', () =>
+  layer(hostile.layer, { excludeTestServices: true })(`WithingsSync, ${error}`, (test) => {
+    test.effect('fails without writing a month', () =>
       Effect.gen(function* () {
         yield* connectNow
         expect(yield* run).toMatchObject({
           _tag: 'Failed',
           error: expect.stringContaining(error),
         })
-        expect(existsSync(join(yield* dataDir, 'withings'))).toBe(false)
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        expect(yield* fs.exists(path.join(yield* dataDir, 'withings'))).toBe(false)
       })
     )
   })
@@ -301,8 +342,8 @@ const revoked = withingsLayer({
   refusedTokens: new Set(Array.from({ length: 10 }, (_, n) => `access-${n}`)),
 })
 
-layer(revoked.layer)('WithingsSync, test clock', (it) => {
-  it.effect('refuses a state older than 10 minutes', () =>
+layer(revoked.layer)('WithingsSync, test clock', (test) => {
+  test.effect('refuses a state older than 10 minutes', () =>
     Effect.gen(function* () {
       const state = yield* authorize
       yield* TestClock.adjust('11 minutes')
@@ -310,14 +351,16 @@ layer(revoked.layer)('WithingsSync, test clock', (it) => {
     })
   )
 
-  it.effect('does not try a refused session again', () =>
+  test.effect('does not try a refused session again', () =>
     Effect.gen(function* () {
       // Saved before the test clock's time: the refresh's save has another saved_at
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const file = yield* sessionPath
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+      yield* fs.writeFileString(
         file,
-        JSON.stringify({
+        yield* sessionFile({
           access_token: 'access-1',
           refresh_token: 'refresh-1',
           user_id: '1234',
@@ -326,14 +369,13 @@ layer(revoked.layer)('WithingsSync, test clock', (it) => {
         })
       )
       const sync = yield* WithingsSync
-      const refreshes = () =>
-        revoked.log.filter(
-          (request) => new URLSearchParams(request.body).get('grant_type') === 'refresh_token'
-        ).length
+      const refreshes = () => Arr.filter(revoked.log, isRefresh).length
       // The run's files and fake calls are real I/O, not the test clock's
-      const pause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      const pause = TestClock.withLive(Effect.sleep('20 millis'))
       yield* Effect.forkScoped(sync.loop)
-      while ((yield* sync.last) === null) yield* pause
+      while ((yield* sync.last) === null) {
+        yield* pause
+      }
       expect(yield* sync.last).toMatchObject({ _tag: 'LoggedOut' })
       expect(refreshes()).toBe(1)
       for (const step of ['1 minute', '3 hours', '1 minute'] as const) {
@@ -342,7 +384,7 @@ layer(revoked.layer)('WithingsSync, test clock', (it) => {
         yield* pause
       }
       expect(refreshes()).toBe(1)
-      expect(existsSync(file)).toBe(true)
+      expect(yield* fs.exists(file)).toBe(true)
     })
   )
 })

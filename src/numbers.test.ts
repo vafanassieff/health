@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { median, spread } from './numbers.ts'
 
 describe('number helpers', () => {
-  it.each([
+  test.for([
     { values: [], expected: null },
     { values: [7], expected: 7 },
     { values: [3, 1, 2], expected: 2 },
@@ -12,7 +12,7 @@ describe('number helpers', () => {
     expect(median(values)).toBe(expected)
   })
 
-  it.each([
+  test.for([
     { values: [], expected: null },
     { values: [5], expected: null },
     { values: [1, 3], expected: 1 },

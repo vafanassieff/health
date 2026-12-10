@@ -1,5 +1,6 @@
 import { Context, Layer } from 'effect'
-import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
+import { RpcClient, RpcSerialization } from 'effect/rpc'
+import type { RpcClientError } from 'effect/rpc'
 
 import { WebRpcs } from '../api/rpcs.ts'
 

@@ -1,11 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import * as NodeServices from '@effect/platform-node/NodeServices'
-import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { describe, expect, it as test } from '@effect/vitest'
+import { Array as Arr, Effect, FileSystem, Option, Order, Path, String as Str, pipe } from 'effect'
+
+import { over } from '../test/over.ts'
 
 import { connect, migrationsOf } from './db.ts'
 
@@ -52,49 +51,68 @@ const TABLES = [
 ]
 
 // A SQLite file's path in a fresh directory, removed with the scope
-const freshPath = Effect.acquireRelease(
-  Effect.sync(() => mkdtempSync(join(tmpdir(), 'health-db-'))),
-  (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
-).pipe(Effect.map((directory) => join(directory, 'health.db')))
+const freshPath = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  return path.join(yield* fs.makeTempDirectoryScoped({ prefix: 'health-db-' }), 'health.db')
+})
 
 // The statements of the migration file drizzle named `<timestamp>_<name>`
-const statementsOf = (legacyName: string) => {
-  const name = legacyName.replace(/^\d+_/u, '')
-  const file = readdirSync(migrations).find(
-    (entry) => entry.replace(/^\d+_/u, '') === `${name}.sql`
+const statementsOf = Effect.fn(function* (legacyName: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* migrations
+  const name = Str.replace(legacyName, /^\d+_/u, '')
+  const file = yield* Option.match(
+    Arr.findFirst(
+      yield* fs.readDirectory(directory),
+      (entry) => Str.replace(entry, /^\d+_/u, '') === `${name}.sql`
+    ),
+    { onNone: () => Effect.die(`No migration ${name}`), onSome: Effect.succeed }
   )
-  if (file === undefined) throw new Error(`No migration ${name}`)
-  return readFileSync(join(migrations, file), 'utf8')
-    .split('--> statement-breakpoint')
-    .filter((statement) => statement.trim() !== '')
-}
+  return pipe(
+    yield* fs.readFileString(path.join(directory, file)),
+    Str.split('--> statement-breakpoint'),
+    Arr.filter((statement) => Str.trim(statement) !== '')
+  )
+})
 
 // A database as drizzle left it after these migrations, by hand: its own migrations table, each
 // one's statements, then `seed`'s rows
-const legacy = (path: string, applied: ReadonlyArray<string>, seed: string) => {
-  const db = new DatabaseSync(path)
-  try {
-    db.exec(`CREATE TABLE __drizzle_migrations (
-      id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`)
-    const record = db.prepare(
-      'INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)'
-    )
-    for (const name of applied) {
-      for (const statement of statementsOf(name)) db.exec(statement)
-      record.run(`hash of ${name}`, 1_793_000_000_000, name, '2026-11-01T08:00:00.000Z')
-    }
-    db.exec(seed)
-  } finally {
-    db.close()
-  }
-}
+const legacy = Effect.fn(function* (path: string, applied: ReadonlyArray<string>, seed: string) {
+  const migrated = yield* Effect.forEach(applied, (name) =>
+    Effect.map(statementsOf(name), (statements) => ({ name, statements }))
+  )
+  yield* Effect.acquireUseRelease(
+    Effect.sync(() => new DatabaseSync(path)),
+    (db) =>
+      Effect.sync(() => {
+        db.exec(`CREATE TABLE __drizzle_migrations (
+          id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`)
+        const record = db.prepare(
+          'INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)'
+        )
+        for (const { name, statements } of migrated) {
+          for (const statement of statements) {
+            db.exec(statement)
+          }
+          record.run(`hash of ${name}`, 1_793_000_000_000, name, '2026-11-01T08:00:00.000Z')
+        }
+        db.exec(seed)
+      }),
+    (db) => Effect.sync(() => db.close())
+  )
+})
 
 // What a connection finds once the file is migrated: its tables, the migrations filed, the rows
 const stateOf = Effect.fn(function* (path: string) {
-  const { sql } = yield* connect(path, migrations)
+  const { sql } = yield* connect(path, yield* migrations)
   return {
-    tables: (yield* sql<{ readonly name: string }>`
-      SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).map((row) => row.name),
+    tables: Arr.map(
+      yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
+      (row) => row.name
+    ),
     migrated: yield* sql<{
       readonly migration_id: number
       readonly name: string
@@ -106,28 +124,28 @@ const stateOf = Effect.fn(function* (path: string) {
 }, Effect.scoped)
 
 describe('Database.connect', () => {
-  it.effect('runs every migration on a fresh file', () =>
+  test.effect('runs every migration on a fresh file', () =>
     Effect.gen(function* () {
       const path = yield* freshPath
       const state = yield* stateOf(path)
-      expect(state.tables).toEqual(
-        [...TABLES, 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+      expect(state.tables).toStrictEqual(
+        Arr.sort([...TABLES, 'effect_sql_migrations', 'sqlite_sequence'], Order.String)
       )
       expect(state.migrated).toMatchObject(MIGRATED)
-      expect(state.daily).toEqual([])
+      expect(state.daily).toStrictEqual([])
 
       // Again: nothing left to run
-      expect(yield* stateOf(path)).toEqual(state)
-    }).pipe(Effect.provide(NodeServices.layer))
+      expect(yield* stateOf(path)).toStrictEqual(state)
+    }).pipe(over(NodeServices.layer))
   )
 
-  it.effect(
+  test.effect(
     'adopts a database drizzle migrated: only the later migrations run, the rows stay',
     () =>
       Effect.gen(function* () {
         const path = yield* freshPath
         // Before journal_recovery_hours, recovery_time_h held Garmin's minutes
-        legacy(
+        yield* legacy(
           path,
           DRIZZLE.slice(0, 2),
           `INSERT INTO daily (day, recovery_time_h, steps) VALUES ('2026-10-31', 4886, 8420);
@@ -136,13 +154,16 @@ describe('Database.connect', () => {
         )
 
         const state = yield* stateOf(path)
-        expect(state.tables).toEqual(
-          [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+        expect(state.tables).toStrictEqual(
+          Arr.sort(
+            [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'],
+            Order.String
+          )
         )
         expect(state.migrated).toMatchObject(MIGRATED)
         // The migration that came next turned the minutes into hours, once
-        expect(state.daily).toEqual([{ day: '2026-10-31', recovery_time_h: 81, steps: 8420 }])
-        expect(state.syncRuns).toEqual([
+        expect(state.daily).toStrictEqual([{ day: '2026-10-31', recovery_time_h: 81, steps: 8420 }])
+        expect(state.syncRuns).toStrictEqual([
           {
             id: 1,
             started_at: '2026-10-31T06:00:00.000Z',
@@ -153,15 +174,15 @@ describe('Database.connect', () => {
         ])
 
         // Again: adopted already, nothing left to run
-        expect(yield* stateOf(path)).toEqual(state)
-      }).pipe(Effect.provide(NodeServices.layer))
+        expect(yield* stateOf(path)).toStrictEqual(state)
+      }).pipe(over(NodeServices.layer))
   )
 
-  it.effect('runs nothing on a database drizzle migrated to the end', () =>
+  test.effect('runs nothing on a database drizzle migrated to the end', () =>
     Effect.gen(function* () {
       const path = yield* freshPath
       // In hours already: journal_recovery_hours run again would make it 1
-      legacy(
+      yield* legacy(
         path,
         DRIZZLE,
         `INSERT INTO daily (day, recovery_time_h, steps) VALUES ('2026-11-30', 81, 9000);
@@ -169,13 +190,16 @@ describe('Database.connect', () => {
       )
 
       const state = yield* stateOf(path)
-      expect(state.tables).toEqual(
-        [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+      expect(state.tables).toStrictEqual(
+        Arr.sort(
+          [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'],
+          Order.String
+        )
       )
       expect(state.migrated).toMatchObject(MIGRATED)
-      expect(state.daily).toEqual([{ day: '2026-11-30', recovery_time_h: 81, steps: 9000 }])
+      expect(state.daily).toStrictEqual([{ day: '2026-11-30', recovery_time_h: 81, steps: 9000 }])
 
-      expect(yield* stateOf(path)).toEqual(state)
-    }).pipe(Effect.provide(NodeServices.layer))
+      expect(yield* stateOf(path)).toStrictEqual(state)
+    }).pipe(over(NodeServices.layer))
   )
 })

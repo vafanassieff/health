@@ -1,6 +1,17 @@
-import { join } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import {
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Order,
+  Path,
+  Schema,
+  String as Str,
+  Array as Arr,
+  pipe,
+} from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 
 import { body } from '../http-body.ts'
@@ -10,15 +21,13 @@ import {
   AWS,
   boundsOf,
   decodePng,
-  type Dem,
   demFor,
-  type Ortho,
   orthoFile,
-  type Raster,
   terrainFile,
   terrariumAt,
   tileOf,
 } from './terrarium.ts'
+import type { Dem, Ortho, Raster } from './terrarium.ts'
 
 // The elevation tiles: the local areas of data/terrain (IGN's, downloaded by areas.ts or made by
 // hand, served read-only at /terrain) and AWS's, for the 3D maps and for a GPX without altitudes;
@@ -78,9 +87,10 @@ export class Terrain extends Context.Service<
     Terrain,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const http = yield* HttpClient.HttpClient
       const dataDir = yield* Config.String('DATA_DIR')
-      const root = join(dataDir, 'terrain')
+      const root = path.join(dataDir, 'terrain')
 
       // The areas of a folder, in name order: each <area>/tiles.json its guard serves, decoded
       const areasOf = (
@@ -90,35 +100,33 @@ export class Terrain extends Context.Service<
         decode: (text: string) => Effect.Effect<AreaTiles, Schema.SchemaError>
       ) =>
         Effect.gen(function* () {
-          const dir = join(dataDir, folder)
+          const dir = path.join(dataDir, folder)
           const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []))
-          const found = yield* Effect.forEach(
-            names.toSorted((a, b) => a.localeCompare(b)),
-            (name) =>
-              guard(`${name}/tiles.json`) === null
-                ? Effect.succeed([])
-                : fs.readFileString(join(dir, name, 'tiles.json')).pipe(
-                    Effect.flatMap(decode),
-                    Effect.map((tiles): Array<Ortho> => [
-                      {
-                        area: name,
-                        tiles: `/${folder}/${name}/{z}/{x}/{y}.${extension}`,
-                        minzoom: tiles.minzoom,
-                        maxzoom: tiles.maxzoom,
-                        attribution: tiles.attribution,
-                        bounds: tiles.bounds,
-                      },
-                    ]),
-                    Effect.catch((error) =>
-                      // No tiles.json is not an area (data/terrain/work, scripts)
-                      error._tag === 'PlatformError' && error.reason._tag === 'NotFound'
-                        ? Effect.succeed([])
-                        : Effect.as(
-                            Effect.logWarning(`${folder}: ${name}/tiles.json unreadable`, error),
-                            []
-                          )
-                    )
+          const found = yield* Effect.forEach(Arr.sort(names, Order.String), (name) =>
+            guard(`${name}/tiles.json`) === null
+              ? Effect.succeed([])
+              : fs.readFileString(path.join(dir, name, 'tiles.json')).pipe(
+                  Effect.flatMap(decode),
+                  Effect.map((tiles): Array<Ortho> => [
+                    {
+                      area: name,
+                      tiles: `/${folder}/${name}/{z}/{x}/{y}.${extension}`,
+                      minzoom: tiles.minzoom,
+                      maxzoom: tiles.maxzoom,
+                      attribution: tiles.attribution,
+                      bounds: tiles.bounds,
+                    },
+                  ]),
+                  Effect.catch((error) =>
+                    // No tiles.json is not an area (data/terrain/work, scripts)
+                    error._tag === 'PlatformError' && error.reason._tag === 'NotFound'
+                      ? Effect.succeed([])
+                      : Effect.as(
+                          Effect.logWarning(`${folder}: ${name}/tiles.json unreadable`, error),
+                          []
+                        )
                   )
+                )
           )
           return found.flat()
         })
@@ -128,8 +136,10 @@ export class Terrain extends Context.Service<
         (folder: string, guard: (splat: string) => { path: string; type: string } | null) =>
         (splat: string) => {
           const served = guard(splat)
-          if (served === null) return Effect.succeedNone
-          return fs.readFile(join(dataDir, folder, served.path)).pipe(
+          if (served === null) {
+            return Effect.succeedNone
+          }
+          return fs.readFile(path.join(dataDir, folder, served.path)).pipe(
             Effect.map((bytes) => Option.some<AreaFile>({ bytes, type: served.type })),
             Effect.catch((error) =>
               error.reason._tag === 'NotFound'
@@ -154,9 +164,11 @@ export class Terrain extends Context.Service<
       const fetched = (path: string) =>
         Effect.gen(function* () {
           const response = yield* http.execute(
-            HttpClientRequest.get(AWS.tiles.replace('{z}/{x}/{y}.png', path))
+            HttpClientRequest.get(Str.replace(AWS.tiles, '{z}/{x}/{y}.png', path))
           )
-          if (response.status !== 200) return yield* refused(path, `HTTP ${response.status}`)
+          if (response.status !== 200) {
+            return yield* refused(path, `HTTP ${response.status}`)
+          }
           return yield* body(`tile ${path}`, response, TILE_BYTES)
         }).pipe(
           Effect.mapError((error) =>
@@ -166,17 +178,17 @@ export class Terrain extends Context.Service<
 
       // One tile's raster from the DEM: the local file, or AWS's
       const tile = (dem: Dem, z: number, x: number, y: number) => {
-        const path = `${z}/${x}/${y}.png`
+        const png = `${z}/${x}/${y}.png`
         const bytes: Effect.Effect<Uint8Array, TerrainError> =
           dem.area === null
-            ? fetched(path)
+            ? fetched(png)
             : fs
-                .readFile(join(root, dem.area, path))
-                .pipe(Effect.mapError((error) => refused(path, error.message)))
+                .readFile(path.join(root, dem.area, png))
+                .pipe(Effect.mapError((error) => refused(png, error.message)))
         return Effect.flatMap(bytes, (read) => {
           const raster = decodePng(read)
           return raster === null
-            ? Effect.fail(refused(path, 'not a 256 px terrarium PNG'))
+            ? Effect.fail(refused(png, 'not a 256 px terrarium PNG'))
             : Effect.succeed(raster)
         })
       }
@@ -185,13 +197,13 @@ export class Terrain extends Context.Service<
         function* (points: ReadonlyArray<LatLon>) {
           const dem = demFor(yield* areas, boundsOf(points))
           const z = Math.min(dem.maxzoom, SAMPLE_ZOOM)
-          const at = points.map((point) => tileOf(point, z))
-          const keys = [...new Set(at.map(({ x, y }) => `${x}/${y}`))]
+          const at = Arr.map(points, (point) => tileOf(point, z))
+          const keys = [...new Set(Arr.map(at, ({ x, y }) => `${x}/${y}`))]
           const rasters = new Map<string, Raster>(
             yield* Effect.forEach(
               keys,
               (key) => {
-                const [x = 0, y = 0] = key.split('/').map(Number)
+                const [x, y = 0] = pipe(key, Str.split('/'), Arr.map(Number))
                 return Effect.map(tile(dem, z, x, y), (raster) => [key, raster] as const)
               },
               { concurrency: 4 }

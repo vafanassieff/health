@@ -1,3 +1,4 @@
+import { Array as Arr, String as Str, pipe } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { fmt } from '../../format.ts'
@@ -15,7 +16,7 @@ type StrengthToday = NonNullable<Morning['strength']>
 const StrengthLine = <M>(h: Html.H<M>, strength: StrengthToday) => {
   const { place, session } = strength
   return [
-    h.p.class('note').children(strength.exercises.join(' · ')),
+    h.p.class('note').children(Arr.join(strength.exercises, ' · ')),
     strength.flags > 0 &&
       h.p
         .class('renfo-warn')
@@ -27,7 +28,8 @@ const StrengthLine = <M>(h: Html.H<M>, strength: StrengthToday) => {
       h.p.class('note place').children(h.strong(PLACE_LABEL[place.best]), ` · ${place.why}`),
     session !== null &&
       h.div.class('row starts').children(
-        (place?.best === 'home' ? (['maison', 'gym'] as const) : (['gym', 'maison'] as const)).map(
+        Arr.map(
+          place?.best === 'home' ? (['maison', 'gym'] as const) : (['gym', 'maison'] as const),
           (variant, index) =>
             h.a
               .key(variant)
@@ -71,7 +73,7 @@ export const PlanCard = <M>(
             ),
           StrengthLine(h, proposed)
         ),
-    planned.map((workout) => {
+    Arr.map(planned, (workout) => {
       const minutes = workout.minutes === null ? '' : ` · ${fmt(workout.minutes)} min`
       return workout.sport === 'strength_training' && strength?.from === 'calendar'
         ? h.div
@@ -96,9 +98,11 @@ export const PlanCard = <M>(
                   h.summary('Les étapes'),
                   // A fixed list: its lines may repeat (interval, recovery, interval…)
                   h.ul(
-                    workout.steps
-                      .split('\n')
-                      .map((step, index) => h.li.key(String(index)).children(step))
+                    pipe(
+                      workout.steps,
+                      Str.split('\n'),
+                      Arr.map((step, index) => h.li.key(String(index)).children(step))
+                    )
                   )
                 )
             )

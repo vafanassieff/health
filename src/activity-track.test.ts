@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { activityTrack } from './activity-track.ts'
 import type { Point } from './polyline.ts'
@@ -19,7 +19,7 @@ const sample = (t: number, distance: number | null, alt: number | null): SampleP
 })
 
 describe('an activity’s track', () => {
-  it('resamples the route every 25 m, stretched onto the watch’s distance, with its altitude and time', () => {
+  test('resamples the route every 25 m, stretched onto the watch’s distance, with its altitude and time', () => {
     // 990 m of route: clear of a 25 m step, whatever the last metre's rounding
     const route = north(4, 247.5)
     // The watch measured 1100 m over 6 minutes, climbing from 100 to 155 m
@@ -44,14 +44,16 @@ describe('an activity’s track', () => {
     for (const [i, point] of track.entries()) {
       expect(point[2]).toBeGreaterThanOrEqual(100)
       expect(point[2]).toBeLessThanOrEqual(155)
-      if (i > 0) expect(point[2]).toBeGreaterThanOrEqual(track[i - 1]?.[2] ?? 0)
+      if (i > 0) {
+        expect(point[2]).toBeGreaterThanOrEqual(track[i - 1]?.[2] ?? 0)
+      }
     }
     expect(mapped?.bounds[0]).toBe(6)
     expect(mapped?.bounds[1]).toBe(45)
     expect(mapped?.bounds[3]).toBeCloseTo(45 + 990 / 111_195, 6)
   })
 
-  it('keeps the route’s own metres and no time when the samples have no distance', () => {
+  test('keeps the route’s own metres and no time when the samples have no distance', () => {
     const mapped = activityTrack(north(2, 100), [sample(0, null, 100), sample(60, null, 120)])
     const last = mapped?.track.at(-1)
     expect(last?.[3]).toBe(200)
@@ -59,7 +61,7 @@ describe('an activity’s track', () => {
     expect(last?.[2]).toBe(0)
   })
 
-  it('has none without a route of two distinct points', () => {
+  test('has none without a route of two distinct points', () => {
     expect(activityTrack([], [])).toBeNull()
     expect(
       activityTrack(

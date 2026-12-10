@@ -1,13 +1,15 @@
 import { Effect } from 'effect'
-import { HttpRouter, type HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerResponse } from 'effect/http'
+import type { HttpServerRequest } from 'effect/http'
 
-import { Auth, SESSION_COOKIE, type Session } from '../auth.ts'
+import { Auth, SESSION_COOKIE } from '../auth.ts'
+import type { Session } from '../auth.ts'
 import { OAuth } from '../oauth/oauth.ts'
 
 import { clientOf, formOf, safeNext, secureCookie, seeOther, tooLarge } from './request.ts'
 
 // The web session's forms (plain POSTs, each answered by a redirect): the login, the logout, the
-// first password and its change. The pages are ui/pages/{Login,Setup,Password}Page.ts.
+// first password and its change. The pages are ui/pages/{login,setup,password}-page.ts.
 
 type Request = HttpServerRequest.HttpServerRequest
 
@@ -34,7 +36,9 @@ export const layer = HttpRouter.use(
       '/auth/login',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const password = field('password')
         const next = safeNext(field('next'))
         const verdict =
@@ -65,12 +69,20 @@ export const layer = HttpRouter.use(
       '/auth/setup',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const password = field('password') ?? ''
-        if (password !== field('again')) return seeOther('/setup?error=mismatch')
+        if (password !== field('again')) {
+          return seeOther('/setup?error=mismatch')
+        }
         const outcome = yield* auth.setup(password)
-        if (outcome === 'exists') return seeOther('/login')
-        if (typeof outcome === 'string') return seeOther(`/setup?error=${outcome}`)
+        if (outcome === 'exists') {
+          return seeOther('/login')
+        }
+        if (typeof outcome === 'string') {
+          return seeOther(`/setup?error=${outcome}`)
+        }
         return withSession(seeOther('/garmin'), request, outcome)
       })
     )
@@ -82,11 +94,17 @@ export const layer = HttpRouter.use(
       '/auth/password',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const next = field('password') ?? ''
-        if (next !== field('again')) return seeOther('/password?error=mismatch')
+        if (next !== field('again')) {
+          return seeOther('/password?error=mismatch')
+        }
         const outcome = yield* auth.change(field('current') ?? '', next, clientOf(request))
-        if (typeof outcome === 'string') return seeOther(`/password?error=${outcome}`)
+        if (typeof outcome === 'string') {
+          return seeOther(`/password?error=${outcome}`)
+        }
         yield* oauth.revokeAll
         return withSession(seeOther('/password?changed=1'), request, outcome)
       })

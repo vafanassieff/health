@@ -1,3 +1,5 @@
+import { Array as Arr, Order } from 'effect'
+
 import type { Prescribed } from './program.ts'
 
 // The pain rule, without I/O: an exercise that loads a structure pinned on the body map with a
@@ -47,11 +49,12 @@ export const painFlags = (
   threshold: number
 ): Array<PainFlag> => {
   const worst = worstPains(pains)
-  return exercises.flatMap((exercise) => {
-    const loaded = [
-      ...exercise.primary.map((structure) => ({ structure, role: 'primary' as const })),
-      ...exercise.secondary.map((structure) => ({ structure, role: 'secondary' as const })),
-    ].flatMap(({ structure, role }) => {
+  return Arr.flatMap(exercises, (exercise) => {
+    const roles = [
+      ...Arr.map(exercise.primary, (structure) => ({ structure, role: 'primary' as const })),
+      ...Arr.map(exercise.secondary, (structure) => ({ structure, role: 'secondary' as const })),
+    ]
+    const loaded = Arr.flatMap(roles, ({ structure, role }) => {
       const pain = worst.get(structure)
       return pain === undefined || pain.pain < threshold
         ? []
@@ -63,7 +66,11 @@ export const painFlags = (
           {
             exercise_id: exercise.id,
             exercise: exercise.name,
-            structures: loaded.toSorted((a, b) => b.pain - a.pain),
+            structures: Arr.sortWith(
+              loaded,
+              (structure) => structure.pain,
+              Order.flip(Order.Number)
+            ),
             regression: exercise.regression,
           },
         ]
@@ -76,8 +83,16 @@ export const workedStructures = (
 ): ReadonlyMap<string, 'primary' | 'secondary'> => {
   const worked = new Map<string, 'primary' | 'secondary'>()
   for (const exercise of exercises) {
-    for (const id of exercise.secondary) if (!worked.has(id)) worked.set(id, 'secondary')
+    for (const id of exercise.secondary) {
+      if (!worked.has(id)) {
+        worked.set(id, 'secondary')
+      }
+    }
   }
-  for (const exercise of exercises) for (const id of exercise.primary) worked.set(id, 'primary')
+  for (const exercise of exercises) {
+    for (const id of exercise.primary) {
+      worked.set(id, 'primary')
+    }
+  }
   return worked
 }

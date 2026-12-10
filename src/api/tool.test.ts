@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@effect/vitest'
-import { Effect, Layer, Schema } from 'effect'
+import { describe, expect, it as test } from '@effect/vitest'
+import { Effect, Layer, Schema, String as Str, Array as Arr, Record as Rec } from 'effect'
 import { HttpRouter } from 'effect/http'
 
 import type { SettingsJson } from '../features.ts'
@@ -51,14 +51,17 @@ const write = tool(
       id: Schema.Int,
       fail: Schema.optionalKey(Schema.Literals(['refused', 'missing', 'defect'])),
     }),
-    handler: ({ fail, id }) =>
-      fail === 'refused'
-        ? Effect.fail(new BadRequest({ message: 'Refused.' }))
-        : fail === 'missing'
-          ? Effect.fail(new NotFound({ message: `No thing ${id}.` }))
-          : fail === 'defect'
-            ? Effect.die(new Error('a secret detail'))
-            : Effect.succeed({ written: id }),
+    handler: ({ fail, id }) => {
+      if (fail === 'refused') {
+        return Effect.fail(new BadRequest({ message: 'Refused.' }))
+      }
+      if (fail === 'missing') {
+        return Effect.fail(new NotFound({ message: `No thing ${id}.` }))
+      }
+      return fail === 'defect'
+        ? Effect.die(new Error('a secret detail'))
+        : Effect.succeed({ written: id })
+    },
   }
 )
 
@@ -95,15 +98,33 @@ const serve = (features: SettingsJson['features']) => {
   )
 }
 
-const withServer = <A>(
+const Json = Schema.fromJsonString(Schema.Unknown)
+const encodeJson = Schema.encodeEffect(Json)
+const decodeJson = Schema.decodeEffect(Json)
+
+// A request's method, headers and body: as text, or a value sent as JSON
+interface Init {
+  readonly method?: string
+  readonly headers?: Record<string, string>
+  readonly body?: string
+  readonly json?: unknown
+}
+
+type Fetch = (path: string, init?: Init) => Effect.Effect<Response>
+
+const withServer = <A, E, R>(
   features: SettingsJson['features'],
-  use: (fetch: (path: string, init?: RequestInit) => Promise<Response>) => Promise<A>
+  use: (fetch: Fetch) => Effect.Effect<A, E, R>
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() => serve(features)),
     ({ handler }) =>
-      Effect.promise(() =>
-        use((path, init) => handler(new Request(`http://localhost${path}`, init)))
+      use(
+        Effect.fnUntraced(function* (path: string, { json, ...init }: Init = {}) {
+          const body = json === undefined ? {} : { body: yield* encodeJson(json) }
+          const request = new Request(`http://localhost${path}`, { ...init, ...body })
+          return yield* Effect.promise(() => handler(request))
+        }, Effect.orDie)
       ),
     ({ dispose }) => Effect.promise(dispose)
   )
@@ -119,7 +140,7 @@ const rpc = (
   method: string,
   params: { readonly name?: string; readonly arguments?: object },
   id = 1
-): RequestInit => ({
+): Init => ({
   method: 'POST',
   headers: {
     ...HEADERS,
@@ -127,7 +148,7 @@ const rpc = (
     'mcp-method': method,
     ...(params.name === undefined ? {} : { 'mcp-name': params.name }),
   },
-  body: JSON.stringify({
+  json: {
     jsonrpc: '2.0',
     id,
     method,
@@ -139,7 +160,7 @@ const rpc = (
         'io.modelcontextprotocol/clientCapabilities': {},
       },
     },
-  }),
+  },
 })
 
 interface Listed {
@@ -160,17 +181,18 @@ interface Answer {
 }
 
 // A JSON-RPC answer, as JSON or as the first event of an SSE stream
-const answer = async (response: Response) => {
-  const text = await response.text()
-  const json = (response.headers.get('content-type') ?? '').includes('text/event-stream')
+const answer = Effect.fnUntraced(function* (response: Response) {
+  const text = yield* Effect.promise(() => response.text())
+  const json = Str.includes(response.headers.get('content-type') ?? '', 'text/event-stream')
     ? (/^data: (.+)$/mu.exec(text)?.[1] ?? 'null')
     : text
-  return JSON.parse(json) as Answer
-}
+  return (yield* decodeJson(json)) as Answer
+})
 
 const textOf = (called: Answer) => called.result.content[0]?.text ?? ''
 
-const json = async <A = Record<string, unknown>>(response: Response) => (await response.json()) as A
+const json = <A = Record<string, unknown>>(response: Response) =>
+  Effect.promise(() => response.json() as Promise<A>)
 
 interface Document {
   readonly paths: Record<
@@ -187,146 +209,176 @@ interface Document {
 }
 
 describe('the MCP', () => {
-  it.effect('lists the tools of the parts that are on, with their input schemas', () =>
-    withServer([], async (fetch) => {
-      const { result } = await answer(await fetch('/mcp', rpc('tools/list', {})))
-      expect(result.tools.map((listed) => listed.name)).toEqual(['echo', 'write'])
-      const [first, second] = result.tools
-      expect(first?.inputSchema.type).toBe('object')
-      expect(first?.inputSchema.required).toEqual(['id'])
-      expect(first?.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true })
-      expect(second?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
-    })
-  )
-
-  it.effect('lists and calls an optional tool once its part is on', () =>
-    withServer(['caffeine'], async (fetch) => {
-      const { result } = await answer(await fetch('/mcp', rpc('tools/list', {})))
-      expect(result.tools.map((listed) => listed.name)).toContain('coffee')
-      const called = await answer(
-        await fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
-      )
-      expect(JSON.parse(textOf(called))).toEqual({ cups: 2 })
-    })
-  )
-
-  it.effect('calls a tool, and tells a refusal as an error result', () =>
-    withServer([], async (fetch) => {
-      const called = await answer(
-        await fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 3, limit: 2 } }))
-      )
-      expect(JSON.parse(textOf(called))).toEqual({ id: 3, limit: 2 })
-      const invalid = await answer(
-        await fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 'three' } }))
-      )
-      expect(invalid.result.isError).toBe(true)
-      const refused = await answer(
-        await fetch(
-          '/mcp',
-          rpc('tools/call', { name: 'write', arguments: { id: 1, fail: 'refused' } })
-        )
-      )
-      expect(refused.result).toMatchObject({ isError: true, content: [{ text: 'Refused.' }] })
-      const defect = await answer(
-        await fetch(
-          '/mcp',
-          rpc('tools/call', { name: 'write', arguments: { id: 1, fail: 'defect' } })
-        )
-      )
-      expect(defect.result.isError).toBe(true)
-      expect(textOf(defect)).not.toContain('secret')
-      const off = await answer(
-        await fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
-      )
-      expect(off.error ?? off.result.isError).toBeTruthy()
-    })
-  )
-
-  it.effect('answers a 2025 client in the session its initialize opens', () =>
-    withServer([], async (fetch) => {
-      const post = (body: object, headers: Record<string, string> = {}) =>
-        fetch('/mcp', {
-          method: 'POST',
-          headers: { ...HEADERS, ...headers },
-          body: JSON.stringify({ jsonrpc: '2.0', ...body }),
-        })
-      const opened = await post({
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'test', version: '1' },
-        },
+  test.effect('lists the tools of the parts that are on, with their input schemas', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        const { result } = yield* answer(yield* fetch('/mcp', rpc('tools/list', {})))
+        expect(Arr.map(result.tools, (listed) => listed.name)).toStrictEqual(['echo', 'write'])
+        const [first, second] = result.tools
+        expect(first?.inputSchema.type).toBe('object')
+        expect(first?.inputSchema.required).toStrictEqual(['id'])
+        expect(first?.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true })
+        expect(second?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
       })
-      const { result } = await answer(opened)
-      expect(result.serverInfo.name).toBe('health')
-      expect(result.protocolVersion).toBe('2025-06-18')
-      const session = {
-        'mcp-session-id': opened.headers.get('mcp-session-id') ?? '',
-        'mcp-protocol-version': '2025-06-18',
-      }
-      await post({ method: 'notifications/initialized' }, session)
-      const listed = await answer(await post({ id: 2, method: 'tools/list', params: {} }, session))
-      expect(listed.result.tools).toHaveLength(2)
-      // Without the session: refused
-      expect((await post({ id: 3, method: 'tools/list', params: {} })).status).toBe(400)
-    })
+    )
+  )
+
+  test.effect('lists and calls an optional tool once its part is on', () =>
+    withServer(
+      ['caffeine'],
+      Effect.fnUntraced(function* (fetch) {
+        const { result } = yield* answer(yield* fetch('/mcp', rpc('tools/list', {})))
+        expect(Arr.map(result.tools, (listed) => listed.name)).toContain('coffee')
+        const called = yield* answer(
+          yield* fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
+        )
+        expect(yield* decodeJson(textOf(called))).toStrictEqual({ cups: 2 })
+      })
+    )
+  )
+
+  test.effect('calls a tool, and tells a refusal as an error result', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        const called = yield* answer(
+          yield* fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 3, limit: 2 } }))
+        )
+        expect(yield* decodeJson(textOf(called))).toStrictEqual({ id: 3, limit: 2 })
+        const invalid = yield* answer(
+          yield* fetch('/mcp', rpc('tools/call', { name: 'echo', arguments: { id: 'three' } }))
+        )
+        expect(invalid.result.isError).toBe(true)
+        const refused = yield* answer(
+          yield* fetch(
+            '/mcp',
+            rpc('tools/call', { name: 'write', arguments: { id: 1, fail: 'refused' } })
+          )
+        )
+        expect(refused.result).toMatchObject({ isError: true, content: [{ text: 'Refused.' }] })
+        const defect = yield* answer(
+          yield* fetch(
+            '/mcp',
+            rpc('tools/call', { name: 'write', arguments: { id: 1, fail: 'defect' } })
+          )
+        )
+        expect(defect.result.isError).toBe(true)
+        expect(textOf(defect)).not.toContain('secret')
+        const off = yield* answer(
+          yield* fetch('/mcp', rpc('tools/call', { name: 'coffee', arguments: {} }))
+        )
+        expect(off.error ?? off.result.isError).toBeTruthy()
+      })
+    )
+  )
+
+  test.effect('answers a 2025 client in the session its initialize opens', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        const post = (body: object, headers: Record<string, string> = {}) =>
+          fetch('/mcp', {
+            method: 'POST',
+            headers: { ...HEADERS, ...headers },
+            json: { jsonrpc: '2.0', ...body },
+          })
+        const opened = yield* post({
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '1' },
+          },
+        })
+        const { result } = yield* answer(opened)
+        expect(result.serverInfo.name).toBe('health')
+        expect(result.protocolVersion).toBe('2025-06-18')
+        const session = {
+          'mcp-session-id': opened.headers.get('mcp-session-id') ?? '',
+          'mcp-protocol-version': '2025-06-18',
+        }
+        yield* post({ method: 'notifications/initialized' }, session)
+        const listed = yield* answer(
+          yield* post({ id: 2, method: 'tools/list', params: {} }, session)
+        )
+        expect(listed.result.tools).toHaveLength(2)
+        // Without the session: refused
+        expect((yield* post({ id: 3, method: 'tools/list', params: {} })).status).toBe(400)
+      })
+    )
   )
 })
 
 describe('/api', () => {
-  it.effect('reads a GET input from the path and the query, as its schema types it', () =>
-    withServer([], async (fetch) => {
-      const response = await fetch('/api/echo/7?limit=5&deep=true&tags=a&tags=b')
-      expect(response.status).toBe(200)
-      expect(await json(response)).toEqual({ id: 7, limit: 5, deep: true, tags: ['a', 'b'] })
-      expect((await json(await fetch('/api/echo/7?tags=a')))['tags']).toEqual(['a'])
-      expect((await fetch('/api/echo/seven')).status).toBe(400)
-    })
+  test.effect('reads a GET input from the path and the query, as its schema types it', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        const response = yield* fetch('/api/echo/7?limit=5&deep=true&tags=a&tags=b')
+        expect(response.status).toBe(200)
+        expect(yield* json(response)).toStrictEqual({
+          id: 7,
+          limit: 5,
+          deep: true,
+          tags: ['a', 'b'],
+        })
+        expect((yield* json(yield* fetch('/api/echo/7?tags=a')))['tags']).toStrictEqual(['a'])
+        expect((yield* fetch('/api/echo/seven')).status).toBe(400)
+      })
+    )
   )
 
-  it.effect('reads a POST input from its JSON body, and tells failures by status', () =>
-    withServer([], async (fetch) => {
-      const post = (body: unknown) =>
-        fetch('/api/things/4', { method: 'POST', body: JSON.stringify(body) })
-      expect(await json(await post({}))).toEqual({ written: 4 })
-      expect((await post({ fail: 'refused' })).status).toBe(400)
-      const missing = await post({ fail: 'missing' })
-      expect(missing.status).toBe(404)
-      expect(await json(missing)).toMatchObject({ code: 'NOT_FOUND', message: 'No thing 4.' })
-      const defect = await post({ fail: 'defect' })
-      expect(defect.status).toBe(500)
-      expect(JSON.stringify(await json(defect))).not.toContain('secret')
-      expect((await fetch('/api/things/4', { method: 'POST', body: '[1]' })).status).toBe(400)
-    })
+  test.effect('reads a POST input from its JSON body, and tells failures by status', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        const post = (body: unknown) => fetch('/api/things/4', { method: 'POST', json: body })
+        expect(yield* json(yield* post({}))).toStrictEqual({ written: 4 })
+        expect((yield* post({ fail: 'refused' })).status).toBe(400)
+        const missing = yield* post({ fail: 'missing' })
+        expect(missing.status).toBe(404)
+        expect(yield* json(missing)).toMatchObject({
+          code: 'NOT_FOUND',
+          message: 'No thing 4.',
+        })
+        const defect = yield* post({ fail: 'defect' })
+        expect(defect.status).toBe(500)
+        expect(yield* encodeJson(yield* json(defect))).not.toContain('secret')
+        expect((yield* fetch('/api/things/4', { method: 'POST', body: '[1]' })).status).toBe(400)
+      })
+    )
   )
 
-  it.effect('hides the tools of a part that is off, from the routes and the document', () =>
-    withServer([], async (fetch) => {
-      expect((await fetch('/api/coffee')).status).toBe(404)
-      const document = await json<Document>(await fetch('/api/openapi.json'))
-      expect(Object.keys(document.paths)).toEqual(['/echo/{id}', '/things/{id}'])
-      const operation = document.paths['/echo/{id}']?.['get']
-      expect(operation?.operationId).toBe('echo')
-      expect(
-        operation?.parameters.map((parameter: { name: string; in: string }) => [
-          parameter.name,
-          parameter.in,
+  test.effect('hides the tools of a part that is off, from the routes and the document', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        expect((yield* fetch('/api/coffee')).status).toBe(404)
+        const document = yield* json<Document>(yield* fetch('/api/openapi.json'))
+        expect(Rec.keys(document.paths)).toStrictEqual(['/echo/{id}', '/things/{id}'])
+        const operation = document.paths['/echo/{id}']?.['get']
+        expect(operation?.operationId).toBe('echo')
+        expect(
+          Arr.map(operation?.parameters ?? [], (parameter) => [parameter.name, parameter.in])
+        ).toStrictEqual([
+          ['id', 'path'],
+          ['limit', 'query'],
+          ['deep', 'query'],
+          ['tags', 'query'],
         ])
-      ).toEqual([
-        ['id', 'path'],
-        ['limit', 'query'],
-        ['deep', 'query'],
-        ['tags', 'query'],
-      ])
-      expect(document.paths['/things/{id}']?.['post']?.requestBody).toBeDefined()
-    })
+        expect(document.paths['/things/{id}']?.['post']?.requestBody).toBeDefined()
+      })
+    )
   )
 
-  it.effect('serves the tools of a part that is on', () =>
-    withServer(['caffeine'], async (fetch) => {
-      expect(await json(await fetch('/api/coffee'))).toEqual({ cups: 2 })
-    })
+  test.effect('serves the tools of a part that is on', () =>
+    withServer(
+      ['caffeine'],
+      Effect.fnUntraced(function* (fetch) {
+        expect(yield* json(yield* fetch('/api/coffee'))).toStrictEqual({ cups: 2 })
+      })
+    )
   )
 })

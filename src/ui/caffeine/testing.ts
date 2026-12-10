@@ -1,8 +1,9 @@
-import { Effect } from 'effect'
+import { Effect, Array as Arr, String as Str, Option, Order } from 'effect'
 
 import { Refused } from '../../api/rpcs.ts'
 import type { CaffeineView } from '../../api/views.ts'
-import { type CaffeineIntake, type DrinkKind, DRINKS, instantOf } from '../../caffeine/intake.ts'
+import { DRINKS, instantOf } from '../../caffeine/intake.ts'
+import type { CaffeineIntake, DrinkKind } from '../../caffeine/intake.ts'
 import type { CaffeineToday, TodayIntake } from '../../caffeine/kinetics.ts'
 import type { apiOf } from '../testing.ts'
 
@@ -27,13 +28,13 @@ export const todayOf = (
   intakes: ReadonlyArray<TodayIntake>,
   over: Partial<CaffeineToday> = {}
 ): CaffeineToday => {
-  const total = intakes.reduce((sum, intake) => sum + intake.mg, 0)
+  const total = Arr.reduce(intakes, 0, (sum, intake) => sum + intake.mg)
   return {
     today: DAY,
     intakes,
     total_mg: total,
     over_day_limit: total > 400,
-    strong: intakes.filter((intake) => intake.mg > 200),
+    strong: Arr.filter(intakes, (intake) => intake.mg > 200),
     now_mg: Math.round(total / 2),
     bedtime: { at: at('22:30'), clock: '23:30' },
     bedtime_source: { kind: 'tonight' },
@@ -81,19 +82,21 @@ export const trackerOf = (initial: ReadonlyArray<TodayIntake>) => {
       LogCaffeine: (input) =>
         Effect.sync(() => {
           logged.push(input)
-          const clock = input.time ?? `09:${String(20 + logged.length - 1).padStart(2, '0')}`
+          const clock = input.time ?? `09:${Str.padStart(String(20 + logged.length - 1), 2, '0')}`
           const saved = intakeOf(clock, input.kind, input.mg ?? DRINKS[input.kind].mg ?? 0)
-          intakes = [...intakes, saved].toSorted((a, b) => a.time.localeCompare(b.time))
+          intakes = Arr.sortWith([...intakes, saved], (intake) => intake.time, Order.String)
           return { time: saved.time, kind: saved.kind, mg: saved.mg } satisfies CaffeineIntake
         }),
       DeleteCaffeine: ({ time }) =>
         Effect.suspend(() => {
           deleted.push(time)
-          const found = intakes.find((intake) => intake.time === time)
+          const found = Option.getOrUndefined(
+            Arr.findFirst(intakes, (intake) => intake.time === time)
+          )
           if (found === undefined) {
             return Effect.fail(new Refused({ status: 404, message: 'Aucune prise à cette heure.' }))
           }
-          intakes = intakes.filter((intake) => intake !== found)
+          intakes = Arr.filter(intakes, (intake) => intake !== found)
           return Effect.succeed({ time: found.time, kind: found.kind, mg: found.mg })
         }),
     } satisfies Calls,

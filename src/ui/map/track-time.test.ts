@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { minuteIndexAt, pointAtTime } from './track-time.ts'
 
@@ -10,14 +10,14 @@ const track = [
 ] as const
 
 describe('the map and the charts on one cursor', () => {
-  it('finds the point nearest a time', () => {
+  test('finds the point nearest a time', () => {
     expect(pointAtTime(track, 0)).toBe(0)
     expect(pointAtTime(track, 60)).toBe(2)
     expect(pointAtTime(track, 1000)).toBe(3)
     expect(pointAtTime([[6, 45, 100, 0, null]], 30)).toBeNull()
   })
 
-  it('gives a point’s minute among the charts’ minutes', () => {
+  test('gives a point’s minute among the charts’ minutes', () => {
     // Charts from minute 0, four of them
     expect(minuteIndexAt(track, 2, 0, 4)).toBe(1)
     expect(minuteIndexAt(track, 3, 0, 4)).toBe(3)

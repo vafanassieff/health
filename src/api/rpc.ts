@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, String as Str } from 'effect'
 import type { Headers } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
@@ -23,7 +23,7 @@ import * as Views from './views.ts'
 
 // A handler's failure as the page shows it: its message when it has one for the user, else
 // logged and told without detail
-export const refusing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Refused, R> =>
+const refusing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Refused, R> =>
   Effect.catchCause(effect, (cause) =>
     Effect.flatMap(refusalOf(cause), (refusal) => Effect.fail(new Refused(refusal)))
   )
@@ -71,7 +71,7 @@ export const Handlers = WebRpcs.toLayer({
       Effect.asVoid(
         Logbook.use((logbook) =>
           logbook.setMachine(exercise, {
-            note: note === null || note.trim() === '' ? null : note.trim(),
+            note: note === null || Str.trim(note) === '' ? null : Str.trim(note),
             step_kg,
           })
         )

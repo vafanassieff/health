@@ -3,7 +3,8 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
 import { Query } from 'effect/ui'
 
-import { type Catalog, TISSUES } from '../anatomy/catalog.ts'
+import { TISSUES } from '../anatomy/catalog.ts'
+import type { Catalog } from '../anatomy/catalog.ts'
 import { SIDES } from '../journal/body-terms.ts'
 
 // The anatomy model's catalog for the pages that draw the body map (/body, /renfo): read once,
@@ -57,7 +58,9 @@ export class GetCatalog extends Query.Service<GetCatalog>()('anatomy/GetCatalog'
         client.get(CATALOG_URL).pipe(
           Effect.flatMap(
             (response): Effect.Effect<Catalog | null, CatalogFailed | Schema.SchemaError> => {
-              if (response.status === 404) return Effect.succeed(null)
+              if (response.status === 404) {
+                return Effect.succeed(null)
+              }
               if (response.status < 200 || response.status >= 300) {
                 return Effect.fail(new CatalogFailed({ message: `HTTP ${response.status}` }))
               }

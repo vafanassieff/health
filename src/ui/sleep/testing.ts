@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Array as Arr, Option, Order } from 'effect'
 
 import { Refused } from '../../api/rpcs.ts'
 import { instantOf } from '../../caffeine/intake.ts'
@@ -29,7 +29,7 @@ export const mealOf = (clock: string, kind: MealKind, day = TODAY): TodayMeal =>
 // A night ending on `day`: asleep 23:10 to 06:40 (7 h 30 by the timestamps), measured
 export const nightOf = (day: string, over: Partial<SleepNight> = {}): SleepNight => ({
   day,
-  sleep_start: new Date(Date.parse(`${day}T05:40:00.000Z`) - 450 * 60_000).toISOString(),
+  sleep_start: instantOf(Date.parse(`${day}T05:40:00.000Z`) - 450 * 60_000),
   sleep_end: `${day}T05:40:00.000Z`,
   bed_min: 670,
   wake_min: 1120,
@@ -213,24 +213,24 @@ export const trackerOf = (initial: ReadonlyArray<TodayMeal>) => {
     logged,
     deleted,
     // Today's meals only, as the page's query answers them
-    meals: () => meals.filter((meal) => meal.day === TODAY),
+    meals: () => Arr.filter(meals, (meal) => meal.day === TODAY),
     calls: {
       // Now is 20:30
       LogMeal: (input) =>
         Effect.sync(() => {
           logged.push(input)
           const saved = mealOf(input.time ?? '20:30', input.kind, input.day ?? TODAY)
-          meals = [...meals, saved].toSorted((a, b) => a.time.localeCompare(b.time))
+          meals = Arr.sortWith([...meals, saved], (meal) => meal.time, Order.String)
           return { time: saved.time, kind: saved.kind } satisfies Meal
         }),
       DeleteMeal: ({ time }) =>
         Effect.suspend(() => {
           deleted.push(time)
-          const found = meals.find((meal) => meal.time === time)
+          const found = Option.getOrUndefined(Arr.findFirst(meals, (meal) => meal.time === time))
           if (found === undefined) {
             return Effect.fail(new Refused({ status: 404, message: 'Aucun repas à cette heure.' }))
           }
-          meals = meals.filter((meal) => meal !== found)
+          meals = Arr.filter(meals, (meal) => meal !== found)
           return Effect.succeed({ time: found.time, kind: found.kind } satisfies Meal)
         }),
     } satisfies Calls,

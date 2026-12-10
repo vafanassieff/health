@@ -1,4 +1,4 @@
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { DateTime, Effect, Number as Num, Option, Queue, Schema, Stream } from 'effect'
 import { Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -24,11 +24,12 @@ import { clock, duration, fmt, hours, pace } from '../../format.ts'
 // `label` and `tick` (left out: "Semaine du 3 nov." and "3 nov." from the key) and its `values`,
 // one per series, in the series' order.
 
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const ValueFormat = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal('number'),
     // Decimals at most, 0 when left out
-    digits: Schema.optional(Schema.Number),
+    digits: Schema.optional(Schema.Finite),
     // Written after the number, a space between
     unit: Schema.optional(Schema.String),
   }),
@@ -66,19 +67,23 @@ export const formatValue = (format: ValueFormat, value: number): string => {
 
 // 3 nov., from a day (YYYY-MM-DD)
 export const shortDay = (day: string) =>
-  new Date(`${day}T12:00:00Z`).toLocaleDateString('fr-FR', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
+  Option.match(DateTime.make(`${day}T12:00:00Z`), {
+    // What is no day reads as a browser writes such a date
+    onNone: () => 'Invalid Date',
+    onSome: DateTime.format({ locale: 'fr-FR', day: 'numeric', month: 'short', timeZone: 'UTC' }),
   })
 
 // The top of a value axis: the first round number at or above the largest value
 export const niceMax = (value: number) => {
-  if (value <= 0) return 1
+  if (value <= 0) {
+    return 1
+  }
   const step = 10 ** Math.floor(Math.log10(value))
   // Halves stay round: the axis shows 0, max / 2, max
   for (const factor of [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10]) {
-    if (factor * step >= value) return factor * step
+    if (factor * step >= value) {
+      return factor * step
+    }
   }
   return 10 * step
 }
@@ -98,9 +103,11 @@ export const arrowKey = (
   hover: number | null,
   start: number
 ): number | undefined => {
-  if (pressed.alt || pressed.meta || pressed.ctrl || pressed.shift || count === 0) return undefined
+  if (pressed.alt || pressed.meta || pressed.ctrl || pressed.shift || count === 0) {
+    return undefined
+  }
   const from = hover ?? start
-  const to = (index: number) => Math.max(0, Math.min(count - 1, index))
+  const to = (index: number) => Num.clamp(index, { minimum: 0, maximum: count - 1 })
   switch (pressed.key) {
     case 'ArrowLeft': {
       return to(hover === null ? start : from - 1)
@@ -163,7 +170,9 @@ export const FollowPointer = Mount.makeStream('FollowPointer', {}, (node: SVGEle
         node.addEventListener(
           'pointerleave',
           (event) => {
-            if (event.pointerType !== 'touch') Queue.offerUnsafe(queue, null)
+            if (event.pointerType !== 'touch') {
+              Queue.offerUnsafe(queue, null)
+            }
           },
           options
         )
@@ -174,22 +183,29 @@ export const FollowPointer = Mount.makeStream('FollowPointer', {}, (node: SVGEle
   )
 )
 
+// How far a tooltip moves left of its mark: by half its width, less near the left edge, more near
+// the right one
+const shiftOf = (left: number) => {
+  if (left < 18) {
+    return '-12%'
+  }
+  return left > 82 ? '-88%' : '-50%'
+}
+
 // The hovered mark's values, above it. Kept inside the chart: near an edge, it grows inwards.
 // `left` and `top` are percentages of the chart's box.
 export const Tooltip = <Message, Children extends View.Children<Message>>(
   h: Html.H<Message>,
   options: { readonly left: number; readonly top: number; readonly children: Children }
-) => {
-  const shift = options.left < 18 ? '-12%' : options.left > 82 ? '-88%' : '-50%'
-  return h.div
+) =>
+  h.div
     .class('tooltip')
     .style({
       left: `${options.left}%`,
       top: `${options.top}%`,
-      transform: `translate(${shift}, calc(-100% - 10px))`,
+      transform: `translate(${shiftOf(options.left)}, calc(-100% - 10px))`,
     })
     .children(options.children)
-}
 
 // What the hovered or focused mark says, for screen readers (the tooltip is only seen)
 export const Readout = <Message>(h: Html.H<Message>, text: string) =>

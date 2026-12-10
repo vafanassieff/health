@@ -1,10 +1,11 @@
-import { assert, describe, it } from '@effect/vitest'
+import { assert, describe, test } from '@effect/vitest'
+import { Array as Arr } from 'effect'
 
 import { columns } from './columns.ts'
 import { nightOf } from './testing.ts'
 
 describe('columns', () => {
-  it('gives a column per night, an unmeasured night as an empty one', () => {
+  test('gives a column per night, an unmeasured night as an empty one', () => {
     const [measured, empty] = columns(
       [
         nightOf('2026-03-09'),
@@ -47,7 +48,7 @@ describe('columns', () => {
     })
   })
 
-  it("gives a column per week from its Monday, the average of the week's measured nights", () => {
+  test("gives a column per week from its Monday, the average of the week's measured nights", () => {
     const weeks = columns(
       [
         // A Sunday: the week of Monday 23 February
@@ -60,7 +61,7 @@ describe('columns', () => {
       true
     )
     assert.deepStrictEqual(
-      weeks.map((week) => [week.key, week.label]),
+      Arr.map(weeks, (week) => [week.key, week.label]),
       [
         ['2026-02-23', 'Semaine du 23 févr. (moyenne de 1 nuit)'],
         ['2026-03-02', 'Semaine du 2 mars (moyenne de 2 nuits)'],
@@ -72,7 +73,7 @@ describe('columns', () => {
     assert.strictEqual(weeks[1]?.span_min, 450)
   })
 
-  it('leaves a week without a measured night empty', () => {
+  test('leaves a week without a measured night empty', () => {
     const [week] = columns([nightOf('2026-03-03', { sleep_s: null })], true)
     assert.deepStrictEqual(week, {
       key: '2026-03-02',

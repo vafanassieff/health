@@ -20,5 +20,5 @@ export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited'
 // Anything else: a transport error, an HTTP error, a Cloudflare challenge, an unexpected body
 export class GarminError extends Schema.TaggedError<GarminError>()('GarminError', {
   message: Schema.String,
-  status: Schema.optional(Schema.Number),
+  status: Schema.optional(Schema.Finite),
 }) {}

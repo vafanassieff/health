@@ -1,6 +1,7 @@
-import { Brand } from 'effect'
+import { Brand, Number as Num, Option, Array as Arr } from 'effect'
 
-import { cumulativeEquivalent, interpolate, type Profile, type Segment } from './course.ts'
+import { cumulativeEquivalent, interpolate } from './course.ts'
+import type { Profile, Segment } from './course.ts'
 
 // The race's times, without I/O: the user's best run carried to the race's flat-equivalent
 // distance (Riegel), split over the course by effort; a planned pace replaces its segment's time.
@@ -24,13 +25,11 @@ export interface Run extends Effort {
 
 // The run that predicts best: the least time once carried to a common distance
 export const bestEffort = <R extends Effort>(runs: ReadonlyArray<R>): R | null =>
-  runs.reduce<R | null>(
-    (best, run) =>
-      best === null ||
-      run.moving_s / run.equivalent_m ** RIEGEL < best.moving_s / best.equivalent_m ** RIEGEL
-        ? run
-        : best,
-    null
+  Arr.reduce<R, R | null>(runs, null, (best, run) =>
+    best === null ||
+    run.moving_s / run.equivalent_m ** RIEGEL < best.moving_s / best.equivalent_m ** RIEGEL
+      ? run
+      : best
   )
 
 // The distance (m) and the time (s) from the start at each profile point: t from 0, never
@@ -50,11 +49,11 @@ export const timeline = (
   reference: Effort,
   paces: ReadonlyMap<number, number>
 ): Timeline => {
-  const distance = profile.map((point) => point.d)
+  const distance = Arr.map(profile, (point) => point.d)
   const equivalent = cumulativeEquivalent(profile)
   const sum = equivalent.at(-1) ?? 0
   const total = riegel(reference.moving_s, reference.equivalent_m, sum)
-  const times = profile.map(() => 0)
+  const times = Arr.map(profile, () => 0)
   let start = 0
   for (const segment of segments) {
     const pace = paces.get(segment.index)
@@ -64,7 +63,8 @@ export const timeline = (
     const span = (measure[segment.to] ?? 0) - from
     const time = pace === undefined ? (total * span) / sum : pace * segment.km
     for (let i = segment.from; i <= segment.to; i += 1) {
-      times[i] = start + (span === 0 ? 0 : (time * ((measure[i] ?? 0) - from)) / span)
+      times[i] =
+        start + Option.getOrElse(Num.divide(time * ((measure[i] ?? 0) - from), span), () => 0)
     }
     start += time
   }
@@ -95,11 +95,11 @@ export const fuelling = (timeline: Timeline, segments: ReadonlyArray<Segment>, f
     const at = (k + 1) * (every ?? 0)
     return { at_s: at, km: distanceAt(timeline, at) / 1000 }
   })
-  const perSegment = segments.map((segment) => {
+  const perSegment = Arr.map(segments, (segment) => {
     const start = timeAt(timeline, segment.from_km * 1000)
     const end = timeAt(timeline, segment.to_km * 1000)
     return {
-      gels: gels.filter((gel) => gel.at_s >= start && gel.at_s < end).length,
+      gels: Arr.filter(gels, (gel) => gel.at_s >= start && gel.at_s < end).length,
       water_ml: (fuel.water_ml_per_h * (end - start)) / 3600,
     }
   })

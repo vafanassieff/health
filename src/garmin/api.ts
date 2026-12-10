@@ -1,10 +1,22 @@
-import { Context, Effect, Layer, Schedule, Schema } from 'effect'
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from 'effect/http'
+import {
+  Context,
+  Effect,
+  Layer,
+  Schedule,
+  Schema,
+  String as Str,
+  Record as Rec,
+  Array as Arr,
+} from 'effect'
+import { HttpClient, HttpClientRequest } from 'effect/http'
+import type { HttpClientResponse } from 'effect/http'
 
-import { body, type BodyError, text } from '../http-body.ts'
+import { body, text } from '../http-body.ts'
+import type { BodyError } from '../http-body.ts'
 
 import { GarminError, NotLoggedIn, RateLimited } from './errors.ts'
-import { type Account, GarminSession, LOGIN_HINT } from './session.ts'
+import { GarminSession, LOGIN_HINT } from './session.ts'
+import type { Account } from './session.ts'
 import { nativeHeaders } from './sso.ts'
 
 // Garmin Connect's API (connectapi.garmin.com), as its mobile app calls it: the session's access
@@ -24,6 +36,8 @@ const Profile = Schema.Struct({
   displayName: Schema.String,
   fullName: Schema.optional(Schema.NullOr(Schema.String)),
 })
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 export class GarminApi extends Context.Service<
   GarminApi,
@@ -65,9 +79,9 @@ export class GarminApi extends Context.Service<
       const send = ({ method, path, params, accept, body: payload }: Call, token: string) =>
         (method === 'GET' ? client : once)
           .execute(
-            HttpClientRequest.make(method)(`${CONNECT_API}/${path.replace(/^\//u, '')}`).pipe(
+            HttpClientRequest.make(method)(`${CONNECT_API}/${Str.replace(path, /^\//u, '')}`).pipe(
               HttpClientRequest.setUrlParams(
-                Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]))
+                Rec.fromEntries(Arr.map(Rec.toEntries(params), ([k, v]) => [k, String(v)]))
               ),
               HttpClientRequest.setHeaders(
                 nativeHeaders({ authorization: `Bearer ${token}`, accept })
@@ -108,10 +122,12 @@ export class GarminApi extends Context.Service<
           : text(path, response).pipe(
               Effect.mapError(unreadable),
               Effect.flatMap((content) =>
-                Effect.try({
-                  try: (): unknown => (content.trim() === '' ? null : JSON.parse(content)),
-                  catch: () => new GarminError({ message: `${path}: not JSON` }),
-                })
+                Str.trim(content) === ''
+                  ? Effect.succeed(null)
+                  : Effect.mapError(
+                      decodeJson(content),
+                      () => new GarminError({ message: `${path}: not JSON` })
+                    )
               )
             )
 

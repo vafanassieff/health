@@ -1,3 +1,5 @@
+import { Array as Arr, Option, Order, pipe } from 'effect'
+
 import { addDays, daysBetween } from '../days.ts'
 import type { DayType } from '../nutrition/plan.ts'
 
@@ -18,7 +20,7 @@ export interface WeekDay {
   readonly strength: boolean
 }
 
-export interface Slot {
+interface Slot {
   readonly day: string
   readonly type: DayType
   readonly reason: string
@@ -57,48 +59,78 @@ const refusal = (
   strengthDays: ReadonlyArray<string>,
   minDaysApart: number
 ): string | null => {
-  if (day.day < today) return 'passé'
-  if (day.strength) return 'renfo déjà ce jour-là'
-  if (day.type === 'long') return `sortie longue ce jour-là (${day.reason})`
+  if (day.day < today) {
+    return 'passé'
+  }
+  if (day.strength) {
+    return 'renfo déjà ce jour-là'
+  }
+  if (day.type === 'long') {
+    return `sortie longue ce jour-là (${day.reason})`
+  }
   if (HARD.has(next.type)) {
     return `veille ${next.type === 'long' ? 'de la sortie longue' : 'd’une séance de qualité'} (${next.reason})`
   }
-  const near = strengthDays.find((other) => Math.abs(daysBetween(other, day.day)) < minDaysApart)
+  const near = Option.getOrUndefined(
+    Arr.findFirst(strengthDays, (other) => Math.abs(daysBetween(other, day.day)) < minDaysApart)
+  )
   return near === undefined ? null : `moins de ${minDaysApart * 24} h du renfo du ${near}`
 }
 
-const why = (day: WeekDay): string =>
-  day.type === 'quality'
-    ? `après la séance de qualité (${day.reason}) : jours durs durs, jours faciles faciles`
-    : day.type === 'easy'
-      ? `jour facile (${day.reason})`
-      : 'jour sans course'
+const why = (day: WeekDay): string => {
+  if (day.type === 'quality') {
+    return `après la séance de qualité (${day.reason}) : jours durs durs, jours faciles faciles`
+  }
+  return day.type === 'easy' ? `jour facile (${day.reason})` : 'jour sans course'
+}
 
 const warningOf = (day: WeekDay): string | null =>
   day.calendar.length === 0
     ? null
-    : `${day.calendar.map((name) => `« ${name} »`).join(', ')} déjà au calendrier ce jour-là : avec deux séances programmées, la montre risque de ne plus proposer la course. Garde le renfo hors calendrier ce jour-là (lance-le depuis Entraînements) ou choisis un autre jour.`
+    : `${pipe(
+        day.calendar,
+        Arr.map((name) => `« ${name} »`),
+        Arr.join(', ')
+      )} déjà au calendrier ce jour-là : avec deux séances programmées, la montre risque de ne plus proposer la course. Garde le renfo hors calendrier ce jour-là (lance-le depuis Entraînements) ou choisis un autre jour.`
 
 // Every way to pick `size` of `items`, in order
 const combinations = <A>(items: ReadonlyArray<A>, size: number): Array<Array<A>> => {
-  if (size === 0) return [[]]
-  return items.flatMap((item, index) =>
-    combinations(items.slice(index + 1), size - 1).map((rest) => [item, ...rest])
+  if (size === 0) {
+    return [[]]
+  }
+  return Arr.flatMap(items, (item, index) =>
+    Arr.map(combinations(items.slice(index + 1), size - 1), (rest) => [item, ...rest])
   )
 }
 
 const smallestGap = (days: ReadonlyArray<string>) =>
-  days.slice(1).reduce((gap, day, index) => Math.min(gap, daysBetween(days[index] ?? day, day)), 7)
+  Arr.reduce(days.slice(1), 7, (gap, day, index) =>
+    Math.min(gap, daysBetween(days[index] ?? day, day))
+  )
 
 // The smallest gap when the week repeats (the last session to next week's first): Monday and
 // Thursday (3 and 4 days) spread better than Monday and Sunday (6, then 1)
 const cyclicGap = (days: ReadonlyArray<string>) => {
   const [first] = days
   const last = days.at(-1)
-  return first === undefined || last === undefined
-    ? 7
-    : Math.min(smallestGap(days), 7 - daysBetween(first, last) || 7)
+  if (first === undefined || last === undefined) {
+    return 7
+  }
+  const around = 7 - daysBetween(first, last)
+  return Math.min(smallestGap(days), around === 0 || Number.isNaN(around) ? 7 : around)
 }
+
+// Days picked for the sessions: their points and their smallest gap week after week
+interface Choice {
+  readonly picked: ReadonlyArray<WeekDay>
+  readonly score: number
+  readonly gap: number
+}
+// The most points first, then the widest gap
+const bestFirst = Order.combine(
+  Order.mapInput(Order.flip(Order.Number), (choice: Choice) => choice.score),
+  Order.mapInput(Order.flip(Order.Number), (choice: Choice) => choice.gap)
+)
 
 // The best days for the sessions the week still needs: the most points (quality 3, easy 2, rest 1),
 // then the widest smallest gap week after week, then the earliest. `days`: the week from the Sunday before to the
@@ -111,40 +143,48 @@ export const placeSessions = (input: {
   readonly minDaysApart: number
 }): WeekPlacement => {
   const { week, today, target, minDaysApart } = input
-  const byDay = new Map(input.days.map((day) => [day.day, day]))
+  const byDay = new Map(Arr.map(input.days, (day) => [day.day, day]))
   const dayOf = (day: string) => byDay.get(day) ?? restDay(day)
   const weekDays = Array.from({ length: 7 }, (_, index) => dayOf(addDays(week, index)))
-  const strengthDays = [-1, ...weekDays.map((_, index) => index), 7]
-    .map((offset) => dayOf(addDays(week, offset)))
-    .filter((day) => day.strength)
-    .map((day) => day.day)
-  const already = strengthDays.filter((day) => day >= week && day <= addDays(week, 6))
+  const strengthDays = pipe(
+    [-1, ...Arr.map(weekDays, (_, index) => index), 7],
+    Arr.map((offset) => dayOf(addDays(week, offset))),
+    Arr.filter((day) => day.strength),
+    Arr.map((day) => day.day)
+  )
+  const already = Arr.filter(strengthDays, (day) => day >= week && day <= addDays(week, 6))
 
   const rejected: Array<{ day: string; why: string }> = []
   const eligible: Array<WeekDay> = []
   for (const day of weekDays) {
     const refused = refusal(day, dayOf(addDays(day.day, 1)), today, strengthDays, minDaysApart)
-    if (refused === null) eligible.push(day)
-    else rejected.push({ day: day.day, why: refused })
+    if (refused === null) {
+      eligible.push(day)
+    } else {
+      rejected.push({ day: day.day, why: refused })
+    }
   }
 
   const wanted = Math.max(0, target - already.length)
   for (let size = Math.min(wanted, eligible.length); size > 0; size -= 1) {
-    const spaced = combinations(eligible, size).filter(
-      (picked) => smallestGap(picked.map((day) => day.day)) >= minDaysApart
+    const spaced = Arr.filter(
+      combinations(eligible, size),
+      (picked) => smallestGap(Arr.map(picked, (day) => day.day)) >= minDaysApart
     )
-    const best = spaced
-      .map((picked) => ({
+    const [best] = pipe(
+      spaced,
+      Arr.map((picked): Choice => ({
         picked,
-        score: picked.reduce((sum, day) => sum + SCORE[day.type], 0),
-        gap: cyclicGap(picked.map((day) => day.day)),
-      }))
-      .toSorted((a, b) => b.score - a.score || b.gap - a.gap)[0]
+        score: Arr.reduce(picked, 0, (sum, day) => sum + SCORE[day.type]),
+        gap: cyclicGap(Arr.map(picked, (day) => day.day)),
+      })),
+      Arr.sortBy(bestFirst)
+    )
     if (best !== undefined) {
       return {
         week,
         already,
-        slots: best.picked.map((day) => ({
+        slots: Arr.map(best.picked, (day) => ({
           day: day.day,
           type: day.type,
           reason: why(day),

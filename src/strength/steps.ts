@@ -1,4 +1,7 @@
-import { type Demo, drillDemo } from './demos.ts'
+import { Array as Arr, String as Str } from 'effect'
+
+import { drillDemo } from './demos.ts'
+import type { Demo } from './demos.ts'
 import type { Drill, HomeSession } from './home.ts'
 import type { Prescribed } from './program.ts'
 
@@ -7,7 +10,7 @@ import type { Prescribed } from './program.ts'
 // sessions do every set of an exercise before the next; a home circuit does one set of each, round
 // after round.
 
-export type Block = 'warmup' | 'main' | 'cooldown'
+type Block = 'warmup' | 'main' | 'cooldown'
 export type StepSide = 'left' | 'right'
 
 export interface Step {
@@ -71,8 +74,8 @@ const sidesOf = (perSide: boolean): ReadonlyArray<StepSide | null> =>
   perSide ? ['left', 'right'] : [null]
 
 const drillSteps = (block: Block, drills: ReadonlyArray<Drill>): Array<Step> =>
-  drills.flatMap((drill, index) =>
-    sidesOf(drill.per_side).map((side): Step => ({
+  Arr.flatMap(drills, (drill, index) =>
+    Arr.map(sidesOf(drill.per_side), (side): Step => ({
       key: `${block}-${index}${side === null ? '' : `-${side}`}`,
       block,
       exercise: `${block}-${index}`,
@@ -97,7 +100,7 @@ type Work = Pick<
 >
 
 const workSteps = (exercise: Work, set: number, round: number | null, rest: number) =>
-  sidesOf(exercise.per_side).map((side): Step => ({
+  Arr.map(sidesOf(exercise.per_side), (side): Step => ({
     key: `${exercise.id}-${round ?? 0}-${set}${side === null ? '' : `-${side}`}`,
     block: 'main',
     exercise: exercise.id,
@@ -118,7 +121,9 @@ const workSteps = (exercise: Work, set: number, round: number | null, rest: numb
 // The last step before a block ends rests only as long as the turn to the next one
 const closed = (steps: Array<Step>, rest: number): Array<Step> => {
   const last = steps.at(-1)
-  if (last !== undefined) steps[steps.length - 1] = { ...last, rest_s: rest }
+  if (last !== undefined) {
+    steps[steps.length - 1] = { ...last, rest_s: rest }
+  }
   return steps
 }
 
@@ -126,7 +131,7 @@ const closed = (steps: Array<Step>, rest: number): Array<Step> => {
 export const programSteps = (exercises: ReadonlyArray<Work>, warmup = GYM_WARMUP) => [
   ...closed(drillSteps('warmup', warmup), 30),
   ...closed(
-    exercises.flatMap((exercise) =>
+    Arr.flatMap(exercises, (exercise) =>
       Array.from({ length: exercise.sets }, (_, index) =>
         workSteps(exercise, index + 1, null, exercise.rest_s)
       ).flat()
@@ -140,7 +145,7 @@ export const homeSteps = (session: HomeSession): Array<Step> => {
   const work =
     session.format === 'circuit'
       ? Array.from({ length: session.rounds }, (_, round) =>
-          session.exercises.flatMap((exercise, index) =>
+          Arr.flatMap(session.exercises, (exercise, index) =>
             workSteps(
               { ...exercise, sets: session.rounds },
               round + 1,
@@ -149,7 +154,7 @@ export const homeSteps = (session: HomeSession): Array<Step> => {
             )
           )
         ).flat()
-      : session.exercises.flatMap((exercise) =>
+      : Arr.flatMap(session.exercises, (exercise) =>
           Array.from({ length: exercise.sets }, (_, index) =>
             workSteps(exercise, index + 1, null, exercise.rest_s)
           ).flat()
@@ -163,20 +168,21 @@ export const homeSteps = (session: HomeSession): Array<Step> => {
 
 // A rep's seconds from its tempo ("3-0-3": 6 s), 3 s without one
 const repSeconds = (tempo: string | null) => {
-  const parts = tempo?.split('-').map(Number) ?? []
-  const sum = parts.reduce((total, part) => total + (Number.isFinite(part) ? part : 0), 0)
+  const parts = tempo === null ? [] : Arr.map(Str.split(tempo, '-'), (part) => Number(part))
+  const sum = Arr.reduce(parts, 0, (total, part) => total + (Number.isFinite(part) ? part : 0))
   return sum > 0 ? sum : 3
 }
 
 // The whole session's minutes: the work at its tempo, the holds, the rests
 export const sessionMinutes = (steps: ReadonlyArray<Step>) =>
   Math.round(
-    steps.reduce(
+    Arr.reduce(
+      steps,
+      0,
       (total, step) =>
         total +
         (step.seconds ?? (step.reps ?? 0) * repSeconds(step.tempo)) +
         step.rest_s +
-        (step.logged ? 5 : 0),
-      0
+        (step.logged ? 5 : 0)
     ) / 60
   )

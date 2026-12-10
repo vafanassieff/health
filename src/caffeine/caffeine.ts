@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import {
   Clock,
   Config,
@@ -8,9 +6,11 @@ import {
   FileSystem,
   Layer,
   Option,
+  Path,
   Result,
   Schema,
   Semaphore,
+  Array as Arr,
 } from 'effect'
 import type { SqlError } from 'effect/sql'
 
@@ -21,36 +21,21 @@ import { writeAtomic } from '../files.ts'
 import { Ingest } from '../ingest.ts'
 import { Stats } from '../stats.ts'
 
-import {
-  type CaffeineIntake,
-  CaffeineIntakeJson,
-  type CaffeineRow,
-  type Instant,
-  type IntakeInput,
-  instantOf,
-  intakePath,
-  resolveIntake,
-} from './intake.ts'
+import { CaffeineIntakeJson, instantOf, intakePath, resolveIntake } from './intake.ts'
+import type { CaffeineIntake, CaffeineRow, Instant, IntakeInput } from './intake.ts'
 import {
   bedtimeFrom,
   bedtimeOn,
-  type CaffeineDay,
-  type CaffeineToday,
   curveOf,
   CUTOFF_BEFORE_MS,
   dailyHistory,
   doseFrom,
-  type Moment,
   momentOf,
   todayView,
 } from './kinetics.ts'
-import {
-  type CaffeineNight,
-  caffeineNights,
-  type CaffeineVsSleep,
-  compareNights,
-  type NightRow,
-} from './sleep.ts'
+import type { CaffeineDay, CaffeineToday, Moment } from './kinetics.ts'
+import { caffeineNights, compareNights } from './sleep.ts'
+import type { CaffeineNight, CaffeineVsSleep, NightRow } from './sleep.ts'
 
 // The caffeine tracker's writer and reader (the MCP's tools, the Café card and page): an intake is
 // resolved, written to its own file in data/caffeine/, then ingested; a mistaken one is deleted by
@@ -68,7 +53,7 @@ export class CaffeineNotFound extends Schema.TaggedError<CaffeineNotFound>()('Ca
 }) {}
 
 // The /cafe page: its days of history, today's curve to bedtime, the nights compared
-export const PAGE_DAYS = 30
+const PAGE_DAYS = 30
 
 export interface CaffeinePage {
   readonly today: CaffeineToday
@@ -87,7 +72,9 @@ export interface CaffeineSleep {
   readonly nights: ReadonlyArray<CaffeineNight>
 }
 
-const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(CaffeineIntakeJson))
+const IntakeFile = Schema.fromJsonString(CaffeineIntakeJson)
+const decodeFile = Schema.decodeUnknownOption(IntakeFile)
+const encodeFile = Schema.encodeEffect(IntakeFile)
 
 // The days today's estimates read back: a 1000 mg dose (the most one intake takes) is under 0.5 mg
 // after 55 h, 11 half-lives
@@ -111,19 +98,22 @@ export class Caffeine extends Context.Service<
     Caffeine,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const ingest = yield* Ingest
       const { sql } = yield* Database
       const dataDir = yield* Config.String('DATA_DIR')
       const stats = yield* Stats
       const lock = yield* Semaphore.make(1)
 
-      const fileOf = (time: Instant) => join(dataDir, intakePath(time))
+      const fileOf = (time: Instant) => path.join(dataDir, intakePath(time))
 
       // The first instant from `at` whose file is free
       const freeTime = (at: number) =>
         Effect.gen(function* () {
           let ms = at
-          while (yield* fs.exists(fileOf(instantOf(ms)))) ms += 1
+          while (yield* fs.exists(fileOf(instantOf(ms)))) {
+            ms += 1
+          }
           return instantOf(ms)
         }).pipe(Effect.orDie)
 
@@ -145,13 +135,16 @@ export class Caffeine extends Context.Service<
         }
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
-            const saved = yield* Schema.decodeUnknownEffect(CaffeineIntakeJson)({
+            const saved = yield* Schema.decodeEffect(CaffeineIntakeJson)({
               time: yield* freeTime(resolved.success.at),
               kind: input.kind,
               mg: resolved.success.mg,
               ...(input.note === undefined ? {} : { note: input.note }),
             })
-            yield* writeAtomic(fs, fileOf(saved.time), JSON.stringify(saved)).pipe(Effect.orDie)
+            yield* encodeFile(saved).pipe(
+              Effect.flatMap((json) => writeAtomic(fs, fileOf(saved.time), json)),
+              Effect.orDie
+            )
             yield* reingest
             return saved
           })
@@ -238,12 +231,15 @@ export class Caffeine extends Context.Service<
           ),
           cutoff_min: bedtimeMin - Math.round(CUTOFF_BEFORE_MS / 60_000),
           bedtime_min: bedtimeMin,
-          curve: curveOf(
-            rows.map((row) => doseFrom(row)),
-            midnight,
-            at,
-            15
-          ).map((point) => ({ ...momentOf(point.at), mg: Math.round(point.mg) })),
+          curve: Arr.map(
+            curveOf(
+              Arr.map(rows, (row) => doseFrom(row)),
+              midnight,
+              at,
+              15
+            ),
+            (point) => ({ ...momentOf(point.at), mg: Math.round(point.mg) })
+          ),
           sleep: (yield* sleep).comparison,
         } satisfies CaffeinePage
       })

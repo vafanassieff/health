@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, Option, Record as Rec } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import type { Dem, Ortho } from '../../races/terrarium.ts'
 
@@ -33,10 +34,12 @@ const ortho: Ortho = {
 const palette = paletteOf((name) => name)
 const page = { palette, ground: 'satellite', origin: 'https://health.test' } as const
 
-const layerIds = (style: ReturnType<typeof styleOf>) => style.layers.map((layer) => layer.id)
+const layerIds = (style: ReturnType<typeof styleOf>) => Arr.map(style.layers, (layer) => layer.id)
+const layoutOf = (style: ReturnType<typeof styleOf>, id: string) =>
+  Option.getOrUndefined(Arr.findFirst(style.layers, (layer) => layer.id === id))?.layout
 
 describe('paletteOf', () => {
-  it('reads each color from its token, the fallback where the page has none', () => {
+  test('reads each color from its token, the fallback where the page has none', () => {
     expect(palette.accent).toBe('--accent')
     expect(palette.relief).toStrictEqual([
       '--relief-1',
@@ -54,7 +57,7 @@ describe('paletteOf', () => {
 })
 
 describe('absolute', () => {
-  it('gives the worker a whole address for this app’s own tiles', () => {
+  test('gives the worker a whole address for this app’s own tiles', () => {
     expect(absolute('/terrain/tar/{z}/{x}/{y}.png', 'https://health.test')).toBe(
       'https://health.test/terrain/tar/{z}/{x}/{y}.png'
     )
@@ -65,7 +68,7 @@ describe('absolute', () => {
 })
 
 describe('tintOf', () => {
-  it('spreads the ground’s colors over the course’s altitudes', () => {
+  test('spreads the ground’s colors over the course’s altitudes', () => {
     // 1000 to 1040 m: the middle ± 3/4 of the span
     expect(tintOf(track, palette)).toStrictEqual([
       'interpolate',
@@ -86,7 +89,7 @@ describe('tintOf', () => {
 })
 
 describe('styleOf', () => {
-  it('drapes the photos on the relief, under the course', () => {
+  test('drapes the photos on the relief, under the course', () => {
     const style = styleOf({ track, cuts: [1], dem, ortho }, page)
     expect(layerIds(style)).toStrictEqual([
       'ground',
@@ -107,28 +110,24 @@ describe('styleOf', () => {
       bounds: [6, 45, 7, 46],
     })
     for (const id of ['photos', 'photo-shade']) {
-      expect(style.layers.find((layer) => layer.id === id)?.layout).toStrictEqual({
-        visibility: 'visible',
-      })
+      expect(layoutOf(style, id)).toStrictEqual({ visibility: 'visible' })
     }
   })
 
-  it('hides the photos on the relief the visitor chose', () => {
+  test('hides the photos on the relief the visitor chose', () => {
     const style = styleOf({ track, cuts: [], dem, ortho }, { ...page, ground: 'relief' })
-    expect(style.layers.find((layer) => layer.id === 'photos')?.layout).toStrictEqual({
-      visibility: 'none',
-    })
+    expect(layoutOf(style, 'photos')).toStrictEqual({ visibility: 'none' })
     expect(visibility('relief')).toBe('none')
   })
 
-  it('stands on the relief alone where there are no photos', () => {
+  test('stands on the relief alone where there are no photos', () => {
     const style = styleOf({ track, cuts: [], dem, ortho: null }, page)
-    expect(Object.keys(style.sources)).toStrictEqual(['dem', 'relief', 'route', 'cuts', 'cursor'])
+    expect(Rec.keys(style.sources)).toStrictEqual(['dem', 'relief', 'route', 'cuts', 'cursor'])
     expect(layerIds(style)).not.toContain('photos')
     expect(layerIds(style)).not.toContain('photo-shade')
   })
 
-  it('reads the elevation where the server says, the tint no finer than z14', () => {
+  test('reads the elevation where the server says, the tint no finer than z14', () => {
     const style = styleOf({ track, cuts: [], dem, ortho: null }, page)
     expect(style.sources['dem']).toStrictEqual({
       type: 'raster-dem',
@@ -150,7 +149,7 @@ describe('styleOf', () => {
     expect(aws.sources['relief']).toMatchObject({ maxzoom: 12 })
   })
 
-  it('carries the course, its segment cuts and an empty cursor', () => {
+  test('carries the course, its segment cuts and an empty cursor', () => {
     const style = styleOf({ track, cuts: [1, 2], dem, ortho: null }, page)
     expect(style.sources['route']).toMatchObject({
       type: 'geojson',

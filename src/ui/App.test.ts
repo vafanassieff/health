@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { assert, describe, it as test } from '@effect/vitest'
+import { Effect, Layer, Schema } from 'effect'
 import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, ssr } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
+import { over } from '../../test/over.ts'
 import type { SettingsJson } from '../features.ts'
 
-import { App } from './App.ts'
+import { App } from './app.ts'
 import { AppRoute } from './routes.ts'
 import { apiOf } from './testing.ts'
 
@@ -26,8 +27,10 @@ const appAt = (url: string, initial: SettingsJson) => {
 
 const nav = HtmlLocator.role('navigation', { name: 'Navigation' })
 
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
 describe('App', () => {
-  it.effect('shows the core pages only until a part is turned on', () =>
+  test.effect('shows the core pages only until a part is turned on', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
       assert.strictEqual(play.root.head().title, 'Réglages · Health')
@@ -36,30 +39,30 @@ describe('App', () => {
       // The header's nav lists it, and the phone's sheet (not rendered open here)
       yield* play.expect(HtmlLocator.role('link', { name: 'Café' })).toExist()
       yield* play.expect(nav).toExist()
-    }).pipe(Effect.provide(appAt('/settings', { theme: 'classic', features: [] })))
+    }).pipe(over(appAt('/settings', { theme: 'classic', features: [] })))
   )
 
-  it.effect('swaps the stylesheet with the theme', () =>
+  test.effect('swaps the stylesheet with the theme', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
       yield* play.click(HtmlLocator.role('radio', { name: /^Papier/u }))
       yield* play.expect(HtmlLocator.role('radio', { name: /^Papier/u })).toBeChecked()
-      assert.include(JSON.stringify(play.root.head()), '/themes/paper.css')
-    }).pipe(Effect.provide(appAt('/settings', { theme: 'classic', features: [] })))
+      assert.include(yield* json(play.root.head()), '/themes/paper.css')
+    }).pipe(over(appAt('/settings', { theme: 'classic', features: [] })))
   )
 
-  it.effect('answers a page of a part that is off as not found', () =>
+  test.effect('answers a page of a part that is off as not found', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
       yield* play.expect(HtmlLocator.role('heading', { name: 'Page introuvable' })).toExist()
-    }).pipe(Effect.provide(appAt('/cafe', { theme: 'classic', features: [] })))
+    }).pipe(over(appAt('/cafe', { theme: 'classic', features: [] })))
   )
 
-  it.effect('hydrates what the server rendered', () =>
+  test.effect('hydrates what the server rendered', () =>
     Effect.gen(function* () {
       const result = yield* ssr(App, Router.props(AppRoute))
       assert.include(result.html, 'Réglages')
       assert.include(result.adopted, '/App/SettingsPage[/settings]')
-    }).pipe(Effect.provide(appAt('/settings', { theme: 'paper', features: ['caffeine'] })))
+    }).pipe(over(appAt('/settings', { theme: 'paper', features: ['caffeine'] })))
   )
 })

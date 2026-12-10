@@ -4,6 +4,7 @@
 // hands set where they go (inverse kinematics) or its limbs at given angles, the poses of a
 // movement at their seconds, eased between, looping; the chair, the wall, the step, the cable.
 // Metres, y up, the floor at 0, the figure facing +x; angles in degrees, counter-clockwise from +x.
+import { Array as Arr, Number as Num, Option, Record as Rec } from 'effect'
 
 export type Vec = readonly [number, number]
 
@@ -76,10 +77,10 @@ const distance = (a: Vec, b: Vec) => Math.hypot(b[0] - a[0], b[1] - a[1])
 
 // The two angles of a limb from `root` reaching for `to` (as far as it goes, straight past it)
 export const reach = (root: Vec, to: Vec, upper: number, lower: number, bend: 1 | -1) => {
-  const d = Math.min(
-    Math.max(distance(root, to), Math.abs(upper - lower) + 1e-6),
-    upper + lower - 1e-6
-  )
+  const d = Num.clamp(distance(root, to), {
+    minimum: Math.abs(upper - lower) + 1e-6,
+    maximum: upper + lower - 1e-6,
+  })
   const base = angleOf(root, to)
   const inner = deg(Math.acos((upper * upper + d * d - lower * lower) / (2 * upper * d)))
   const first = base + bend * inner
@@ -156,7 +157,9 @@ const lerpLimb = (
   lower: number
 ): Limb => {
   // Both reaching: the end slides between the two points (a foot stays planted)
-  if ('to' in a && 'to' in b) return { to: lerpVec(a.to, b.to, t), bend: t < 0.5 ? a.bend : b.bend }
+  if ('to' in a && 'to' in b) {
+    return { to: lerpVec(a.to, b.to, t), bend: t < 0.5 ? a.bend : b.bend }
+  }
   const [a1, a2] = anglesOf(a, roots[0], upper, lower)
   const [b1, b2] = anglesOf(b, roots[1], upper, lower)
   return { angles: [lerpAngle(a1, b1, t), lerpAngle(a2, b2, t)] }
@@ -195,11 +198,18 @@ export const lengthOf = (move: Move) => move.keys.at(-1)?.at ?? 0
 export const poseAt = (move: Move, seconds: number): Pose => {
   const length = lengthOf(move)
   const t = length > 0 ? ((seconds % length) + length) % length : 0
-  const next = move.keys.findIndex((key) => key.at > t)
+  const next = Option.getOrElse(
+    Arr.findFirstIndex(move.keys, (key) => key.at > t),
+    () => -1
+  )
   const after = move.keys[next === -1 ? move.keys.length - 1 : next]
   const before = move.keys[next <= 0 ? 0 : next - 1]
-  if (before === undefined || after === undefined) throw new Error('a move without poses')
-  if (after.at <= before.at) return after.pose
+  if (before === undefined || after === undefined) {
+    throw new Error('a move without poses')
+  }
+  if (after.at <= before.at) {
+    return after.pose
+  }
   return between(before.pose, after.pose, ease((t - before.at) / (after.at - before.at)), move.view)
 }
 
@@ -232,7 +242,7 @@ const deadBugOut = (leg: 'near' | 'far'): Pose => {
   const arm = leg === 'near' ? 'far' : 'near'
   return {
     ...DEAD_BUG_TABLE,
-    [leg]: { ...DEAD_BUG_TABLE[leg], leg: to(1.0, 0.18, 1), foot: 60 },
+    [leg]: { ...DEAD_BUG_TABLE[leg], leg: to(1, 0.18, 1), foot: 60 },
     [arm]: { ...DEAD_BUG_TABLE[arm], arm: to(-0.92, 0.17, 1) },
   }
 }
@@ -264,7 +274,7 @@ const pallof = (out: number): Pose =>
 const stepDown = (low: boolean): Pose => ({
   hip: low ? [-0.09, 0.91] : [0, 1.15],
   trunk: low ? 74 : 88,
-  near: side(low ? to(0.35, 1.08, -1) : to(0.1, 1.0, -1), to(0, 0.28, 1)),
+  near: side(low ? to(0.35, 1.08, -1) : to(0.1, 1, -1), to(0, 0.28, 1)),
   far: side(
     low ? to(0.38, 1.05, -1) : to(0.08, 1.02, -1),
     low ? to(0.21, 0.09, 1) : to(0.24, 0.36, 1),
@@ -454,7 +464,7 @@ const sidePlank = (hips: 'down' | 'up', top: 'stacked' | 'lifted'): Pose => ({
   hip: hips === 'up' ? [-0.04, 0.39] : [-0.04, 0.2],
   trunk: hips === 'up' ? 16 : 8,
   near: side(
-    to(0.0, hips === 'up' ? 0.52 : 0.36, -1),
+    to(0, hips === 'up' ? 0.52 : 0.36, -1),
     top === 'lifted' ? to(-0.87, 0.8, 1) : to(-0.86, 0.17, 1),
     NO_FOOT
   ),
@@ -466,7 +476,7 @@ const sidePlank = (hips: 'down' | 'up', top: 'stacked' | 'lifted'): Pose => ({
 const copenhagen = (up: boolean): Pose => ({
   hip: up ? [-0.053, 0.476] : [-0.06, 0.2],
   trunk: 6,
-  near: side(to(0.0, up ? 0.6 : 0.34, -1), to(-0.9, 0.53, 1), NO_FOOT),
+  near: side(to(0, up ? 0.6 : 0.34, -1), to(-0.9, 0.53, 1), NO_FOOT),
   far: side(to(0.73, 0.06, -1), up ? to(-0.85, 0.06, 1) : to(-0.8, 0.06, 1), NO_FOOT),
 })
 
@@ -559,19 +569,18 @@ const STRAIGHT_BACK_FAR = to(-1.02, 0.08, 1)
 const reverseLunge = (back: 'near' | 'far' | null): Pose => {
   const stays = to(0.05, 0.08, 1)
   const goes = to(-0.62, 0.12, 1)
+  // A leg: the one that steps back, the one that stays, or standing at x
+  const leg = (which: 'near' | 'far', x: number) => {
+    if (back === null) {
+      return side(HANG, to(x, 0.08, 1), 0)
+    }
+    return back === which ? side(HANG, goes, -40) : side(HANG, stays, 0)
+  }
   return {
     hip: back === null ? [0, 0.95] : [-0.2, 0.52],
     trunk: back === null ? 90 : 86,
-    near: side(
-      HANG,
-      back === 'near' ? goes : back === null ? to(0.03, 0.08, 1) : stays,
-      back === 'near' ? -40 : 0
-    ),
-    far: side(
-      HANG,
-      back === 'far' ? goes : back === null ? to(-0.03, 0.08, 1) : stays,
-      back === 'far' ? -40 : 0
-    ),
+    near: leg('near', 0.03),
+    far: leg('far', -0.03),
   }
 }
 
@@ -660,7 +669,7 @@ const kneeWall = (forward: boolean): Pose => ({
 })
 
 const loop = (...poses: ReadonlyArray<readonly [number, Pose]>) =>
-  poses.map(([at, pose]) => ({ at, pose }))
+  Arr.map(poses, ([at, pose]) => ({ at, pose }))
 
 export const MOVES = {
   dead_bug: {
@@ -1069,4 +1078,4 @@ export const MOVES = {
 } as const satisfies Record<string, Move>
 
 export type MoveId = keyof typeof MOVES
-export const isMove = (id: string): id is MoveId => Object.hasOwn(MOVES, id)
+export const isMove = (id: string): id is MoveId => Rec.has<string, Move>(MOVES, id)

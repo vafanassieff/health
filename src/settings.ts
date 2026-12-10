@@ -1,15 +1,20 @@
-import { dirname, join } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Semaphore } from 'effect'
-
 import {
-  DEFAULT_THEME,
-  type Feature,
-  FEATURES,
-  parseFeatures,
-  type SettingsJson,
-  THEMES,
-} from './features.ts'
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Semaphore,
+  Array as Arr,
+  Option,
+  pipe,
+  String as Str,
+} from 'effect'
+
+import { DEFAULT_THEME, FEATURES, parseFeatures, SettingsJson, THEMES } from './features.ts'
+import type { Feature } from './features.ts'
 import { writeAtomic } from './files.ts'
 
 // What the user chose for the app (see features.ts): its look, and which of the optional parts
@@ -18,13 +23,20 @@ import { writeAtomic } from './files.ts'
 
 // The file's content, lenient: an unknown theme or feature (written by a later version) is left
 // out rather than refusing the whole file
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
+// As the file is written: two spaces
+const encodeFile = Schema.encodeEffect(Schema.fromJsonString(SettingsJson, { space: 2 }))
+
 const decodeFile = (value: unknown): Partial<SettingsJson> => {
-  if (typeof value !== 'object' || value === null) return {}
-  const theme = 'theme' in value && THEMES.find((known) => known === value.theme)
+  if (typeof value !== 'object' || value === null) {
+    return {}
+  }
+  const theme =
+    'theme' in value &&
+    Option.getOrUndefined(Arr.findFirst(THEMES, (known) => known === value.theme))
+  const listed = 'features' in value && Arr.isArray(value.features) ? value.features : undefined
   const features =
-    'features' in value && Array.isArray(value.features)
-      ? FEATURES.filter((known) => (value.features as ReadonlyArray<unknown>).includes(known))
-      : undefined
+    listed === undefined ? undefined : Arr.filter(FEATURES, (known) => listed.includes(known))
   return {
     ...(theme === false || theme === undefined ? {} : { theme }),
     ...(features === undefined ? {} : { features }),
@@ -44,21 +56,25 @@ export class Settings extends Context.Service<
     Settings,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
       const passwordPath = yield* Config.String('PASSWORD_PATH').pipe(
-        Config.withDefault(join('.tokens', 'password'))
+        Config.withDefault(paths.join('.tokens', 'password'))
       )
       const path = yield* Config.String('SETTINGS_PATH').pipe(
-        Config.withDefault(join(dirname(passwordPath), 'settings.json'))
+        Config.withDefault(paths.join(paths.dirname(passwordPath), 'settings.json'))
       )
       const theme = yield* Config.String('HEALTH_THEME').pipe(Config.withDefault(DEFAULT_THEME))
       const features = yield* Config.String('HEALTH_FEATURES').pipe(Config.withDefault(''))
       const defaults: SettingsJson = {
-        theme: THEMES.find((known) => known === theme.trim().toLowerCase()) ?? DEFAULT_THEME,
+        theme:
+          Option.getOrUndefined(
+            Arr.findFirst(THEMES, (known) => known === pipe(theme, Str.trim, Str.toLowerCase))
+          ) ?? DEFAULT_THEME,
         features: parseFeatures(features),
       }
       // No file: the defaults. An unreadable one stops the app rather than forgetting a choice.
       const stored = (yield* fs.exists(path))
-        ? decodeFile(JSON.parse(yield* fs.readFileString(path)) as unknown)
+        ? decodeFile(yield* decodeJson(yield* fs.readFileString(path)))
         : {}
       let current: SettingsJson = { ...defaults, ...stored }
       const writing = yield* Semaphore.make(1)
@@ -69,9 +85,9 @@ export class Settings extends Context.Service<
           Effect.gen(function* () {
             const settings: SettingsJson = {
               theme: next.theme,
-              features: FEATURES.filter((feature) => next.features.includes(feature)),
+              features: Arr.filter(FEATURES, (feature) => next.features.includes(feature)),
             }
-            yield* writeAtomic(fs, path, `${JSON.stringify(settings, null, 2)}\n`, {
+            yield* writeAtomic(fs, path, `${yield* encodeFile(settings)}\n`, {
               mode: 0o600,
               dirMode: 0o700,
             })

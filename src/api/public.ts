@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, pipe, Array as Arr, Number as Num, Record as Rec } from 'effect'
 
 import { Caffeine } from '../caffeine/caffeine.ts'
 import {
@@ -47,7 +47,8 @@ import { Tools } from '../tools.ts'
 import { withingsStatus } from '../withings/sync.ts'
 
 import { SLEEP_PERIODS } from './periods.ts'
-import { BadRequest, Day, NotFound, tool, type Tool, type ToolServices } from './tool.ts'
+import { BadRequest, Day, NotFound, tool } from './tool.ts'
+import type { Tool, ToolFailures, ToolServices } from './tool.ts'
 import { bodyHistoryOf } from './views.ts'
 
 // The Garmin data and the watch's workouts: each tool an MCP tool (its name) and an OpenAPI
@@ -151,7 +152,9 @@ const getActivity = tool(
     handler: (input) =>
       Effect.gen(function* () {
         const activity = yield* Tools.use((tools) => tools.getActivity(input))
-        if (activity === null) return yield* new NotFound({ message: `No activity ${input.id}.` })
+        if (activity === null) {
+          return yield* new NotFound({ message: `No activity ${input.id}.` })
+        }
         return activity
       }),
   }
@@ -417,7 +420,11 @@ const logCaffeine = tool(
   {
     name: 'log_caffeine',
     title: 'Log a caffeinated drink',
-    description: `Log a drink with caffeine the user had ("un double expresso à 15h"): its kind, and its time when it was not just now. It is written to its own file in data/caffeine/ and shows on the web app's Café card and /cafe page. mg defaults to the kind's: ${DRINK_KINDS.map((kind) => `${kind} ${DRINKS[kind].mg ?? '(give mg)'}`).join(', ')}. Refused: a day without a time, a time in the future, custom without mg. Returns the intake as saved (its time is the key delete_caffeine takes).`,
+    description: `Log a drink with caffeine the user had ("un double expresso à 15h"): its kind, and its time when it was not just now. It is written to its own file in data/caffeine/ and shows on the web app's Café card and /cafe page. mg defaults to the kind's: ${pipe(
+      DRINK_KINDS,
+      Arr.map((kind) => `${kind} ${DRINKS[kind].mg ?? '(give mg)'}`),
+      Arr.join(', ')
+    )}. Refused: a day without a time, a time in the future, custom without mg. Returns the intake as saved (its time is the key delete_caffeine takes).`,
     method: 'POST',
     path: '/caffeine',
     tags: ['caffeine'],
@@ -591,7 +598,9 @@ const getRace = tool(
     handler: (input) =>
       Effect.gen(function* () {
         const race = yield* Races.use((races) => races.get(input.slug))
-        if (Option.isNone(race)) return yield* new NotFound({ message: `No race ${input.slug}.` })
+        if (Option.isNone(race)) {
+          return yield* new NotFound({ message: `No race ${input.slug}.` })
+        }
         return race.value.view
       }),
   }
@@ -627,14 +636,16 @@ const addRace = tool(
             message: 'gpx is required for a new race (or give the slug to update one).',
           })
         }
-        const facts = yield* Schema.decodeUnknownEffect(FactsInputSchema)(fields)
+        const facts = yield* Schema.decodeEffect(FactsInputSchema)(fields)
         const saved = yield* Races.use((races) =>
           slug === undefined
             ? races.add({ facts, gpx: gpx ?? '' })
             : races.update(slug, { facts, gpx })
         )
         const race = yield* Races.use((races) => races.get(saved))
-        if (Option.isNone(race)) return yield* new NotFound({ message: `No race ${saved}.` })
+        if (Option.isNone(race)) {
+          return yield* new NotFound({ message: `No race ${saved}.` })
+        }
         return race.value.view
       }),
   }
@@ -668,7 +679,7 @@ const planRace = tool(
 
 const NUTRITION_MODEL = `The nutrition plan (data/nutrition/plan.json; without the file, the plan agreed on 2026-11-16): kcal per day type (rest, easy, quality, long), carbs per hour during a long day's run, protein a day, the loss aimed for in a deficit phase (kg a week) and the stall threshold, the target weight, the phases (deficit, maintenance). A day's type comes from its activities once there are any, else from its planned workouts: long = 75 min or 15 km of running; quality = 20 min in HR zones 4-5 once done, or planned with a quality word in its name or description (tempo, seuil, threshold, fractionné, VMA, intervalles, fartlek, côtes), an HR target above zone 4's floor (the latest run's hr_zone_bounds), an HR zone 4-5 target, or repetitions (a repeated interval with a pace target, or of 1:00 or 200 m at least: not strides); easy = any other session; rest = nothing. The weight trend: one weigh-in a day (the morning's), the 7-day mean, its least-squares slope over the last 28 days of the current phase (only means whose 7 days are all in the phase); it takes 4 weigh-ins and 14 days of means, else too-few.`
 
-const SUPPLEMENTS_MODEL = `The supplements (data/nutrition/supplements.json; without the file, none): each one's name, brand, what one unit is (gélule…), its intakes (moment: breakfast, lunch, dinner, bedtime or run, and the units each time), its contents per serving (serving_units units): nutrient slugs with an amount in g, mg or µg (vitamin D in µg: 1 µg = 40 IU) and the salt or extract (form), its rhythm (every_days: 1 = daily, N = every N days counted from start, its first intake), start and stop (its last day) and a note. A product taken at lunch and at dinner is one supplement with two intakes. The nutrient slugs ${Object.keys(UPPER_LIMITS).join(', ')} are checked against their adult upper limit (EFSA) and ${Object.keys(CAUTIONS).join(', ')} carries a caution: write them exactly so.`
+const SUPPLEMENTS_MODEL = `The supplements (data/nutrition/supplements.json; without the file, none): each one's name, brand, what one unit is (gélule…), its intakes (moment: breakfast, lunch, dinner, bedtime or run, and the units each time), its contents per serving (serving_units units): nutrient slugs with an amount in g, mg or µg (vitamin D in µg: 1 µg = 40 IU) and the salt or extract (form), its rhythm (every_days: 1 = daily, N = every N days counted from start, its first intake), start and stop (its last day) and a note. A product taken at lunch and at dinner is one supplement with two intakes. The nutrient slugs ${Arr.join(Rec.keys(UPPER_LIMITS), ', ')} are checked against their adult upper limit (EFSA) and ${Arr.join(Rec.keys(CAUTIONS), ', ')} carries a caution: write them exactly so.`
 
 const nutritionPlan = tool(
   {
@@ -880,7 +891,7 @@ dry_run: true returns the proposal and the exact workouts (Garmin's JSON, the st
           return {
             dry_run: true,
             ...answer,
-            workouts: proposal.sessions.map((session) => {
+            workouts: Arr.map(proposal.sessions, (session) => {
               const built = buildWorkout(session.workout)
               return built.ok
                 ? { schedule: [session.day], steps: built.steps, payload: built.payload }
@@ -888,10 +899,14 @@ dry_run: true returns the proposal and the exact workouts (Garmin's JSON, the st
             }),
           }
         }
-        const shared = proposal.sessions.filter((session) => session.warning !== null)
+        const shared = Arr.filter(proposal.sessions, (session) => session.warning !== null)
         if (shared.length > 0 && input.allow_shared_days !== true) {
           return yield* new StrengthError({
-            message: `Nothing pushed: ${shared.map((session) => `${session.day} (${session.warning ?? ''})`).join(' ; ')}. Pass allow_shared_days, or place the week again once the calendar changed.`,
+            message: `Nothing pushed: ${pipe(
+              shared,
+              Arr.map((session) => `${session.day} (${session.warning ?? ''})`),
+              Arr.join(' ; ')
+            )}. Pass allow_shared_days, or place the week again once the calendar changed.`,
           })
         }
         const pushed = yield* Effect.forEach(proposal.sessions, (session) =>
@@ -1052,7 +1067,8 @@ const findExercisesTool = tool(
     }),
     handler: (input) =>
       Effect.sync(() => ({
-        exercises: findExercises(input.query, Math.min(Math.max(input.limit ?? 25, 1), 200)).map(
+        exercises: Arr.map(
+          findExercises(input.query, Num.clamp(input.limit ?? 25, { minimum: 1, maximum: 200 })),
           (entry) => ({ name: entry.name, category: entry.category, exercise_name: entry.exercise })
         ),
       })),
@@ -1187,4 +1203,4 @@ export type PublicServices = ToolServices<typeof all>
 
 // The public API: the MCP's tools, /api's operations. One element type, so what serves them
 // (Mcp.layer, Rest.layer) infers the services of them all.
-export const tools: ReadonlyArray<Tool<PublicServices>> = all
+export const tools: ReadonlyArray<Tool<PublicServices, ToolFailures<typeof all>>> = all

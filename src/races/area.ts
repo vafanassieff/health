@@ -1,22 +1,30 @@
-import { createHash } from 'node:crypto'
+import { Array as Arr, Effect, Number as Num, String as Str, pipe } from 'effect'
+import { Digest } from 'effect/crypto'
 
 import { ELEVATION_RANGE } from './gpx.ts'
-import { AWS, type Bounds, putTerrarium, type Raster, tileOf } from './terrarium.ts'
+import { AWS, clamp, putTerrarium, tileOf } from './terrarium.ts'
+import type { Bounds, Raster } from './terrarium.ts'
 
 // An area of map tiles downloaded from IGN's open Géoplateforme (Licence Ouverte 2.0, no key),
 // without I/O: its name, its box around a course or a run, the tiles and zooms to fetch, IGN's
 // addresses, and IGN's elevation answer turned into a terrarium tile. areas.ts fetches and writes.
 
 const SIZE = 256
+const utf8 = new TextEncoder()
 
 // A served area's name (terrarium.ts's guard): a race's course, or a past run's track
 const MAX_NAME = 32
-export const raceArea = (slug: string) => {
+export const raceArea = (slug: string): Effect.Effect<string, never, Digest.Digest> => {
   const name = `race-${slug}`
-  if (name.length <= MAX_NAME) return name
+  if (name.length <= MAX_NAME) {
+    return Effect.succeed(name)
+  }
   // A long slug cut, and told apart from its cousins (next year's edition) by its hash
-  const hash = createHash('sha256').update(slug).digest('hex').slice(0, 6)
-  return `race-${slug.slice(0, MAX_NAME - 12).replace(/-+$/u, '')}-${hash}`
+  const cut = pipe(slug, Str.slice(0, MAX_NAME - 12), Str.replace(/-+$/u, ''))
+  return Effect.map(
+    Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, utf8.encode(slug))),
+    (hash) => `race-${cut}-${Str.slice(hash, 0, 6)}`
+  )
 }
 export const runArea = (activityId: number) => `run-${activityId}`
 
@@ -36,10 +44,7 @@ export const areaBox = ([west, south, east, north]: Bounds): Bounds => {
   const cos = Math.cos((((south + north) / 2) * Math.PI) / 180)
   const wide = (east - west) * KM_PER_DEGREE * cos
   const tall = (north - south) * KM_PER_DEGREE
-  const margin = Math.min(
-    MARGIN_KM.max,
-    Math.max(MARGIN_KM.min, MARGIN_SHARE * Math.max(wide, tall))
-  )
+  const margin = clamp(MARGIN_SHARE * Math.max(wide, tall), MARGIN_KM.min, MARGIN_KM.max)
   const dLat = margin / KM_PER_DEGREE
   const dLon = margin / (KM_PER_DEGREE * cos)
   return [
@@ -74,7 +79,7 @@ export interface Tile {
 }
 
 export const tilesOf = (ranges: ReadonlyArray<TileRange>): Array<Tile> =>
-  ranges.flatMap(({ z, x0, x1, y0, y1 }) =>
+  Arr.flatMap(ranges, ({ z, x0, x1, y0, y1 }) =>
     Array.from({ length: y1 - y0 + 1 }, (_, dy) =>
       Array.from({ length: x1 - x0 + 1 }, (_, dx) => ({ z, x: x0 + dx, y: y0 + dy }))
     ).flat()
@@ -108,7 +113,9 @@ export const planFor = (box: Bounds, budget: Budget): Plan | null => {
   let count = 0
   for (let z = budget.minzoom; z <= budget.maxzoom; z += 1) {
     const range = tileRange(box, z)
-    if (count + tileCount(range) > budget.tiles) break
+    if (count + tileCount(range) > budget.tiles) {
+      break
+    }
     ranges.push(range)
     count += tileCount(range)
   }
@@ -125,7 +132,7 @@ export const mercatorBounds = ({ z, x, y }: Tile): Bounds => {
 
 // RGE ALTI (1 to 5 m, France and its overseas departments), as raw float32: −99999 where none
 export const ignElevationUrl = (tile: Tile) =>
-  `https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES&STYLES=&FORMAT=image/x-bil;bits=32&CRS=EPSG:3857&BBOX=${mercatorBounds(tile).join(',')}&WIDTH=${SIZE}&HEIGHT=${SIZE}`
+  `https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES&STYLES=&FORMAT=image/x-bil;bits=32&CRS=EPSG:3857&BBOX=${Arr.join(Arr.map(mercatorBounds(tile), String), ',')}&WIDTH=${SIZE}&HEIGHT=${SIZE}`
 
 // BD ORTHO in Web Mercator (the same XYZ grid as OSM's): a JPEG, or 404 where IGN has none
 export const ignPhotoUrl = ({ z, x, y }: Tile) =>
@@ -133,7 +140,12 @@ export const ignPhotoUrl = ({ z, x, y }: Tile) =>
 
 // AWS's terrarium tile at the same place: the relief where IGN has none (past the border, the sea)
 export const awsUrl = ({ z, x, y }: Tile) =>
-  AWS.tiles.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
+  pipe(
+    AWS.tiles,
+    Str.replace('{z}', String(z)),
+    Str.replace('{x}', String(x)),
+    Str.replace('{y}', String(y))
+  )
 
 export const DEM_ATTRIBUTION = '© IGN – RGE ALTI® (Licence Ouverte 2.0)'
 export const PHOTO_ATTRIBUTION = '© IGN – BD ORTHO® (Licence Ouverte 2.0)'
@@ -149,7 +161,9 @@ const EDGE = 2
 // The altitudes of a BIL answer, NaN where it has none or is next to none; null when it is not
 // one
 export const bilMetres = (bytes: Uint8Array): Float32Array | null => {
-  if (bytes.length !== BIL_BYTES) return null
+  if (bytes.length !== BIL_BYTES) {
+    return null
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const metres = new Float32Array(SIZE * SIZE)
   // Without data, then within EDGE of it along the row, then along the column too
@@ -157,12 +171,16 @@ export const bilMetres = (bytes: Uint8Array): Float32Array | null => {
   for (let p = 0; p < metres.length; p += 1) {
     const value = view.getFloat32(p * 4, true)
     metres[p] = value
-    if (!(value >= ELEVATION_RANGE.min && value <= ELEVATION_RANGE.max)) none[p] = 1
+    if (!Num.between(value, ELEVATION_RANGE)) {
+      none[p] = 1
+    }
   }
   const spread = (from: Uint8Array, step: 1 | typeof SIZE) => {
     const to = new Uint8Array(SIZE * SIZE)
     for (let p = 0; p < to.length; p += 1) {
-      if (from[p] !== 1) continue
+      if (from[p] !== 1) {
+        continue
+      }
       const along = step === 1 ? p % SIZE : Math.floor(p / SIZE)
       for (let d = Math.max(-EDGE, -along); d <= Math.min(EDGE, SIZE - 1 - along); d += 1) {
         to[p + d * step] = 1
@@ -171,7 +189,11 @@ export const bilMetres = (bytes: Uint8Array): Float32Array | null => {
     return to
   }
   const near = spread(spread(none, 1), SIZE)
-  for (let p = 0; p < metres.length; p += 1) if (near[p] === 1) metres[p] = Number.NaN
+  for (let p = 0; p < metres.length; p += 1) {
+    if (near[p] === 1) {
+      metres[p] = Number.NaN
+    }
+  }
   return metres
 }
 
@@ -185,9 +207,13 @@ export const terrariumOf = (metres: Float32Array, fallback: Raster | null): Rast
   const rgb = new Uint8Array(SIZE * SIZE * 3)
   for (let p = 0; p < SIZE * SIZE; p += 1) {
     const value = metres[p] ?? Number.NaN
-    if (!Number.isNaN(value)) putTerrarium(rgb, p, Math.round(value * 10) / 10)
-    else if (fallback === null) return null
-    else rgb.set(fallback.rgb.subarray(p * 3, p * 3 + 3), p * 3)
+    if (!Number.isNaN(value)) {
+      putTerrarium(rgb, p, Num.round(value, 1))
+    } else if (fallback === null) {
+      return null
+    } else {
+      rgb.set(fallback.rgb.subarray(p * 3, p * 3 + 3), p * 3)
+    }
   }
   return { width: SIZE, height: SIZE, rgb }
 }

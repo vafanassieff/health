@@ -1,3 +1,4 @@
+import { Number as Num } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { fmt } from '../../format.ts'
@@ -18,7 +19,7 @@ export const Tile = <M>(
 
 // The last 7 days against the 7 before
 export const Delta = <M>(h: Html.H<M>, now: number, before: number, unit: string) => {
-  const diff = Math.round((now - before) * 10) / 10
+  const diff = Num.round(now - before, 1)
   return h.div
     .class('delta')
     .children(

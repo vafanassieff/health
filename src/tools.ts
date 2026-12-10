@@ -1,15 +1,28 @@
-import { Context, Effect, Layer } from 'effect'
+import {
+  Context,
+  Effect,
+  Layer,
+  Array as Arr,
+  Number as Num,
+  Option,
+  Order,
+  Schema,
+  pipe,
+} from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { addDays, parisToday } from './days.ts'
 import { Database } from './db.ts'
 import type { BodyNote } from './journal/history.ts'
-import type { NoteBody } from './journal/note.ts'
+import { NoteBodyJson } from './journal/note.ts'
 import { clock, mean, present, round } from './numbers.ts'
 
 // The typed MCP tools' answers (see api/public.ts): plain rows, in the units Garmin Connect shows
 
 type Row = Record<string, unknown>
+
+// A pinned pain, as the journal table keeps it: its JSON text
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson))
 
 export interface Split {
   readonly km: number
@@ -42,8 +55,8 @@ const pauseAfter = (samples: ReadonlyArray<SamplePoint>) => {
   for (let index = 1; index < samples.length; index += 1) {
     gaps.push((samples[index]?.t ?? 0) - (samples[index - 1]?.t ?? 0))
   }
-  gaps.sort((a, b) => a - b)
-  return (gaps[Math.floor(gaps.length / 2)] ?? 1) <= 1 ? 10 : 30
+  const sorted = Arr.sort(gaps, Order.Number)
+  return (sorted[Math.floor(sorted.length / 2)] ?? 1) <= 1 ? 10 : 30
 }
 
 // Per kilometre from the samples' distance: time (pauses excluded), pace, HR, cadence, climb
@@ -55,30 +68,39 @@ export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
     const part = samples.slice(first, last + 1)
     const start = samples[first]
     const end = samples[last]
-    if (start === undefined || end === undefined || distance <= 0) return
+    if (start === undefined || end === undefined || distance <= 0) {
+      return
+    }
     // The timer's time: a gap in the samples longer than `pause` is a pause, not running
     let seconds = 0
     for (let index = 1; index < part.length; index += 1) {
       const gap = (part[index]?.t ?? 0) - (part[index - 1]?.t ?? 0)
-      if (gap <= pause) seconds += gap
+      if (gap <= pause) {
+        seconds += gap
+      }
     }
     let ascent = 0
     let descent = 0
     for (let index = 1; index < part.length; index += 1) {
       const delta = (part[index]?.alt ?? 0) - (part[index - 1]?.alt ?? 0)
-      if (part[index]?.alt === null || part[index - 1]?.alt === null) continue
-      if (delta > 0) ascent += delta
-      else descent -= delta
+      if (part[index]?.alt === null || part[index - 1]?.alt === null) {
+        continue
+      }
+      if (delta > 0) {
+        ascent += delta
+      } else {
+        descent -= delta
+      }
     }
-    const hrs = present(part.map((s) => s.hr))
+    const hrs = present(Arr.map(part, (s) => s.hr))
     splits.push({
       km,
       distance_km: round(distance / 1000, 2) ?? 0,
       time: clock(seconds),
       pace: clock(seconds / (distance / 1000)),
       avg_hr: round(mean(hrs)),
-      max_hr: hrs.length === 0 ? null : Math.max(...hrs),
-      cadence: round(mean(present(part.map((s) => s.cadence)).filter((c) => c > 0))),
+      max_hr: Arr.isArrayNonEmpty(hrs) ? Arr.max(hrs, Order.Number) : null,
+      cadence: round(mean(Arr.filter(present(Arr.map(part, (s) => s.cadence)), (c) => c > 0))),
       ascent_m: Math.round(ascent),
       descent_m: Math.round(descent),
     })
@@ -88,7 +110,9 @@ export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
   let lastDistance = 0
   for (let index = 0; index < samples.length; index += 1) {
     const distance = samples[index]?.distance
-    if (distance === null || distance === undefined) continue
+    if (distance === null || distance === undefined) {
+      continue
+    }
     lastDistance = distance
     if (distance >= km * 1000) {
       close(index, km, 1000)
@@ -96,20 +120,26 @@ export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
     }
   }
   const covered = lastDistance - (km - 1) * 1000
-  if (covered >= 50) close(samples.length - 1, km, covered)
+  if (covered >= 50) {
+    close(samples.length - 1, km, covered)
+  }
   return splits
 }
 
 // Aerobic decoupling (Pa:HR): how much the speed per heartbeat drops from the first half of the
 // moving time to the second, in %. Under 5 %: the effort was aerobic, the pace held without drift.
 export const decoupling = (samples: ReadonlyArray<SamplePoint>) => {
-  const moving = samples.filter(
+  const moving = Arr.filter(
+    samples,
     (s) => s.speed !== null && s.speed > 0.5 && s.hr !== null && s.hr > 0
   )
-  if (moving.length < 600) return null
+  if (moving.length < 600) {
+    return null
+  }
   const half = Math.floor(moving.length / 2)
   const ratio = (part: ReadonlyArray<SamplePoint>) =>
-    (mean(present(part.map((s) => s.speed))) ?? 0) / (mean(present(part.map((s) => s.hr))) ?? 1)
+    (mean(present(Arr.map(part, (s) => s.speed))) ?? 0) /
+    (mean(present(Arr.map(part, (s) => s.hr))) ?? 1)
   const first = ratio(moving.slice(0, half))
   const second = ratio(moving.slice(half))
   return first === 0 ? null : round(((first - second) / first) * 100, 1)
@@ -122,16 +152,16 @@ const perMinute = (samples: ReadonlyArray<SamplePoint>) => {
     const minute = Math.floor(sample.t / 60)
     minutes.set(minute, [...(minutes.get(minute) ?? []), sample])
   }
-  return [...minutes].map(([minute, part]) => ({
+  return Arr.map([...minutes], ([minute, part]) => ({
     minute,
-    hr: round(mean(present(part.map((s) => s.hr)))),
+    hr: round(mean(present(Arr.map(part, (s) => s.hr)))),
     pace:
-      (mean(present(part.map((s) => s.speed))) ?? 0) > 0.3
-        ? clock(1000 / (mean(present(part.map((s) => s.speed))) ?? 1))
+      (mean(present(Arr.map(part, (s) => s.speed))) ?? 0) > 0.3
+        ? clock(1000 / (mean(present(Arr.map(part, (s) => s.speed))) ?? 1))
         : null,
-    cadence: round(mean(present(part.map((s) => s.cadence)))),
-    alt: round(mean(present(part.map((s) => s.alt))), 1),
-    power: round(mean(present(part.map((s) => s.power)))),
+    cadence: round(mean(present(Arr.map(part, (s) => s.cadence)))),
+    alt: round(mean(present(Arr.map(part, (s) => s.alt))), 1),
+    power: round(mean(present(Arr.map(part, (s) => s.power)))),
     distance_km: round((part.at(-1)?.distance ?? 0) / 1000, 2),
   }))
 }
@@ -195,7 +225,7 @@ export class Tools extends Context.Service<
           WHERE day >= ${options.from ?? '0000'} AND day <= ${options.to ?? '9999'}
             AND (${options.sport ?? null} IS NULL OR sport LIKE ${`%${options.sport ?? ''}%`})
           ORDER BY start_local DESC
-          LIMIT ${Math.min(Math.max(Math.trunc(options.limit ?? 30), 1), 500)}`
+          LIMIT ${Num.clamp(Math.trunc(options.limit ?? 30), { minimum: 1, maximum: 500 })}`
       })
 
       const getActivity = Effect.fn('Tools.getActivity')(function* (options: {
@@ -208,7 +238,9 @@ export class Tools extends Context.Service<
             a.vo2max, a.feel, a.hr_zone_bounds, a.device, a.start_lat, a.start_lon, a.polyline,
             a.fit_sport, a.fit_sub_sport
           FROM activity_summary s JOIN activities a USING (id) WHERE id = ${options.id}`
-        if (activity === undefined) return null
+        if (activity === undefined) {
+          return null
+        }
         const laps = yield* sql<Row>`
           SELECT idx + 1 AS lap, round(distance_m) AS distance_m,
             printf('%d:%02d', CAST(moving_s AS INTEGER) / 60, CAST(moving_s AS INTEGER) % 60) AS time,
@@ -235,7 +267,9 @@ export class Tools extends Context.Service<
                 s.avg_hr, s.max_hr, s.ascent_m, s.cadence, s.training_load, s.aerobic_te,
                 s.z1_min, s.z2_min, s.z3_min, s.z4_min, s.z5_min, a.avg_speed
               FROM activity_summary s JOIN activities a USING (id) WHERE id = ${id}`
-            if (activity === undefined) return { id, error: 'no such activity' }
+            if (activity === undefined) {
+              return { id, error: 'no such activity' }
+            }
             const samples = yield* samplesOf(id)
             const { avg_speed: speed, avg_hr: hr, ...rest } = activity
             return {
@@ -258,7 +292,7 @@ export class Tools extends Context.Service<
         readonly days?: number | undefined
       }) {
         const day = options.day ?? (yield* parisToday)
-        const first = addDays(day, -Math.max(1, Math.min(options.days ?? 7, 90)) + 1)
+        const first = addDays(day, -Num.clamp(options.days ?? 7, { minimum: 1, maximum: 90 }) + 1)
         const days = yield* sql<Row>`
           SELECT day, round(sleep_s / 3600.0, 2) AS sleep_h, sleep_score,
             strftime('%H:%M', sleep_start, 'localtime') AS bedtime,
@@ -288,7 +322,7 @@ export class Tools extends Context.Service<
         readonly sport?: string | undefined
       }) {
         const today = yield* parisToday
-        const weeks = Math.max(1, Math.min(options.weeks ?? 12, 104))
+        const weeks = Num.clamp(options.weeks ?? 12, { minimum: 1, maximum: 104 })
         const sport = options.sport ?? null
         const sportLike = `%${options.sport ?? ''}%`
         const from = addDays(today, -7 * weeks)
@@ -365,11 +399,15 @@ export class Tools extends Context.Service<
           SELECT time, day, text, body FROM journal
           WHERE body IS NOT NULL AND day BETWEEN ${from} AND ${to}
           ORDER BY day, time`
-        // The pinned pain is its JSON in the row (journal/note.ts's NoteBody)
-        const notes = rows.map((note): BodyNote => ({
-          ...note,
-          body: JSON.parse(note.body) as NoteBody,
-        }))
+        // The pinned pain is its JSON in the row (journal/note.ts's NoteBody); one the schema no
+        // longer reads is left out
+        const notes = pipe(
+          rows,
+          Arr.map((note) =>
+            Option.map(decodeBody(note.body), (body): BodyNote => ({ ...note, body }))
+          ),
+          Arr.getSomes
+        )
         return { from, to, notes }
       })
 

@@ -1,4 +1,4 @@
-import { Option, Result, Schema } from 'effect'
+import { Brand, DateTime, Option, Result, Schema, String as Str, Array as Arr } from 'effect'
 
 import { parisInstant, parisWall } from '../days.ts'
 import type { CaffeineRow } from '../tables.ts'
@@ -57,18 +57,17 @@ export const ClockSchema = Schema.String.check(Schema.isPattern(/^(?:[01]\d|2[0-
 // (no '/', no '..') ever reaches a path
 export const InstantSchema = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u),
-  Schema.makeFilter((time: string) => {
-    const date = new Date(time)
-    return (
-      (!Number.isNaN(date.getTime()) && date.toISOString() === time) ||
+  Schema.makeFilter(
+    (time: string) =>
+      Option.exists(DateTime.make(time), (instant) => DateTime.formatIso(instant) === time) ||
       'an instant as toISOString writes it'
-    )
-  })
+  )
 ).pipe(Schema.brand('Instant'))
 export type Instant = typeof InstantSchema.Type
 
 // toISOString's output always passes Instant: its one constructor from epoch ms
-export const instantOf = (ms: number) => new Date(ms).toISOString() as Instant
+const instant = Brand.nominal<Instant>()
+export const instantOf = (ms: number) => instant(DateTime.formatIso(DateTime.makeUnsafe(ms)))
 
 export const CaffeineIntakeJson = Schema.Struct({
   // When it was drunk
@@ -81,7 +80,7 @@ export type CaffeineIntake = typeof CaffeineIntakeJson.Type
 
 // Its file, relative to data/ (no ':' in a file name)
 export const intakePath = (time: Instant) =>
-  `caffeine/${time.slice(0, 4)}/${time.replaceAll(':', '-')}.json`
+  `caffeine/${Str.slice(time, 0, 4)}/${Str.replaceAll(time, ':', '-')}.json`
 
 export const decodeIntake = Schema.decodeUnknownOption(CaffeineIntakeJson)
 
@@ -133,11 +132,13 @@ export const resolveIntake = (
   context: { readonly now: number; readonly today: string }
 ): Result.Result<{ readonly at: number; readonly mg: number }, string> => {
   const mg = input.mg ?? DRINKS[input.kind].mg
-  if (mg === null) return Result.fail('Un « autre » a besoin de ses mg de caféine.')
+  if (mg === null) {
+    return Result.fail('Un « autre » a besoin de ses mg de caféine.')
+  }
   return Result.map(resolveAt(input, context), (at) => ({ at, mg }))
 }
 
-export type { CaffeineRow }
+export type { CaffeineRow } from '../tables.ts'
 
 // One file's row, its day the Paris day it was drunk; a file not named by its time is refused, so
 // the key stays unique and every row can be deleted by its time
@@ -164,11 +165,13 @@ const rowOf = (file: {
 export const caffeineRows = (
   files: ReadonlyArray<{ readonly path: string; readonly json: Option.Option<unknown> }>
 ) => {
-  const outcomes = files.map((file) => [file.path, rowOf(file)] as const)
+  const outcomes = Arr.map(files, (file) => [file.path, rowOf(file)] as const)
   return {
-    rows: outcomes.flatMap(([, outcome]) => (Result.isSuccess(outcome) ? [outcome.success] : [])),
+    rows: Arr.flatMap(outcomes, ([, outcome]) =>
+      Result.isSuccess(outcome) ? [outcome.success] : []
+    ),
     errors: new Map(
-      outcomes.flatMap(([path, outcome]) =>
+      Arr.flatMap(outcomes, ([path, outcome]) =>
         Result.isFailure(outcome) ? [[path, outcome.failure] as const] : []
       )
     ),

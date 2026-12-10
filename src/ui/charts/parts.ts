@@ -1,4 +1,6 @@
-import type { Part } from './SegmentedBar.ts'
+import { Array as Arr } from 'effect'
+
+import type { Part } from './segmented-bar.ts'
 
 // The parts of the segmented bars: an activity's time per HR zone (ordinal: one cyan, more is
 // lighter), a night's stages (categorical, slots 1 to 4)
@@ -10,21 +12,22 @@ export const zoneParts = (zones: {
   readonly z4_s: number
   readonly z5_s: number
 }): Array<Part> =>
-  (
+  Arr.map(
     [
       ['z1', 'Z1 récup', zones.z1_s],
       ['z2', 'Z2 endurance', zones.z2_s],
       ['z3', 'Z3 tempo', zones.z3_s],
       ['z4', 'Z4 seuil', zones.z4_s],
       ['z5', 'Z5 VO2max', zones.z5_s],
-    ] as const
-  ).map(([key, label, value], index) => ({
-    key,
-    label,
-    value,
-    color: `var(--zone-${index + 1})`,
-    ink: `var(--zone-${index + 1}-ink)`,
-  }))
+    ] as const,
+    ([key, label, value], index) => ({
+      key,
+      label,
+      value,
+      color: `var(--zone-${index + 1})`,
+      ink: `var(--zone-${index + 1}-ink)`,
+    })
+  )
 
 export const STAGES = [
   { key: 'deep', label: 'Profond', color: 'var(--series-1)', ink: 'var(--series-1-ink)' },
@@ -41,7 +44,7 @@ export const stageParts = (night: {
 }): Array<Part> => {
   const values = [night.deep_s, night.light_s, night.rem_s, night.awake_s]
   // A new object per part: STAGES stays as it is
-  return STAGES.map((stage, index) => ({
+  return Arr.map(STAGES, (stage, index) => ({
     key: stage.key,
     label: stage.label,
     color: stage.color,

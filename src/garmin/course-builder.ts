@@ -1,6 +1,5 @@
-import { posix } from 'node:path'
-
-import { Option, Result, Schema } from 'effect'
+import { Array as Arr, DateTime, Option, Order, Result, Schema, String as Str, pipe } from 'effect'
+import type { Path } from 'effect'
 
 import { cumulative, fillGaps } from '../races/course.ts'
 import type { Fix } from '../races/gpx.ts'
@@ -36,11 +35,13 @@ const isSlug = Schema.is(SlugSchema)
 
 // Where create_course's `gpx` points under data/ (relative to it), or why not: a race's slug
 // (races/<slug>.gpx), or a .gpx path, "data/" optional, that stays inside data/
-export const gpxPathOf = (source: string): Result.Result<string, string> => {
-  const trimmed = source.trim()
-  if (isSlug(trimmed)) return Result.succeed(racePaths(trimmed).gpx)
-  const relative = posix.normalize(trimmed.replace(/^(?:\.\/)?data\//u, ''))
-  if (posix.isAbsolute(relative) || relative.split('/').includes('..')) {
+export const gpxPathOf = (path: Path.Path, source: string): Result.Result<string, string> => {
+  const trimmed = Str.trim(source)
+  if (isSlug(trimmed)) {
+    return Result.succeed(racePaths(trimmed).gpx)
+  }
+  const relative = path.normalize(Str.replace(trimmed, /^(?:\.\/)?data\//u, ''))
+  if (path.isAbsolute(relative) || Str.split(relative, '/').includes('..')) {
     return Result.fail(`${source}: not a path inside data/.`)
   }
   return /\.gpx$/iu.test(relative)
@@ -65,7 +66,7 @@ export const coursePayload = (
   const along = cumulative(fixes)
   const altitudes = fillGaps(
     along,
-    fixes.map((fix) => fix.ele)
+    Arr.map(fixes, (fix) => fix.ele)
   )
   const point = (fix: Fix, i: number): GeoPoint => ({
     latitude: fix.lat,
@@ -81,7 +82,7 @@ export const coursePayload = (
     // The source the courses made on Connect carry (the account's own; Connect's web template)
     sourceTypeId: 3,
     coordinateSystem: 'WGS84',
-    geoPoints: fixes.map((fix, i) => point(fix, i)),
+    geoPoints: Arr.map(fixes, (fix, i) => point(fix, i)),
     startPoint: point(fixes[0], 0),
     distanceMeter: along.at(-1) ?? 0,
     courseLines: [],
@@ -126,10 +127,10 @@ export const elevationsKept = (
   sent: ReadonlyArray<GeoPoint>,
   got: ReadonlyArray<{ readonly elevation?: number | null | undefined }>
 ): boolean | null =>
-  sent.every((point) => point.elevation === null)
+  Arr.every(sent, (point) => point.elevation === null)
     ? null
     : sent.length === got.length &&
-      sent.every((point, i) => {
+      Arr.every(sent, (point, i) => {
         const back = got[i]?.elevation
         return (
           point.elevation === null ||
@@ -142,9 +143,9 @@ const decode =
   (value: unknown) =>
     Option.getOrUndefined(Schema.decodeUnknownOption(schema)(value))
 
-const Id = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const Id = Schema.Finite.check(Schema.isInt(), Schema.isGreaterThan(0))
 const Key = Schema.optional(Schema.NullOr(Schema.Struct({ typeKey: Schema.String })))
-const Metres = Schema.optional(Schema.NullOr(Schema.Number))
+const Metres = Schema.optional(Schema.NullOr(Schema.Finite))
 const Listed = Schema.Struct({
   courseId: Id,
   courseName: Schema.String,
@@ -153,16 +154,16 @@ const Listed = Schema.Struct({
   distanceInMeters: Metres,
   elevationGainInMeters: Metres,
   // Epoch milliseconds
-  createdDate: Schema.optional(Schema.NullOr(Schema.Number)),
+  createdDate: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 const Owned = Schema.Struct({ coursesForUser: Schema.Array(Schema.Unknown) })
 const Device = Schema.Struct({ deviceId: Id, courseCapable: Schema.optional(Schema.Boolean) })
 const Queue = Schema.Struct({ messages: Schema.Array(Schema.Unknown) })
 const Message = Schema.Struct({
-  deviceId: Schema.Number,
+  deviceId: Schema.Finite,
   messageType: Schema.String,
   messageStatus: Schema.optional(Schema.NullOr(Schema.String)),
-  metaData: Schema.Struct({ metaDataId: Schema.Number }),
+  metaData: Schema.Struct({ metaDataId: Schema.Finite }),
 })
 
 export interface ListedCourse {
@@ -177,13 +178,14 @@ export interface ListedCourse {
 
 // The account's courses (/web-gateway/course/owner/'s answer), newest first
 export const listedCourses = (answer: unknown): ReadonlyArray<ListedCourse> =>
-  (decode(Owned)(answer)?.coursesForUser ?? [])
-    .flatMap((raw) => {
+  pipe(
+    decode(Owned)(answer)?.coursesForUser ?? [],
+    Arr.flatMap((raw) => {
       const course = decode(Listed)(raw)
       return course === undefined ? [] : [course]
-    })
-    .toSorted((a, b) => (b.createdDate ?? 0) - (a.createdDate ?? 0))
-    .map((course) => ({
+    }),
+    Arr.sortWith((course) => course.createdDate ?? 0, Order.flip(Order.Number)),
+    Arr.map((course) => ({
       course_id: course.courseId,
       name: course.courseName,
       activity: course.activityType?.typeKey ?? null,
@@ -191,12 +193,15 @@ export const listedCourses = (answer: unknown): ReadonlyArray<ListedCourse> =>
       distance_m: course.distanceInMeters ?? null,
       elevation_gain_m: course.elevationGainInMeters ?? null,
       created:
-        typeof course.createdDate === 'number' ? new Date(course.createdDate).toISOString() : null,
+        typeof course.createdDate === 'number'
+          ? DateTime.formatIso(DateTime.makeUnsafe(course.createdDate))
+          : null,
     }))
+  )
 
 // The devices that take courses (/device-service/deviceregistration/devices' answer): not a scale
 export const courseCapableIds = (answer: unknown): ReadonlyArray<number> =>
-  (Array.isArray(answer) ? answer : []).flatMap((raw) => {
+  Arr.flatMap(Arr.isArray(answer) ? answer : [], (raw) => {
     const device = decode(Device)(raw)
     return device?.courseCapable === true ? [device.deviceId] : []
   })
@@ -206,7 +211,7 @@ export const queuedFor = (
   answer: unknown,
   courseId: number
 ): ReadonlyArray<{ readonly device_id: number; readonly status: string | null }> =>
-  (decode(Queue)(answer)?.messages ?? []).flatMap((raw) => {
+  Arr.flatMap(decode(Queue)(answer)?.messages ?? [], (raw) => {
     const message = decode(Message)(raw)
     return message?.messageType === 'courses' && message.metaData.metaDataId === courseId
       ? [{ device_id: message.deviceId, status: message.messageStatus ?? null }]

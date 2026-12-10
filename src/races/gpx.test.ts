@@ -1,5 +1,5 @@
-import { Result } from 'effect'
-import { describe, expect, it } from 'vitest'
+import { Result, String as Str } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { gpxOf, parseGpx } from './gpx.ts'
 
@@ -10,7 +10,9 @@ const two = (inner: string) => gpx(`<trk><trkseg>${point(inner)}${point()}</trks
 
 const ok = (xml: string) => {
   const result = parseGpx(xml)
-  if (Result.isFailure(result)) throw new Error(result.failure)
+  if (Result.isFailure(result)) {
+    throw new Error(result.failure)
+  }
   return result.success
 }
 const refused = (xml: string) => {
@@ -19,7 +21,7 @@ const refused = (xml: string) => {
 }
 
 describe('parseGpx', () => {
-  it("reads a track's points in order, their altitude when there is one", () => {
+  test("reads a track's points in order, their altitude when there is one", () => {
     expect(
       ok(
         gpx(`<metadata><time>2027-01-01T00:00:00Z</time></metadata><trk><trkseg>
@@ -30,7 +32,7 @@ describe('parseGpx', () => {
           </ele></trkpt>
         </trkseg></trk>`)
       )
-    ).toEqual([
+    ).toStrictEqual([
       { lat: 45.9, lon: 6.8, ele: 1035.5 },
       { lat: 45.91, lon: 6.81, ele: null },
       // Repeated, kept here (profileOf drops it); the indentation is fine
@@ -38,20 +40,20 @@ describe('parseGpx', () => {
     ])
   })
 
-  it("takes a route's points when there is no track, self-closing ones too", () => {
+  test("takes a route's points when there is no track, self-closing ones too", () => {
     expect(
       ok(
         gpx(
           `<rte><rtept lat="45.9" lon="6.8"/><rtept lat=".5" lon="6."><ele>.5</ele></rtept></rte>`
         )
       )
-    ).toEqual([
+    ).toStrictEqual([
       { lat: 45.9, lon: 6.8, ele: null },
       { lat: 0.5, lon: 6, ele: 0.5 },
     ])
   })
 
-  it('reads a blank or empty altitude as missing, and ignores a waypoint’s', () => {
+  test('reads a blank or empty altitude as missing, and ignores a waypoint’s', () => {
     expect(ok(two('<ele/>'))[0]?.ele).toBeNull()
     expect(ok(two('<ele> </ele>'))[0]?.ele).toBeNull()
     expect(
@@ -60,27 +62,27 @@ describe('parseGpx', () => {
           `<wpt lat="45" lon="6"><ele>900</ele><name>Ravito</name></wpt><trk>${point()}${point('<ele>8849</ele>')}</trk>`
         )
       )
-    ).toEqual([
+    ).toStrictEqual([
       { lat: 45.9, lon: 6.8, ele: null },
       { lat: 45.9, lon: 6.8, ele: 8849 },
     ])
   })
 
-  it('ignores what comments and CDATA hold', () => {
+  test('ignores what comments and CDATA hold', () => {
     expect(
       ok(gpx(`<!-- ${point()} --><![CDATA[${point()}]]><trk>${point()}${point()}</trk>`))
     ).toHaveLength(2)
   })
 
-  it('refuses a hostile or broken file with its reason', () => {
+  test('refuses a hostile or broken file with its reason', () => {
     const cases: Array<[string, string]> = [
-      ['<!DOCTYPE gpx [<!ENTITY a "aaaa">]>' + two(''), 'DOCTYPE ou ENTITY refusés'],
+      [`<!DOCTYPE gpx [<!ENTITY a "aaaa">]>${two('')}`, 'DOCTYPE ou ENTITY refusés'],
       [`<trk>${point()}${point()}</trk>`, "pas un fichier GPX (pas d'élément <gpx>)"],
       [gpx(`<!-- ${point()}`), 'un commentaire ou un CDATA non fermé'],
       [gpx(point()), 'moins de 2 points de trace (trkpt) ou de route (rtept)'],
       [two('<ele>0x10</ele>'), 'une altitude illisible (0x10)'],
       [two('<ele>812.5abc</ele>'), 'une altitude illisible (812.5abc)'],
-      [two(`<ele>${'1'.repeat(70)}</ele>`), 'une altitude trop longue'],
+      [two(`<ele>${Str.repeat('1', 70)}</ele>`), 'une altitude trop longue'],
       [two('<ele>1e308</ele>'), 'altitude hors limites'],
       [two('<ele>-1e308</ele>'), 'altitude hors limites'],
       [two('<ele>Infinity</ele>'), 'une altitude illisible (Infinity)'],
@@ -93,33 +95,36 @@ describe('parseGpx', () => {
       ],
       [gpx(`<trk>${point()}<trkpt lat="1" lon="1"><ele>3</ele></trk>`), 'un <trkpt> non fermé'],
       [
-        gpx(`<trk>${point()}${point()}<trkpt lat="1" lon="1" ${'x'.repeat(2000)}></trkpt></trk>`),
+        gpx(
+          `<trk>${point()}${point()}<trkpt lat="1" lon="1" ${Str.repeat('x', 2000)}></trkpt></trk>`
+        ),
         'un </trkpt> sans ouverture',
       ],
       [
-        gpx(`<trk>${point()}${point()}<trkpt lat="1" lon="1" ${'x'.repeat(2000)}/></trk>`),
+        gpx(`<trk>${point()}${point()}<trkpt lat="1" lon="1" ${Str.repeat('x', 2000)}/></trk>`),
         'un point illisible',
       ],
     ]
-    for (const [xml, reason] of cases)
-      expect([xml.slice(0, 60), refused(xml)]).toEqual([xml.slice(0, 60), reason])
+    for (const [xml, reason] of cases) {
+      expect([Str.slice(xml, 0, 60), refused(xml)]).toStrictEqual([Str.slice(xml, 0, 60), reason])
+    }
   })
 
   // Quadratic on 20 MB would take hours; 2 s leaves room for a shared CI runner (1.1 s seen)
-  it('stays linear on 20 MB of junk', () => {
-    for (const junk of ['<trkpt ', '<!--', '<ele>', 'a'.repeat(7)]) {
-      const xml = `<gpx>${junk.repeat(Math.floor((20 * 1024 * 1024) / junk.length))}`
+  test('stays linear on 20 MB of junk', () => {
+    for (const junk of ['<trkpt ', '<!--', '<ele>', Str.repeat('a', 7)]) {
+      const xml = `<gpx>${Str.repeat(junk, Math.floor((20 * 1024 * 1024) / junk.length))}`
       const started = performance.now()
       expect(refused(xml)).not.toBeNull()
       expect(performance.now() - started).toBeLessThan(2000)
     }
   })
 
-  it('reads back what gpxOf writes', () => {
+  test('reads back what gpxOf writes', () => {
     const points = [
       { lat: 45.9234567, lon: 6.8712345, ele: 1035.4 },
       { lat: 45.9334567, lon: 6.8812345, ele: -12.5 },
     ]
-    expect(ok(gpxOf(points))).toEqual(points)
+    expect(ok(gpxOf(points))).toStrictEqual(points)
   })
 })

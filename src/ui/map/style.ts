@@ -1,9 +1,12 @@
+import { Array as Arr, String as Str } from 'effect'
 import type { MapOptions } from 'maplibre-gl'
 
-import type { Dem, Ortho } from '../../races/terrarium.ts'
+import type { Bounds, Dem, Ortho } from '../../races/terrarium.ts'
 
-import { type Ground, RELIEF, reliefStops, SHADING } from './race-scene.ts'
-import { pointsOf, routeOf, type TrackPoint } from './track.ts'
+import { RELIEF, reliefStops, SHADING } from './race-scene.ts'
+import type { Ground } from './race-scene.ts'
+import { pointsOf, routeOf } from './track.ts'
+import type { TrackPoint } from './track.ts'
 
 // The race map's style, without a map: its sources (the elevation, the photos, the course) and
 // its layers, from the course and the page's colors. No basemap vendor, no key: IGN's aerial
@@ -48,7 +51,7 @@ export const paletteOf = (read: (name: string, fallback: string) => string): Pal
   flat: read('--series-3', '#a3307f'),
   up: read('--warning-ink', '#8a5a00'),
   steep: read('--critical', '#b5370b'),
-  relief: RELIEF.map(([name, hex]) => read(name, hex)),
+  relief: Arr.map(RELIEF, ([name, hex]) => read(name, hex)),
   shade: read(...SHADING.shade),
   light: read(...SHADING.light),
 })
@@ -58,7 +61,7 @@ export const visibility = (ground: Ground): 'visible' | 'none' =>
 
 // A tile URL as MapLibre's worker takes it: absolute
 export const absolute = (tiles: string, origin: string) =>
-  tiles.startsWith('/') ? `${origin}${tiles}` : tiles
+  Str.startsWith(tiles, '/') ? `${origin}${tiles}` : tiles
 
 type Layer = MapStyle['layers'][number]
 type Tint = NonNullable<
@@ -71,10 +74,13 @@ export const tintOf = (track: ReadonlyArray<TrackPoint>, palette: Palette): Tint
   ['linear'],
   ['elevation'],
   ...reliefStops(
-    track.map((point) => point[2]),
+    Arr.map(track, (point) => point[2]),
     palette.relief
   ),
 ]
+
+// An area's box as a source takes it: a tuple of its own
+const boxOf = (bounds: Bounds): [number, number, number, number] => [...bounds]
 
 export const styleOf = (
   course: {
@@ -97,7 +103,7 @@ export const styleOf = (
     minzoom: dem.minzoom,
     maxzoom: dem.maxzoom,
     attribution: dem.attribution,
-    ...(dem.bounds === null ? {} : { bounds: [...dem.bounds] as [number, number, number, number] }),
+    ...(dem.bounds === null ? {} : { bounds: boxOf(dem.bounds) }),
   }
   return {
     version: 8,
@@ -113,7 +119,7 @@ export const styleOf = (
               tileSize: 256,
               minzoom: ortho.minzoom,
               maxzoom: ortho.maxzoom,
-              bounds: [...ortho.bounds] as [number, number, number, number],
+              bounds: boxOf(ortho.bounds),
               attribution: ortho.attribution,
             },
           }),

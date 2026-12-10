@@ -1,26 +1,37 @@
-import { join, sep } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Option, Result, Schema } from 'effect'
+import {
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Result,
+  Schema,
+  Array as Arr,
+  String as Str,
+  pipe,
+} from 'effect'
 
 import { plausible } from '../races/course.ts'
 import { parseGpx } from '../races/gpx.ts'
 import { MAX_GPX_BYTES } from '../races/race.ts'
 
-import { type ApiFailure, GarminApi } from './api.ts'
+import { GarminApi } from './api.ts'
+import type { ApiFailure } from './api.ts'
 import {
-  type CourseActivity,
   coursePayload,
   courseCapableIds,
   DEVICE_MESSAGES,
   elevationsKept,
   gpxPathOf,
-  type ListedCourse,
   listedCourses,
   messageRequest,
   PRIVATE,
   queuedFor,
   trackOf,
 } from './course-builder.ts'
+import type { CourseActivity, ListedCourse } from './course-builder.ts'
 import type { WriteRequest } from './workouts.ts'
 
 // The courses on the user's watch: Garmin Connect's courses, created from a GPX of data/ (private,
@@ -37,16 +48,16 @@ const COURSE = '/course-service/course'
 const DEVICES = '/device-service/deviceregistration/devices'
 const OWNED = '/web-gateway/course/owner/'
 
-const Id = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const Id = Schema.Finite.check(Schema.isInt(), Schema.isGreaterThan(0))
 const Saved = Schema.Struct({ courseId: Id })
 const Course = Schema.Struct({
   courseId: Id,
   courseName: Schema.String,
-  rulePK: Schema.optional(Schema.NullOr(Schema.Number)),
-  elevationSource: Schema.optional(Schema.NullOr(Schema.Number)),
+  rulePK: Schema.optional(Schema.NullOr(Schema.Finite)),
+  elevationSource: Schema.optional(Schema.NullOr(Schema.Finite)),
   geoPoints: Schema.optional(
     Schema.NullOr(
-      Schema.Array(Schema.Struct({ elevation: Schema.optional(Schema.NullOr(Schema.Number)) }))
+      Schema.Array(Schema.Struct({ elevation: Schema.optional(Schema.NullOr(Schema.Finite)) }))
     )
   ),
 })
@@ -59,7 +70,7 @@ const failed = (error: ApiFailure) => new CourseError({ message: error.message }
 
 // The lead of a failure after the save: what already happened
 const createdNote = (id: number, name: string, sent: ReadonlyArray<number>) =>
-  `Course ${id} "${name}" was created${sent.length > 0 ? ` and sent to ${sent.join(', ')}` : ''}`
+  `Course ${id} "${name}" was created${sent.length > 0 ? ` and sent to ${Arr.join(Arr.map(sent, String), ', ')}` : ''}`
 
 export class GarminCourses extends Context.Service<
   GarminCourses,
@@ -86,6 +97,7 @@ export class GarminCourses extends Context.Service<
     Effect.gen(function* () {
       const api = yield* GarminApi
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const dataDir = yield* Config.String('DATA_DIR')
 
       const send = ({ method, path, body }: WriteRequest) =>
@@ -97,8 +109,8 @@ export class GarminCourses extends Context.Service<
         function* (relative: string) {
           const shown = `data/${relative}`
           const root = yield* fs.realPath(dataDir)
-          const real = yield* fs.realPath(join(dataDir, relative))
-          if (!real.startsWith(root + sep)) {
+          const real = yield* fs.realPath(path.join(dataDir, relative))
+          if (!Str.startsWith(real, root + path.sep)) {
             return yield* new CourseError({ message: `${shown} is outside data/.` })
           }
           if (Number((yield* fs.stat(real)).size) > MAX_GPX_BYTES) {
@@ -160,21 +172,30 @@ export class GarminCourses extends Context.Service<
         readonly activity: CourseActivity
         readonly dry_run?: boolean | undefined
       }) {
-        const where = gpxPathOf(input.gpx)
-        if (Result.isFailure(where)) return yield* new CourseError({ message: where.failure })
+        const where = gpxPathOf(path, input.gpx)
+        if (Result.isFailure(where)) {
+          return yield* new CourseError({ message: where.failure })
+        }
         const fixes = yield* readGpx(where.success)
         const name = input.name
-        const same = (yield* list).filter((course) => course.name === name)
+        const same = Arr.filter(yield* list, (course) => course.name === name)
         if (same.length > 0) {
           return yield* new CourseError({
-            message: `A course named "${name}" is already on Garmin Connect (${same.map((course) => course.course_id).join(', ')}): delete it first, or pick another name.`,
+            message: `A course named "${name}" is already on Garmin Connect (${pipe(
+              same,
+              Arr.map((course) => String(course.course_id)),
+              Arr.join(', ')
+            )}): delete it first, or pick another name.`,
           })
         }
         const payload = coursePayload(fixes, input)
         const deviceIds = yield* capableDevices
         const save: WriteRequest = { method: 'POST', path: COURSE, body: payload }
-        const fromGpx = fixes.filter((fix) => fix.ele !== null).length
-        const withAltitude = payload.geoPoints.filter((point) => point.elevation !== null).length
+        const fromGpx = Arr.filter(fixes, (fix) => fix.ele !== null).length
+        const withAltitude = Arr.filter(
+          payload.geoPoints,
+          (point) => point.elevation !== null
+        ).length
         const summary = {
           name,
           gpx: `data/${where.success}`,
@@ -190,7 +211,7 @@ export class GarminCourses extends Context.Service<
             ...summary,
             requests: [
               save,
-              ...deviceIds.map((device) =>
+              ...Arr.map(deviceIds, (device) =>
                 messageRequest({ courseId: '<courseId>', courseName: name }, device)
               ),
             ],
@@ -242,11 +263,13 @@ export class GarminCourses extends Context.Service<
         }
         const request: WriteRequest = { method: 'DELETE', path: `${COURSE}/${course.courseId}` }
         const deleted = { course_id: course.courseId, name: course.courseName }
-        if (options.dry_run === true) return { dry_run: true, delete: deleted, requests: [request] }
+        if (options.dry_run === true) {
+          return { dry_run: true, delete: deleted, requests: [request] }
+        }
         yield* send(request)
         return {
           deleted,
-          still_listed: (yield* list).filter((listed) => listed.course_id === course.courseId),
+          still_listed: Arr.filter(yield* list, (listed) => listed.course_id === course.courseId),
         }
       })
 

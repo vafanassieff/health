@@ -1,3 +1,5 @@
+import { Array as Arr, Number as Num, pipe } from 'effect'
+
 import { round } from '../numbers.ts'
 
 import type { DayTarget } from './plan.ts'
@@ -53,7 +55,7 @@ export const FOODS = {
   string,
   { readonly name: string; readonly kcal: number; readonly protein_g: number }
 >
-export type FoodKey = keyof typeof FOODS
+type FoodKey = keyof typeof FOODS
 
 export const SLOTS = ['breakfast', 'lunch', 'snack', 'dinner'] as const
 export type Slot = (typeof SLOTS)[number]
@@ -288,40 +290,49 @@ type Day = Extract<DayIdeas, { readonly kind: 'day' }>
 const amountOf = (
   portions: ReadonlyArray<readonly [FoodKey, number]>,
   per100: 'kcal' | 'protein_g'
-) => portions.reduce((sum, [food, g]) => sum + (g * FOODS[food][per100]) / 100, 0)
+) => Arr.reduce(portions, 0, (sum, [food, g]) => sum + (g * FOODS[food][per100]) / 100)
 
 // A recipe at `scale`: each portion rounded to STEP_G, its kcal and protein from FOODS
 export const mealOf = (recipe: Recipe, scale: number): Meal => {
-  const portions = recipe.ingredients.map(
+  const portions = Arr.map(
+    recipe.ingredients,
     ([food, g]) => [food, Math.round((g * scale) / STEP_G) * STEP_G] as const
   )
   return {
     slot: recipe.slot,
     name: recipe.name,
-    portions: portions.map(([food, g]) => ({ food, g })),
+    portions: Arr.map(portions, ([food, g]) => ({ food, g })),
     kcal: Math.round(amountOf(portions, 'kcal')),
     protein_g: Math.round(amountOf(portions, 'protein_g')),
   }
 }
 
 // One recipe of each slot, in SLOTS order: every combination, in RECIPES order
-const COMBINATIONS = SLOTS.reduce<ReadonlyArray<ReadonlyArray<Recipe>>>(
+const COMBINATIONS = Arr.reduce<Slot, ReadonlyArray<ReadonlyArray<Recipe>>>(
+  SLOTS,
+  [[]],
   (combinations, slot) =>
-    combinations.flatMap((combination) =>
-      RECIPES.filter((recipe) => recipe.slot === slot).map((recipe) => [...combination, recipe])
-    ),
-  [[]]
+    Arr.flatMap(combinations, (combination) =>
+      pipe(
+        RECIPES,
+        Arr.filter((recipe) => recipe.slot === slot),
+        Arr.map((recipe) => [...combination, recipe])
+      )
+    )
 )
 
 // A combination scaled to the target's kcal, null outside SCALE or when the rounded day misses the
 // tolerance or the protein
 const scaledDay = (recipes: ReadonlyArray<Recipe>, target: Target): Day | null => {
   const scale =
-    target.kcal / recipes.reduce((sum, recipe) => sum + amountOf(recipe.ingredients, 'kcal'), 0)
-  if (scale < SCALE.min || scale > SCALE.max) return null
-  const meals = recipes.map((recipe) => mealOf(recipe, scale))
-  const kcal = meals.reduce((sum, meal) => sum + meal.kcal, 0)
-  const protein = meals.reduce((sum, meal) => sum + meal.protein_g, 0)
+    target.kcal /
+    Arr.reduce(recipes, 0, (sum, recipe) => sum + amountOf(recipe.ingredients, 'kcal'))
+  if (!Num.between(scale, { minimum: SCALE.min, maximum: SCALE.max })) {
+    return null
+  }
+  const meals = Arr.map(recipes, (recipe) => mealOf(recipe, scale))
+  const kcal = Arr.reduce(meals, 0, (sum, meal) => sum + meal.kcal)
+  const protein = Arr.reduce(meals, 0, (sum, meal) => sum + meal.protein_g)
   return Math.abs(kcal - target.kcal) <= KCAL_TOLERANCE * target.kcal && protein >= target.protein_g
     ? { kind: 'day', scale: round(scale, 2) ?? scale, meals, kcal, protein_g: protein }
     : null
@@ -330,13 +341,12 @@ const scaledDay = (recipes: ReadonlyArray<Recipe>, target: Target): Day | null =
 // The day closest to its recipes' own portions (the smallest |ln scale|, the first on a tie) that
 // fits the target; none when no combination does
 export const dayIdeas = (target: Target): DayIdeas =>
-  COMBINATIONS.reduce<DayIdeas>(
-    (best, recipes) => {
-      const day = scaledDay(recipes, target)
-      if (day === null) return best
-      return best.kind === 'none' || Math.abs(Math.log(day.scale)) < Math.abs(Math.log(best.scale))
-        ? day
-        : best
-    },
-    { kind: 'none' }
-  )
+  Arr.reduce<ReadonlyArray<Recipe>, DayIdeas>(COMBINATIONS, { kind: 'none' }, (best, recipes) => {
+    const day = scaledDay(recipes, target)
+    if (day === null) {
+      return best
+    }
+    return best.kind === 'none' || Math.abs(Math.log(day.scale)) < Math.abs(Math.log(best.scale))
+      ? day
+      : best
+  })

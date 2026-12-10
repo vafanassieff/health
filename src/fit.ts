@@ -1,18 +1,31 @@
 import { Decoder, Stream } from '@garmin/fitsdk'
-import { Effect, Predicate, Schema } from 'effect'
+import type { ActivityMesg, FitMessages, SessionMesg } from '@garmin/fitsdk'
+import {
+  Array as Arr,
+  Effect,
+  Number as Num,
+  Option,
+  Order,
+  Predicate,
+  Result,
+  Schema,
+  pipe,
+} from 'effect'
 
 import { round } from './numbers.ts'
-import { encode, simplify, type Point } from './polyline.ts'
-import { fitSets, type StrengthSet } from './strength/sets.ts'
+import { encode, simplify } from './polyline.ts'
+import type { Point } from './polyline.ts'
+import { fitSets } from './strength/sets.ts'
+import type { StrengthSet } from './strength/sets.ts'
 
 // An activity's FIT file, decoded with Garmin's FIT SDK, into the columns of activities, laps,
 // samples and a strength session's strength_sets (see tables.ts)
 
-export class FitError extends Schema.TaggedError<FitError>()('FitError', {
+class FitError extends Schema.TaggedError<FitError>()('FitError', {
   message: Schema.String,
 }) {}
 
-export interface Lap {
+interface Lap {
   readonly idx: number
   readonly start_time: string
   readonly elapsed_s: number | null
@@ -31,7 +44,7 @@ export interface Lap {
   readonly workout_step: number | null
 }
 
-export interface Sample {
+interface Sample {
   readonly t: number
   readonly lat: number | null
   readonly lon: number | null
@@ -98,8 +111,12 @@ const int = (value: unknown) => {
   const n = num(value)
   return n === null ? null : Math.round(n)
 }
-const str = (value: unknown): string | null =>
-  Predicate.isString(value) ? value : Predicate.isNumber(value) ? String(value) : null
+const str = (value: unknown): string | null => {
+  if (Predicate.isString(value)) {
+    return value
+  }
+  return Predicate.isNumber(value) ? String(value) : null
+}
 const iso = (value: unknown): string | null =>
   value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : null
 // Positions are semicircles: 2^31 of them per 180°
@@ -109,7 +126,9 @@ const degrees = (value: unknown) => {
 }
 const cadence = (whole: unknown, fraction: unknown, footed: boolean) => {
   const n = num(whole)
-  if (n === null) return null
+  if (n === null) {
+    return null
+  }
   return footed ? round((n + (num(fraction) ?? 0)) * 2, 1) : n
 }
 
@@ -117,69 +136,97 @@ const cadence = (whole: unknown, fraction: unknown, footed: boolean) => {
 // for what is not a FIT activity file (monitoring, settings…)
 export const activityStart = (bytes: Uint8Array): string | null => {
   const decoder = new Decoder(Stream.fromByteArray(bytes))
-  if (!decoder.isFIT()) return null
+  if (!decoder.isFIT()) {
+    return null
+  }
   const { messages } = decoder.read({ convertDateTimesToDates: true })
-  if (str(messages.fileIdMesgs?.[0]?.type) !== 'activity') return null
+  if (str(messages.fileIdMesgs?.[0]?.type) !== 'activity') {
+    return null
+  }
   return iso(messages.sessionMesgs?.[0]?.startTime) ?? iso(messages.fileIdMesgs?.[0]?.timeCreated)
 }
 
-export const parseFit = (bytes: Uint8Array) =>
-  Effect.try({
-    try: () => decode(bytes),
-    catch: (error) =>
-      new FitError({ message: error instanceof Error ? error.message : String(error) }),
-  }).pipe(
-    Effect.flatMap((parsed) =>
-      typeof parsed === 'string'
-        ? Effect.fail(new FitError({ message: parsed }))
-        : Effect.succeed(parsed)
-    )
-  )
-
-// A string: why the file is not an activity
-const decode = (bytes: Uint8Array): FitActivity | string => {
+// A FIT activity file's messages, its first session and its start; else why it is not an activity
+const activityFile = (bytes: Uint8Array) => {
   const decoder = new Decoder(Stream.fromByteArray(bytes))
-  if (!decoder.isFIT()) return 'not a FIT file'
+  if (!decoder.isFIT()) {
+    return Result.fail(new FitError({ message: 'not a FIT file' }))
+  }
   // A truncated file (a watch's crash) still decodes up to the cut: keep what is there
   const { messages, errors } = decoder.read({
     convertDateTimesToDates: true,
     mergeHeartRates: true,
   })
   const fileType = str(messages.fileIdMesgs?.[0]?.type)
-  if (fileType !== 'activity') return `a FIT file of type ${fileType ?? 'unknown'}, not an activity`
-  // A multisport activity has one session per leg: they are summed, the first one's sport kept
-  const sessions = messages.sessionMesgs ?? []
-  const session = sessions[0]
+  if (fileType !== 'activity') {
+    return Result.fail(
+      new FitError({ message: `a FIT file of type ${fileType ?? 'unknown'}, not an activity` })
+    )
+  }
+  const session = messages.sessionMesgs?.[0]
   const start = iso(session?.startTime) ?? iso(messages.recordMesgs?.[0]?.timestamp)
   if (session === undefined || start === null) {
-    return errors.length > 0 ? `no session: ${errors[0]?.message ?? ''}` : 'no session'
+    return Result.fail(
+      new FitError({
+        message: errors.length > 0 ? `no session: ${errors[0]?.message ?? ''}` : 'no session',
+      })
+    )
   }
-  const sum = (field: (s: (typeof sessions)[number]) => unknown) => {
-    const values = sessions.map((s) => num(field(s))).filter((value) => value !== null)
-    return values.length === 0 ? null : values.reduce((a, b) => a + b, 0)
-  }
-  const sport = str(session.sport)
-  const footed = sport !== null && onFoot.has(sport)
-  const startMs = Date.parse(start)
+  return Result.succeed({ messages, session, start })
+}
 
-  const activity = messages.activityMesgs?.[0]
+// A multisport activity has one session per leg: they are summed, the first one's sport kept
+const total = (
+  sessions: ReadonlyArray<SessionMesg>,
+  field: (session: SessionMesg) => unknown
+): number | null => {
+  const values = pipe(
+    sessions,
+    Arr.map((session) => num(field(session))),
+    Arr.filter((value) => value !== null)
+  )
+  return values.length === 0 ? null : Num.sumAll(values)
+}
+
+// Local time minus UTC, to the quarter of an hour
+const utcOffsetOf = (activity: ActivityMesg | undefined) => {
   const localTimestamp = num(activity?.localTimestamp)
   const timestamp = activity?.timestamp instanceof Date ? activity.timestamp.getTime() / 1000 : null
-  const utcOffset =
-    localTimestamp === null || timestamp === null
-      ? null
-      : Math.round((localTimestamp + fitEpoch - timestamp) / 900) * 900
+  return localTimestamp === null || timestamp === null
+    ? null
+    : Math.round((localTimestamp + fitEpoch - timestamp) / 900) * 900
+}
 
-  const zones = (messages.timeInZoneMesgs ?? []).find(
-    (zone) => zone.referenceMesg === 'session' && zone.referenceIndex === 0
+const encodeBounds = Schema.encodeOption(Schema.fromJsonString(Schema.Array(Schema.Finite)))
+
+// The first session's seconds in each HR zone, and the zones' upper bounds
+const zonesOf = (messages: FitMessages) => {
+  const zones = Option.getOrUndefined(
+    Arr.findFirst(
+      messages.timeInZoneMesgs ?? [],
+      (zone) => zone.referenceMesg === 'session' && zone.referenceIndex === 0
+    )
   )
   const inZone = (index: number) => round(num(zones?.timeInHrZone?.[index]), 1)
-  const bounds = zones?.hrZoneHighBoundary?.filter(Predicate.isNumber)
+  const bounds = Arr.filter(zones?.hrZoneHighBoundary ?? [], Predicate.isNumber)
+  return {
+    hr_z1_s: inZone(1),
+    hr_z2_s: inZone(2),
+    hr_z3_s: inZone(3),
+    hr_z4_s: inZone(4),
+    hr_z5_s: inZone(5),
+    hr_zone_bounds: bounds.length === 0 ? null : Option.getOrNull(encodeBounds(bounds)),
+  }
+}
 
-  // One per second, the last of a second wins
+// One per second, the last of a second wins
+const samplesOf = (messages: FitMessages, start: string, footed: boolean): Array<Sample> => {
+  const startMs = Date.parse(start)
   const bySecond = new Map<number, Sample>()
   for (const record of messages.recordMesgs ?? []) {
-    if (!(record.timestamp instanceof Date)) continue
+    if (!(record.timestamp instanceof Date)) {
+      continue
+    }
     const t = Math.round((record.timestamp.getTime() - startMs) / 1000)
     const lat = degrees(record.positionLat)
     const lon = degrees(record.positionLong)
@@ -195,12 +242,11 @@ const decode = (bytes: Uint8Array): FitActivity | string => {
       distance: round(num(record.distance), 1),
     })
   }
-  const samples = [...bySecond.values()].toSorted((a, b) => a.t - b.t)
-  const route = samples.flatMap((sample): Array<Point> =>
-    sample.lat === null || sample.lon === null ? [] : [[sample.lat, sample.lon]]
-  )
+  return Arr.sortWith([...bySecond.values()], (sample) => sample.t, Order.Number)
+}
 
-  const laps = (messages.lapMesgs ?? []).flatMap((lap, idx): Array<Lap> => {
+const lapsOf = (messages: FitMessages, footed: boolean) =>
+  Arr.flatMap(messages.lapMesgs ?? [], (lap, idx): Array<Lap> => {
     const lapStart = iso(lap.startTime)
     return lapStart === null
       ? []
@@ -226,18 +272,35 @@ const decode = (bytes: Uint8Array): FitActivity | string => {
         ]
   })
 
+// Where it started (the session's position, else the first sample's) and its route
+const placeOf = (session: SessionMesg, samples: ReadonlyArray<Sample>) => {
+  const route = Arr.flatMap(samples, (sample): Array<Point> =>
+    sample.lat === null || sample.lon === null ? [] : [[sample.lat, sample.lon]]
+  )
+  return {
+    start_lat: degrees(session.startPositionLat) ?? route[0]?.[0] ?? null,
+    start_lon: degrees(session.startPositionLong) ?? route[0]?.[1] ?? null,
+    polyline: route.length < 2 ? null : encode(simplify(route)),
+  }
+}
+
+const activityOf = (messages: FitMessages, session: SessionMesg, start: string): FitActivity => {
+  const sessions = messages.sessionMesgs ?? []
+  const sport = str(session.sport)
+  const footed = sport !== null && onFoot.has(sport)
+  const samples = samplesOf(messages, start, footed)
   const fileId = messages.fileIdMesgs?.[0]
   const rpe = num(session.workoutRpe)
   return {
     fit_sport: sport,
     fit_sub_sport: str(session.subSport),
     start_time: start,
-    utc_offset_s: utcOffset,
-    elapsed_s: sum((s) => s.totalElapsedTime),
-    moving_s: sum((s) => s.totalTimerTime),
-    distance_m: sum((s) => s.totalDistance),
-    ascent_m: sum((s) => s.totalAscent),
-    descent_m: sum((s) => s.totalDescent),
+    utc_offset_s: utcOffsetOf(messages.activityMesgs?.[0]),
+    elapsed_s: total(sessions, (s) => s.totalElapsedTime),
+    moving_s: total(sessions, (s) => s.totalTimerTime),
+    distance_m: total(sessions, (s) => s.totalDistance),
+    ascent_m: total(sessions, (s) => s.totalAscent),
+    descent_m: total(sessions, (s) => s.totalDescent),
     avg_hr: int(session.avgHeartRate),
     max_hr: int(session.maxHeartRate),
     avg_speed: num(session.enhancedAvgSpeed) ?? num(session.avgSpeed),
@@ -247,25 +310,28 @@ const decode = (bytes: Uint8Array): FitActivity | string => {
     avg_power: int(session.avgPower),
     max_power: int(session.maxPower),
     norm_power: int(session.normalizedPower),
-    calories: sum((s) => s.totalCalories),
+    calories: total(sessions, (s) => s.totalCalories),
     training_load: num(session.trainingLoadPeak),
     aerobic_te: num(session.totalTrainingEffect),
     anaerobic_te: num(session.totalAnaerobicTrainingEffect),
     rpe: rpe === null ? null : rpe / 10,
     feel: int(session.workoutFeel),
-    hr_z1_s: inZone(1),
-    hr_z2_s: inZone(2),
-    hr_z3_s: inZone(3),
-    hr_z4_s: inZone(4),
-    hr_z5_s: inZone(5),
-    hr_zone_bounds: bounds === undefined || bounds.length === 0 ? null : JSON.stringify(bounds),
+    ...zonesOf(messages),
     workout_name: str(messages.workoutMesgs?.[0]?.wktName),
     device: str(fileId?.garminProduct) ?? str(fileId?.product),
-    start_lat: degrees(session.startPositionLat) ?? route[0]?.[0] ?? null,
-    start_lon: degrees(session.startPositionLong) ?? route[0]?.[1] ?? null,
-    polyline: route.length < 2 ? null : encode(simplify(route)),
-    laps,
+    ...placeOf(session, samples),
+    laps: lapsOf(messages, footed),
     samples,
     sets: fitSets(messages.setMesgs ?? []),
   }
 }
+
+export const parseFit = (bytes: Uint8Array) =>
+  Effect.try({
+    try: () =>
+      Result.map(activityFile(bytes), ({ messages, session, start }) =>
+        activityOf(messages, session, start)
+      ),
+    catch: (error) =>
+      new FitError({ message: error instanceof Error ? error.message : String(error) }),
+  }).pipe(Effect.flatMap(Effect.fromResult))

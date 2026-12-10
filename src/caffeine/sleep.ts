@@ -1,3 +1,5 @@
+import { Array as Arr, Number as Num, Option, pipe } from 'effect'
+
 import { addDays } from '../days.ts'
 import { mean, present } from '../numbers.ts'
 
@@ -38,22 +40,28 @@ export const caffeineNights = (
   nights: ReadonlyArray<NightRow>
 ): Array<CaffeineNight> => {
   const first = rows[0]
-  if (first === undefined) return []
-  const doses = rows.map((row) => doseFrom(row))
-  return nights
-    .filter((night) => night.day > addDays(first.day, 1))
-    .map((night) => {
+  if (first === undefined) {
+    return []
+  }
+  const doses = Arr.map(rows, (row) => doseFrom(row))
+  return pipe(
+    nights,
+    Arr.filter((night) => night.day > addDays(first.day, 1)),
+    Arr.map((night) => {
       const onset = Date.parse(night.sleep_start)
-      const last = rows.findLast((row) => {
-        const at = Date.parse(row.time)
-        return at <= onset && at > onset - DAY_MS
-      })
+      const last = Option.getOrUndefined(
+        Arr.findLast(rows, (row) => {
+          const at = Date.parse(row.time)
+          return at <= onset && at > onset - DAY_MS
+        })
+      )
       return {
         ...night,
         left_mg: Math.round(caffeineAt(doses, onset)),
         last_intake: last?.time ?? null,
       }
     })
+  )
 }
 
 export type MetricKey = 'sleep_score' | 'hrv' | 'resting_hr' | 'deep_min'
@@ -98,7 +106,7 @@ const METRICS: ReadonlyArray<{
   { key: 'deep_min', value: (night) => (night.deep_s === null ? null : night.deep_s / 60) },
 ]
 
-const tenth = (value: number) => Math.round(value * 10) / 10
+const tenth = (value: number) => Num.round(value, 1)
 
 // One measure's means in both groups, from the nights that have it
 const gapOf = (
@@ -106,8 +114,8 @@ const gapOf = (
   high: ReadonlyArray<CaffeineNight>,
   low: ReadonlyArray<CaffeineNight>
 ): MetricGap => {
-  const highValues = present(high.map((night) => metric.value(night)))
-  const lowValues = present(low.map((night) => metric.value(night)))
+  const highValues = present(Arr.map(high, (night) => metric.value(night)))
+  const lowValues = present(Arr.map(low, (night) => metric.value(night)))
   const highMean = mean(highValues)
   const lowMean = mean(lowValues)
   return highValues.length < MIN_NIGHTS ||
@@ -126,14 +134,14 @@ const gapOf = (
 
 // The nights with more than HIGH_MG left at sleep onset against the others
 export const compareNights = (nights: ReadonlyArray<CaffeineNight>): CaffeineVsSleep => {
-  const high = nights.filter((night) => night.left_mg > HIGH_MG)
-  const low = nights.filter((night) => night.left_mg <= HIGH_MG)
+  const high = Arr.filter(nights, (night) => night.left_mg > HIGH_MG)
+  const low = Arr.filter(nights, (night) => night.left_mg <= HIGH_MG)
   return high.length < MIN_NIGHTS || low.length < MIN_NIGHTS
     ? { kind: 'too-few', high: high.length, low: low.length, needed: MIN_NIGHTS }
     : {
         kind: 'compared',
         high: high.length,
         low: low.length,
-        metrics: METRICS.map((metric) => gapOf(metric, high, low)),
+        metrics: Arr.map(METRICS, (metric) => gapOf(metric, high, low)),
       }
 }

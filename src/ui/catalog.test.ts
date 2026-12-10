@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from '@effect/vitest'
+import { assert, describe, it as test } from '@effect/vitest'
 import { Effect, Layer, Result } from 'effect'
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
 import { Query } from 'effect/ui'
 
+import { over } from '../../test/over.ts'
 import type { Catalog } from '../anatomy/catalog.ts'
 
 import { CatalogFailed, catalogState, GetCatalog } from './catalog.ts'
@@ -42,7 +43,7 @@ const read = (answer: (url: string) => Response | Error) => {
     asked,
     result: GetCatalog.get({}).pipe(
       Effect.result,
-      Effect.provide(
+      over(
         GetCatalog.layerHttp.pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
           Layer.merge(Query.layer())
@@ -53,7 +54,7 @@ const read = (answer: (url: string) => Response | Error) => {
 }
 
 describe('GetCatalog', () => {
-  it.effect('reads the server’s structures.json, without what the pages do not use', () =>
+  test.effect('reads the server’s structures.json, without what the pages do not use', () =>
     Effect.gen(function* () {
       const server = read(() =>
         Response.json({ patella_r: { ...catalog['patella_r'], source: 'Patella.r' } })
@@ -61,18 +62,20 @@ describe('GetCatalog', () => {
       const result = yield* server.result
       assert.deepStrictEqual(server.asked, ['/anatomy/structures.json'])
       assert.isTrue(result._tag === 'Success')
-      if (result._tag === 'Success') assert.deepStrictEqual(result.success, catalog)
+      if (result._tag === 'Success') {
+        assert.deepStrictEqual(result.success, catalog)
+      }
     })
   )
 
-  it.effect('reads a server without the model as no catalog', () =>
+  test.effect('reads a server without the model as no catalog', () =>
     Effect.gen(function* () {
       const result = yield* read(() => new Response('Not found\n', { status: 404 })).result
       assert.isTrue(result._tag === 'Success' && result.success === null)
     })
   )
 
-  it.effect('fails with the status of any other answer', () =>
+  test.effect('fails with the status of any other answer', () =>
     Effect.gen(function* () {
       const result = yield* read(() => new Response('unreadable', { status: 500 })).result
       assert.deepStrictEqual(
@@ -82,7 +85,7 @@ describe('GetCatalog', () => {
     })
   )
 
-  it.effect('fails when the network does, or when the answer is not the catalog', () =>
+  test.effect('fails when the network does, or when the answer is not the catalog', () =>
     Effect.gen(function* () {
       const offline = yield* read(() => new Error('offline')).result
       assert.isTrue(Result.isFailure(offline))
@@ -93,13 +96,15 @@ describe('GetCatalog', () => {
 })
 
 describe('catalogState', () => {
-  it('names each state of the read as the pages show it', () => {
-    assert.deepStrictEqual(catalogState(AsyncResult.initial()), { tag: 'loading' })
-    assert.deepStrictEqual(catalogState(AsyncResult.success(null)), { tag: 'absent' })
-    assert.deepStrictEqual(catalogState(AsyncResult.success(catalog)), { tag: 'ready', catalog })
-    assert.deepStrictEqual(
-      catalogState(AsyncResult.fail(new CatalogFailed({ message: 'HTTP 500' }))),
-      { tag: 'failed', message: 'HTTP 500' }
-    )
-  })
+  test.effect('names each state of the read as the pages show it', () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(catalogState(AsyncResult.initial()), { tag: 'loading' })
+      assert.deepStrictEqual(catalogState(AsyncResult.success(null)), { tag: 'absent' })
+      assert.deepStrictEqual(catalogState(AsyncResult.success(catalog)), { tag: 'ready', catalog })
+      assert.deepStrictEqual(
+        catalogState(AsyncResult.fail(new CatalogFailed({ message: 'HTTP 500' }))),
+        { tag: 'failed', message: 'HTTP 500' }
+      )
+    })
+  )
 })

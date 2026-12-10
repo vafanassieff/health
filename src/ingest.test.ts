@@ -1,8 +1,14 @@
-import { utimesSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { expect, layer } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import {
+  Array as Arr,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  String as Str,
+} from 'effect'
 
 import {
   apiSummary,
@@ -24,8 +30,24 @@ const TestLayer = testLayer(Tools.layer.pipe(Layer.provideMerge(Storage)))
 const run = (options?: { readonly rebuild?: boolean }) =>
   Ingest.use((ingest) => ingest.run(options))
 
-layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
-  it.effect('builds an activity from its FIT file and its summary, then only reads changes', () =>
+// A file of data/ modified `seconds` from now: the next pass reads it again
+const touch = Effect.fn(function* (file: string, seconds: number) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const now = yield* DateTime.now
+  yield* fs.utimes(
+    path.join(yield* dataDir, file),
+    DateTime.toDate(now),
+    DateTime.toDate(DateTime.add(now, { seconds }))
+  )
+})
+
+const start = (instant: string) => DateTime.toDate(DateTime.makeUnsafe(instant))
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
+  test.effect('builds an activity from its FIT file and its summary, then only reads changes', () =>
     Effect.gen(function* () {
       yield* put('fit/2026/101.fit', fitRun())
       yield* put('connect/activities/2026/101.json', apiSummary(101))
@@ -52,7 +74,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       expect(
         yield* rows(sql`SELECT id, name, sport, day, start_local, moving_s, distance_m, training_load,
           avg_cadence, hr_z4_s, gear, fit_file FROM activities ORDER BY id`)
-      ).toEqual([
+      ).toStrictEqual([
         {
           id: 101,
           name: 'Morning Run - Easy 20',
@@ -70,29 +92,24 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
         },
         expect.objectContaining({ id: 102, day: '2026-10-30', fit_file: null, distance_m: 3600 }),
       ])
-      expect(yield* rows(sql`SELECT count(*) AS n FROM samples WHERE activity_id = 101`)).toEqual([
-        { n: 1201 },
-      ])
-      expect(yield* rows(sql`SELECT count(*) AS n FROM laps`)).toEqual([{ n: 2 }])
+      expect(
+        yield* rows(sql`SELECT count(*) AS n FROM samples WHERE activity_id = 101`)
+      ).toStrictEqual([{ n: 1201 }])
+      expect(yield* rows(sql`SELECT count(*) AS n FROM laps`)).toStrictEqual([{ n: 2 }])
       expect(
         yield* rows(sql`SELECT pace_min_km, z4_min FROM activity_summary WHERE id = 101`)
-      ).toEqual([{ pace_min_km: '5:33', z4_min: 8.3 }])
+      ).toStrictEqual([{ pace_min_km: '5:33', z4_min: 8.3 }])
 
       expect(yield* run()).toMatchObject({ files: 0, activities: 0 })
 
       // Renamed in Garmin Connect: the summary changes, the activity is rebuilt, samples kept
       yield* put('connect/activities/2026/101.json', apiSummary(101, { activityName: 'Renamed' }))
-      const root = yield* dataDir
-      utimesSync(
-        join(root, 'connect/activities/2026/101.json'),
-        new Date(),
-        new Date(Date.now() + 5000)
-      )
+      yield* touch('connect/activities/2026/101.json', 5)
       expect(yield* run()).toMatchObject({ files: 1, activities: 1 })
-      expect(yield* rows(sql`SELECT name FROM activities WHERE id = 101`)).toEqual([
+      expect(yield* rows(sql`SELECT name FROM activities WHERE id = 101`)).toStrictEqual([
         { name: 'Renamed' },
       ])
-      expect(yield* rows(sql`SELECT count(*) AS n FROM samples`)).toEqual([{ n: 1201 }])
+      expect(yield* rows(sql`SELECT count(*) AS n FROM samples`)).toStrictEqual([{ n: 1201 }])
 
       const tools = yield* Tools
       const activity = yield* tools.getActivity({ id: 101 })
@@ -114,7 +131,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
     })
   )
 
-  it.effect('files a strength session’s sets: the FIT file’s, then Connect’s over them', () =>
+  test.effect('files a strength session’s sets: the FIT file’s, then Connect’s over them', () =>
     Effect.gen(function* () {
       const strength = {
         activityName: 'Renfo A - lun 30/11 - Lourd et lent',
@@ -126,7 +143,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       yield* put(
         'fit/2026/7001.fit',
         fitRun({
-          start: new Date('2026-11-30T18:00:00Z'),
+          start: start('2026-11-30T18:00:00Z'),
           sport: 'training',
           sets: [{ category: 'lunge', subtype: 7, reps: 10, weight: 12.5, duration: 48 }],
         })
@@ -135,7 +152,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       yield* run()
       const sets = sql`SELECT idx, category, exercise_name, reps, weight_kg, duration_s, source
         FROM strength_sets WHERE activity_id = 7001 ORDER BY idx`
-      expect(yield* rows(sets)).toEqual([
+      expect(yield* rows(sets)).toStrictEqual([
         {
           idx: 0,
           category: 'LUNGE',
@@ -146,14 +163,16 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
           source: 'fit',
         },
       ])
-      expect(yield* rows(sql`SELECT sport FROM activities WHERE id = 7001`)).toEqual([
+      expect(yield* rows(sql`SELECT sport FROM activities WHERE id = 7001`)).toStrictEqual([
         { sport: 'strength_training' },
       ])
 
       // The sync fetched Connect's exercise sets (corrected there): they replace the watch's
       yield* put('connect/strength/2026/7001.json', exerciseSetsAnswer(7001))
       expect(yield* run()).toMatchObject({ files: 1, activities: 1, errors: [] })
-      expect((yield* rows(sets)).map((set) => [set['exercise_name'], set['source']])).toEqual([
+      expect(
+        Arr.map(yield* rows(sets), (set) => [set['exercise_name'], set['source']])
+      ).toStrictEqual([
         ['DUMBBELL_BULGARIAN_SPLIT_SQUAT', 'connect'],
         ['SIDE_PLANK_WITH_FEET_ON_BENCH', 'connect'],
         [null, 'connect'],
@@ -161,33 +180,26 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
 
       // Not Connect's answer: said so, the FIT file's sets back
       yield* put('connect/strength/2026/7001.json', { message: 'not found' })
-      const root = yield* dataDir
-      utimesSync(
-        join(root, 'connect/strength/2026/7001.json'),
-        new Date(),
-        new Date(Date.now() + 5000)
-      )
-      expect((yield* run()).errors).toEqual(['connect/strength/2026/7001.json: not exercise sets'])
-      expect((yield* rows(sets)).map((set) => set['source'])).toEqual(['fit'])
+      yield* touch('connect/strength/2026/7001.json', 5)
+      expect((yield* run()).errors).toStrictEqual([
+        'connect/strength/2026/7001.json: not exercise sets',
+      ])
+      expect(Arr.map(yield* rows(sets), (set) => set['source'])).toStrictEqual(['fit'])
 
       // Rebuilt from data/ alone
       yield* put('connect/strength/2026/7001.json', exerciseSetsAnswer(7001))
-      utimesSync(
-        join(root, 'connect/strength/2026/7001.json'),
-        new Date(),
-        new Date(Date.now() + 10_000)
-      )
+      yield* touch('connect/strength/2026/7001.json', 10)
       yield* run({ rebuild: true })
-      expect(yield* rows(sql`SELECT count(*) AS n FROM strength_sets`)).toEqual([{ n: 3 }])
+      expect(yield* rows(sql`SELECT count(*) AS n FROM strength_sets`)).toStrictEqual([{ n: 3 }])
     })
   )
 
-  it.effect('records a broken file, and keeps going', () =>
+  test.effect('records a broken file, and keeps going', () =>
     Effect.gen(function* () {
       yield* put('fit/2025/201.fit', 'not a fit file')
       yield* put('connect/daily/2025/2025-01-01.json', '{')
       const summary = yield* run()
-      expect(summary.errors).toEqual([
+      expect(summary.errors).toStrictEqual([
         'connect/daily/2025/2025-01-01.json: not a daily file',
         'fit/2025/201.fit: not a FIT file',
       ])
@@ -197,13 +209,13 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
     })
   )
 
-  it.effect('keeps Garmin and Withings weigh-ins apart, Withings winning an instant', () =>
+  test.effect('keeps Garmin and Withings weigh-ins apart, Withings winning an instant', () =>
     Effect.gen(function* () {
       const garminMonth = (weights: ReadonlyArray<readonly [string, number]>) => ({
         startDate: '2024-03-01',
         endDate: '2024-03-31',
-        dateWeightList: weights.map(([at, grams]) => ({
-          calendarDate: at.slice(0, 10),
+        dateWeightList: Arr.map(weights, ([at, grams]) => ({
+          calendarDate: Str.slice(at, 0, 10),
           timestampGMT: Date.parse(at),
           weight: grams,
           sourceType: 'INDEX_SCALE',
@@ -212,7 +224,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       const withingsMonth = (weights: ReadonlyArray<readonly [string, number]>) => ({
         month: '2024-03',
         timezone: 'Europe/Paris',
-        measuregrps: weights.map(([at, kg]) => ({
+        measuregrps: Arr.map(weights, ([at, kg]) => ({
           date: Date.parse(at) / 1000,
           category: 1,
           attrib: 0,
@@ -236,13 +248,12 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
         { time: '2024-03-02T07:00:00.000Z', weight_kg: 70.1, source: 'WITHINGS' },
         { time: '2024-03-03T07:00:00.000Z', weight_kg: 69.8, source: 'INDEX_SCALE' },
       ]
-      expect(yield* weighIns).toEqual(both)
+      expect(yield* weighIns).toStrictEqual(both)
 
       // Garmin's month again: the Withings rows stay
-      const root = yield* dataDir
-      utimesSync(join(root, 'connect/body/2024-03.json'), new Date(), new Date(Date.now() + 5000))
+      yield* touch('connect/body/2024-03.json', 5)
       yield* run()
-      expect(yield* weighIns).toEqual(both)
+      expect(yield* weighIns).toStrictEqual(both)
 
       // Withings' month again, a weigh-in more: it wins its instant whatever the order
       yield* put(
@@ -252,9 +263,9 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
           ['2024-03-03T07:00:00Z', 69.9],
         ])
       )
-      utimesSync(join(root, 'withings/2024-03.json'), new Date(), new Date(Date.now() + 10_000))
+      yield* touch('withings/2024-03.json', 10)
       yield* run()
-      expect(yield* weighIns).toEqual([
+      expect(yield* weighIns).toStrictEqual([
         both[0],
         { time: '2024-03-03T07:00:00.000Z', weight_kg: 69.9, source: 'WITHINGS' },
       ])
@@ -275,15 +286,15 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
         ],
       })
       yield* run()
-      expect(yield* weighIns).toEqual(withingsRows)
+      expect(yield* weighIns).toStrictEqual(withingsRows)
 
       // Rebuilt from the files: the same rows
       yield* run({ rebuild: true })
-      expect(yield* weighIns).toEqual(withingsRows)
+      expect(yield* weighIns).toStrictEqual(withingsRows)
     })
   )
 
-  it.effect('files the journal: a note per file, its body as JSON, kept across a rebuild', () =>
+  test.effect('files the journal: a note per file, its body as JSON, kept across a rebuild', () =>
     Effect.gen(function* () {
       const note = { time: '2024-04-02T18:30:00.000Z', day: '2024-04-02', text: 'Quadri raide' }
       const pinned = {
@@ -305,40 +316,40 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       yield* put('journal/2024/broken.json', { day: '2024-04-02', text: '' })
       yield* put('journal/2024/bad-body.json', { ...pinned, body: { ...pinned.body, pain: 11 } })
       const summary = yield* run()
-      expect(summary.errors).toEqual([
+      expect(summary.errors).toStrictEqual([
         'journal/2024/bad-body.json: not a journal note',
         'journal/2024/broken.json: not a journal note',
       ])
       const notes = rows(sql`SELECT time, day, text, body FROM journal ORDER BY time`)
       const filed = [
         { ...note, body: null },
-        { ...pinned, body: JSON.stringify(pinned.body) },
+        { ...pinned, body: yield* encodeJson(pinned.body) },
       ]
-      expect(yield* notes).toEqual(filed)
+      expect(yield* notes).toStrictEqual(filed)
       yield* run({ rebuild: true })
-      expect(yield* notes).toEqual(filed)
+      expect(yield* notes).toStrictEqual(filed)
     })
   )
 
-  it.effect('writes a long activity in more than one statement', () =>
+  test.effect('writes a long activity in more than one statement', () =>
     Effect.gen(function* () {
       // More samples than one INSERT can bind: 10 columns each, 32766 parameters a statement
       yield* put(
         'fit/2026/201.fit',
-        fitRun({ start: new Date('2026-11-05T06:00:00Z'), seconds: 4000 })
+        fitRun({ start: start('2026-11-05T06:00:00Z'), seconds: 4000 })
       )
       expect(yield* run()).toMatchObject({ files: 1, activities: 1, errors: [] })
       expect(
         yield* rows(sql`SELECT count(*) AS n, min(t) AS first, max(t) AS last, count(DISTINCT t) AS seconds
           FROM samples WHERE activity_id = 201`)
-      ).toEqual([{ n: 4001, first: 0, last: 4000, seconds: 4001 }])
-      expect(yield* rows(sql`SELECT count(*) AS n FROM laps WHERE activity_id = 201`)).toEqual([
-        { n: 7 },
-      ])
+      ).toStrictEqual([{ n: 4001, first: 0, last: 4000, seconds: 4001 }])
+      expect(
+        yield* rows(sql`SELECT count(*) AS n FROM laps WHERE activity_id = 201`)
+      ).toStrictEqual([{ n: 7 }])
     })
   )
 
-  it.effect('reads a day again: what the file gives replaces, what it lacks stays', () =>
+  test.effect('reads a day again: what the file gives replaces, what it lacks stays', () =>
     Effect.gen(function* () {
       const day = '2026-11-06'
       const file = dailyFile(day)
@@ -347,7 +358,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       const filed = rows(
         sql`SELECT steps, resting_hr, hrv, sleep_score, readiness FROM daily WHERE day = ${day}`
       )
-      expect(yield* filed).toEqual([
+      expect(yield* filed).toStrictEqual([
         { steps: 8420, resting_hr: 58, hrv: 52, sleep_score: 78, readiness: 88 },
       ])
 
@@ -357,7 +368,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
         stats: { ...file.stats, totalSteps: 12_000 },
       })
       expect(yield* run()).toMatchObject({ files: 1, days: 1, errors: [] })
-      expect(yield* filed).toEqual([
+      expect(yield* filed).toStrictEqual([
         { steps: 12_000, resting_hr: 58, hrv: 52, sleep_score: 78, readiness: 88 },
       ])
     })

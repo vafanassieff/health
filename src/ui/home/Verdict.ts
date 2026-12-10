@@ -1,3 +1,4 @@
+import { Array as Arr, pipe } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { fmt } from '../../format.ts'
@@ -57,9 +58,10 @@ const MeasureArc = <M>(
         'stroke-dasharray': `${fraction * length} ${length}`,
         transform: 'rotate(-90 90 90)',
       }),
-    [measure.limit, measure.normal]
-      .map((at) => measureFraction({ ...measure, value: at }))
-      .map((tick) =>
+    pipe(
+      [measure.limit, measure.normal],
+      Arr.map((at) => measureFraction({ ...measure, value: at })),
+      Arr.map((tick) =>
         h.line.key(String(tick)).attrs({
           x1: '90',
           y1: String(90 - r - 5),
@@ -70,12 +72,13 @@ const MeasureArc = <M>(
           transform: `rotate(${tick * 360} 90 90)`,
         })
       )
+    )
   )
 }
 
 // The verdict as rings: the light's color around, each measured value's arc inside (a missing one
 // draws no ring; the legend beside it carries the words and the values)
-export const Gauge = <M>(h: Html.H<M>, verdict: Pick<Judged, 'light' | 'hrv' | 'resting_hr'>) =>
+const Gauge = <M>(h: Html.H<M>, verdict: Pick<Judged, 'light' | 'hrv' | 'resting_hr'>) =>
   h.svg
     .class('gauge status', LIGHTS[verdict.light].status)
     .attrs({ viewBox: '-8 -8 196 196', 'aria-hidden': 'true' })
@@ -88,7 +91,7 @@ export const Gauge = <M>(h: Html.H<M>, verdict: Pick<Judged, 'light' | 'hrv' | '
         stroke: 'currentColor',
         'stroke-width': '6',
       }),
-      MEASURES.map((m) => {
+      Arr.map(MEASURES, (m) => {
         const measure = verdict[m.key]
         return measure !== null && MeasureArc(h, { key: m.key, measure, r: m.r, color: m.color })
       })
@@ -123,9 +126,9 @@ export const VerdictCard = <M>(h: Html.H<M>, verdict: Verdict) => {
         h.span.class('status', light.status).children(light.label),
         h.p.class('note').children(light.advice),
         verdict.reasons.length > 0 &&
-          h.ul(verdict.reasons.map((reason) => h.li.key(reason).children(reason))),
+          h.ul(Arr.map(verdict.reasons, (reason) => h.li.key(reason).children(reason))),
         h.p.class('legend').children(
-          MEASURES.map((m) => {
+          Arr.map(MEASURES, (m) => {
             const measure = verdict[m.key]
             return h.span
               .key(m.key)

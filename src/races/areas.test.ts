@@ -1,16 +1,27 @@
-import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { expect, layer } from '@effect/vitest'
-import { ConfigProvider, Effect, Layer, Option } from 'effect'
+import {
+  ConfigProvider,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Order,
+  Path,
+  pipe,
+  String as Str,
+  Array as Arr,
+} from 'effect'
+import { Digest } from 'effect/crypto'
 
 import { dataDir, put, testLayer } from '../../test/fixtures.ts'
 import { fakeGarmin } from '../../test/garmin.ts'
+import { over } from '../../test/over.ts'
 import { terrariumPng } from '../../test/races.ts'
 import { Storage } from '../ingest.ts'
 
 import { areaBox, BIL_BYTES, planFor, tilesOf } from './area.ts'
-import { type AreaOptions, Areas, building, makeAreas } from './areas.ts'
+import { Areas, building, makeAreas } from './areas.ts'
+import type { AreaOptions } from './areas.ts'
 import { Terrain } from './terrain.ts'
 import type { Bounds } from './terrarium.ts'
 
@@ -22,14 +33,22 @@ let failing = false
 let unavailable = 1
 const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new TextEncoder().encode('a photo')])
 const ign = fakeGarmin(({ url }) => {
-  if (url.hostname === 's3.amazonaws.com') return new Response(terrariumPng(() => 600))
+  if (url.hostname === 's3.amazonaws.com') {
+    return new Response(terrariumPng(() => 600))
+  }
   if (url.pathname === '/wms-r') {
-    if (failing) return new Response('<ServiceException/>', { status: 400 })
+    if (failing) {
+      return new Response('<ServiceException/>', { status: 400 })
+    }
     if (unavailable > 0) {
       unavailable -= 1
       return new Response('busy', { status: 503 })
     }
-    const [minx = 0, , maxx = 0] = (url.searchParams.get('BBOX') ?? '').split(',').map(Number)
+    const [minx, , maxx = 0] = pipe(
+      url.searchParams.get('BBOX') ?? '',
+      Str.split(','),
+      Arr.map(Number)
+    )
     const bytes = new Uint8Array(BIL_BYTES)
     const view = new DataView(bytes.buffer)
     for (let p = 0; p < 256 * 256; p += 1) {
@@ -54,6 +73,7 @@ const OPTIONS: AreaOptions = {
 }
 const TestLayer = testLayer(
   Layer.effect(Areas, makeAreas(OPTIONS)).pipe(
+    Layer.provide(Digest.layerWebCrypto),
     Layer.provideMerge(Terrain.layer),
     Layer.provideMerge(Storage)
   ),
@@ -66,26 +86,37 @@ const settled = (area: string) =>
     const areas = yield* Areas
     for (let i = 0; i < 400; i += 1) {
       const progress = yield* areas.progress(area)
-      if (progress !== null && !building(progress.phase)) return progress
+      if (progress !== null && !building(progress.phase)) {
+        return progress
+      }
       yield* Effect.sleep('25 millis')
     }
     throw new Error(`${area} still building`)
   })
 
 const folders = (folder: string) =>
-  Effect.map(dataDir, (dir) => {
-    try {
-      return readdirSync(join(dir, folder)).toSorted()
-    } catch {
-      return []
-    }
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const names = yield* fs
+      .readDirectory(path.join(yield* dataDir, folder))
+      .pipe(Effect.orElseSucceed((): Array<string> => []))
+    return Arr.sort(names, Order.String)
+  })
+
+// A file of data/, as written
+const written = (file: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    return yield* fs.readFileString(path.join(yield* dataDir, file))
   })
 
 // A 3 km run on the Puy de Dôme, across the border
 const RUN: Bounds = [2.95, 45.76, 2.98, 45.78]
 
-layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
-  it.effect('downloads the relief and the photos around a run, then serves them', () =>
+layer(TestLayer, { excludeTestServices: true })('Areas', (test) => {
+  test.effect('downloads the relief and the photos around a run, then serves them', () =>
     Effect.gen(function* () {
       const areas = yield* Areas
       const terrain = yield* Terrain
@@ -101,9 +132,13 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       const box = areaBox(RUN)
       const demPlan = planFor(box, OPTIONS.dem)
       const photoPlan = planFor(box, OPTIONS.photos)
-      if (demPlan === null || photoPlan === null) throw new Error('no plan')
+      if (demPlan === null || photoPlan === null) {
+        throw new Error('no plan')
+      }
       expect(done.total).toBe(demPlan.count + photoPlan.count)
-      const dem = (yield* terrain.areas).find((area) => area.area === 'run-1')
+      const dem = Option.getOrUndefined(
+        Arr.findFirst(yield* terrain.areas, (area) => area.area === 'run-1')
+      )
       expect(dem).toMatchObject({
         tiles: '/terrain/run-1/{z}/{x}/{y}.png',
         minzoom: 8,
@@ -111,7 +146,9 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
         bounds: box,
         attribution: expect.stringMatching(/RGE ALTI.*AWS/u),
       })
-      const photos = (yield* terrain.photos).find((area) => area.area === 'run-1')
+      const photos = Option.getOrUndefined(
+        Arr.findFirst(yield* terrain.photos, (area) => area.area === 'run-1')
+      )
       expect(photos).toMatchObject({
         tiles: '/ortho/run-1/{z}/{x}/{y}.jpg',
         maxzoom: photoPlan.maxzoom,
@@ -119,15 +156,16 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       })
       // Each tile asked once (and the 503 once more): the relief's, AWS's where IGN had none, the
       // photos'
-      const asked = (path: string) => ign.log.filter((request) => request.url.pathname === path)
+      const asked = (path: string) =>
+        Arr.filter(ign.log, (request) => request.url.pathname === path)
       expect(asked('/wms-r')).toHaveLength(1 + done.total - asked('/wmts').length)
-      expect(ign.log.some((request) => request.url.hostname === 's3.amazonaws.com')).toBe(true)
+      expect(Arr.some(ign.log, (request) => request.url.hostname === 's3.amazonaws.com')).toBe(true)
       // A photo IGN has is served as it came, one it has not is absent
       const tiles = tilesOf(photoPlan.ranges)
-      expect(tiles.some(({ x }) => x % 2 === 1)).toBe(true)
+      expect(Arr.some(tiles, ({ x }) => x % 2 === 1)).toBe(true)
       for (const { z, x, y } of tiles) {
         const served = yield* terrain.photo(`run-1/${z}/${x}/${y}.jpg`)
-        expect(Option.map(served, ({ bytes }) => bytes.length)).toEqual(
+        expect(Option.map(served, ({ bytes }) => bytes.length)).toStrictEqual(
           x % 2 === 0 ? Option.some(jpeg.length) : Option.none()
         )
       }
@@ -139,8 +177,60 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       const west = yield* terrain.elevations([{ lat: 45.77, lon: 2.94 }])
       expect(west.metres[0]).toBeCloseTo(600, 1)
       // Nothing left beside the areas
-      expect(yield* folders('terrain')).toEqual(['run-1'])
-      expect(yield* folders('ortho')).toEqual(['run-1'])
+      expect(yield* folders('terrain')).toStrictEqual(['run-1'])
+      expect(yield* folders('ortho')).toStrictEqual(['run-1'])
+      // Each one's tiles.json, byte for byte
+      expect(yield* written('terrain/run-1/tiles.json')).toBe(
+        Arr.join(
+          [
+            '{',
+            '  "tilejson": "3.0.0",',
+            '  "name": "run-1",',
+            '  "attribution": "© IGN – RGE ALTI® (Licence Ouverte 2.0) · © Mapzen/AWS Terrain Tiles",',
+            '  "tiles": [',
+            '    "/terrain/run-1/{z}/{x}/{y}.png"',
+            '  ],',
+            '  "minzoom": 8,',
+            '  "maxzoom": 13,',
+            '  "bounds": [',
+            '    2.9242,',
+            '    45.742,',
+            '    3.0058,',
+            '    45.798',
+            '  ],',
+            '  "tileSize": 256,',
+            '  "encoding": "terrarium"',
+            '}',
+            '',
+          ],
+          '\n'
+        )
+      )
+      expect(yield* written('ortho/run-1/tiles.json')).toBe(
+        Arr.join(
+          [
+            '{',
+            '  "tilejson": "3.0.0",',
+            '  "name": "run-1",',
+            '  "attribution": "© IGN – BD ORTHO® (Licence Ouverte 2.0)",',
+            '  "tiles": [',
+            '    "/ortho/run-1/{z}/{x}/{y}.jpg"',
+            '  ],',
+            '  "minzoom": 8,',
+            '  "maxzoom": 14,',
+            '  "bounds": [',
+            '    2.9242,',
+            '    45.742,',
+            '    3.0058,',
+            '    45.798',
+            '  ],',
+            '  "tileSize": 256',
+            '}',
+            '',
+          ],
+          '\n'
+        )
+      )
 
       // Held already: done at once, nothing asked
       const before = ign.log.length
@@ -153,13 +243,15 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       const wider: Bounds = [2.9, 45.74, 3, 45.8]
       yield* areas.build('run-1', wider)
       expect(yield* settled('run-1')).toMatchObject({ phase: 'done' })
-      const rebuilt = (yield* terrain.areas).find((area) => area.area === 'run-1')
-      expect(rebuilt?.bounds).toEqual(areaBox(wider))
-      expect(yield* folders('terrain')).toEqual(['run-1'])
+      const rebuilt = Option.getOrUndefined(
+        Arr.findFirst(yield* terrain.areas, (area) => area.area === 'run-1')
+      )
+      expect(rebuilt?.bounds).toStrictEqual(areaBox(wider))
+      expect(yield* folders('terrain')).toStrictEqual(['run-1'])
     })
   )
 
-  it.effect('leaves nothing behind when IGN refuses', () =>
+  test.effect('leaves nothing behind when IGN refuses', () =>
     Effect.gen(function* () {
       const areas = yield* Areas
       const terrain = yield* Terrain
@@ -168,7 +260,7 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       const failed = yield* settled('run-2')
       failing = false
       expect(failed).toMatchObject({ phase: 'failed', error: expect.stringMatching(/HTTP 400/u) })
-      expect((yield* terrain.areas).map((area) => area.area)).not.toContain('run-2')
+      expect(Arr.map(yield* terrain.areas, (area) => area.area)).not.toContain('run-2')
       expect(yield* folders('terrain')).not.toContain('run-2.part')
       expect(yield* folders('ortho')).not.toContain('run-2.part')
       // Asked again: built this time
@@ -177,7 +269,7 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
     })
   )
 
-  it.effect('removes at start what a build cut short left behind, nothing else', () =>
+  test.effect('removes at start what a build cut short left behind, nothing else', () =>
     Effect.gen(function* () {
       yield* put('terrain/run-3.part/8/130/91.png', 'half a tile')
       yield* put('ortho/run-3.old/tiles.json', '{}')
@@ -185,13 +277,28 @@ layer(TestLayer, { excludeTestServices: true })('Areas', (it) => {
       const dir = yield* dataDir
       // The server starting again over that data/
       yield* makeAreas(OPTIONS).pipe(
-        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ DATA_DIR: dir }))),
+        over(
+          Layer.merge(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ DATA_DIR: dir })),
+            Digest.layerWebCrypto
+          )
+        ),
         Effect.scoped
       )
       expect(yield* folders('terrain')).not.toContain('run-3.part')
       expect(yield* folders('ortho')).not.toContain('run-3.old')
       expect(yield* folders('terrain')).toContain('work')
       expect(yield* folders('terrain')).toContain('run-1')
+    })
+  )
+
+  test.effect("names a race's area, a long slug cut and hashed", () =>
+    Effect.gen(function* () {
+      const areas = yield* Areas
+      expect(yield* areas.raceArea('utmb-2026')).toBe('race-utmb-2026')
+      expect(yield* areas.raceArea('ultra-trail-du-mont-blanc-2026')).toBe(
+        'race-ultra-trail-du-mont-60e21a'
+      )
     })
   )
 })

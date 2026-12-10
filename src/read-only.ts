@@ -2,7 +2,8 @@ import process from 'node:process'
 import { constants, DatabaseSync } from 'node:sqlite'
 
 // The MCP's SQL, enforced by SQLite itself. Run as a child process (see reader.ts), so a runaway
-// query can be killed: node:sqlite is synchronous and cannot be interrupted.
+// query can be killed: node:sqlite is synchronous and cannot be interrupted. Plain Node, with no
+// import but Node's: the process starts for every query.
 
 // Introspection pragmas, read-only whatever their argument
 const readablePragmas: ReadonlySet<string> = new Set([
@@ -52,6 +53,8 @@ export const openReadOnly = (path: string): DatabaseSync => {
   return db
 }
 
+// What the process prints and the app reads (reader.ts): the rows kept and how many there were,
+// or why there are none
 export type Outcome =
   | { readonly rows: ReadonlyArray<Record<string, unknown>>; readonly total: number }
   | { readonly error: string }
@@ -90,9 +93,9 @@ export const runStatement = (db: DatabaseSync, statement: string, maxRows: numbe
   }
 }
 
-// node src/read-only.ts <statement> <maxRows>, on DATABASE_PATH: prints the outcome as JSON
+// node src/read-only.ts <database> <statement> <maxRows>: prints the outcome as JSON
 if (import.meta.main) {
-  const db = openReadOnly(process.env.DATABASE_PATH ?? '')
-  const outcome = runStatement(db, process.argv[2] ?? '', Number(process.argv[3]))
+  const db = openReadOnly(process.argv[2] ?? '')
+  const outcome = runStatement(db, process.argv[3] ?? '', Number(process.argv[4]))
   process.stdout.write(JSON.stringify(outcome))
 }

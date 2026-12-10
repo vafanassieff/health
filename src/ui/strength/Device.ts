@@ -1,4 +1,4 @@
-import { Context, Effect, Stream } from 'effect'
+import { Context, Effect, Queue, Schema, Stream } from 'effect'
 
 // What the strength pages ask of the browser besides its DOM: what it keeps from a visit to the
 // next (a run under way, the sound switch, the angle chosen for an exercise), its beeps and
@@ -21,27 +21,64 @@ export interface DeviceService {
   readonly awake: Stream.Stream<never>
 }
 
-// A call the browser may refuse (no storage in a private window, no vibration on a desktop)
-const attempt = <A>(call: () => A, otherwise: A) =>
-  Effect.try(call).pipe(Effect.orElseSucceed(() => otherwise))
+// The browser said no (no storage in a private window, no vibration on a desktop)
+class DeviceRefused extends Schema.TaggedError<DeviceRefused>()('DeviceRefused', {
+  cause: Schema.Defect(),
+}) {}
+
+const refused = (cause: unknown) => new DeviceRefused({ cause })
+
+// A call the browser may refuse
+const attempt = <A>(call: () => A) => Effect.try({ try: call, catch: refused })
+
+// Whether the page shows, now and each time it changes
+const visibility = Stream.callback<DocumentVisibilityState>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const tell = () => {
+        Queue.offerUnsafe(queue, document.visibilityState)
+      }
+      document.addEventListener('visibilitychange', tell)
+      tell()
+      return tell
+    }),
+    (tell) => Effect.sync(() => document.removeEventListener('visibilitychange', tell))
+  )
+)
+
+// The screen kept on until the scope closes; not kept when the browser refuses
+const screenLock = Effect.acquireRelease(
+  Effect.tryPromise({ try: () => navigator.wakeLock.request('screen'), catch: refused }),
+  (lock) => Effect.ignore(Effect.tryPromise({ try: () => lock.release(), catch: refused }))
+).pipe(Effect.ignore)
 
 const browser = (): DeviceService => {
   let audio: AudioContext | null = null
   return {
-    read: (key) => attempt(() => globalThis.localStorage.getItem(key), null),
+    read: (key) =>
+      attempt(() => globalThis.localStorage.getItem(key)).pipe(Effect.orElseSucceed(() => null)),
     // Not kept when refused: the run goes on in this page
     write: (key, value) =>
+      Effect.ignore(
+        attempt(() => {
+          if (value === null) {
+            globalThis.localStorage.removeItem(key)
+          } else {
+            globalThis.localStorage.setItem(key, value)
+          }
+        })
+      ),
+    unlockSound: Effect.ignore(
       attempt(() => {
-        if (value === null) globalThis.localStorage.removeItem(key)
-        else globalThis.localStorage.setItem(key, value)
-      }, undefined),
-    unlockSound: attempt(() => {
-      audio ??= new AudioContext()
-      void audio.resume()
-    }, undefined),
+        audio ??= new AudioContext()
+        void audio.resume()
+      })
+    ),
     beep: (frequency, ms) =>
       Effect.sync(() => {
-        if (audio === null) return
+        if (audio === null) {
+          return
+        }
         const oscillator = audio.createOscillator()
         const gain = audio.createGain()
         oscillator.frequency.value = frequency
@@ -51,36 +88,20 @@ const browser = (): DeviceService => {
         oscillator.start()
         oscillator.stop(audio.currentTime + ms / 1000)
       }),
-    buzz: (pattern) => attempt(() => navigator.vibrate([...pattern]), false).pipe(Effect.asVoid),
-    confirm: (question) => attempt(() => globalThis.confirm(question), false),
+    buzz: (pattern) => Effect.ignore(attempt(() => navigator.vibrate([...pattern]))),
+    confirm: (question) =>
+      // oxlint-disable-next-line eslint/no-alert -- the browser's own question is what a device asks
+      attempt(() => globalThis.confirm(question)).pipe(Effect.orElseSucceed(() => false)),
     // Taken again each time the page comes back: the browser releases it when the page hides
-    awake: Stream.callback<never>(() =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          if (!('wakeLock' in navigator)) return () => undefined
-          let lock: WakeLockSentinel | null = null
-          let gone = false
-          const take = () => {
-            if (document.visibilityState !== 'visible') return
-            navigator.wakeLock
-              .request('screen')
-              .then(async (taken) => {
-                if (gone) return taken.release()
-                lock = taken
-                return undefined
-              })
-              .catch(() => undefined)
-          }
-          take()
-          document.addEventListener('visibilitychange', take)
-          return () => {
-            gone = true
-            document.removeEventListener('visibilitychange', take)
-            void lock?.release()
-          }
-        }),
-        (release) => Effect.sync(release)
-      )
+    awake: Stream.suspend(() =>
+      'wakeLock' in navigator
+        ? visibility.pipe(
+            Stream.filter((state) => state === 'visible'),
+            Stream.mapEffect(() => screenLock),
+            Stream.drain,
+            Stream.scoped
+          )
+        : Stream.never
     ),
   }
 }

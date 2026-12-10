@@ -1,3 +1,5 @@
+import { Record as Rec } from 'effect'
+
 import { ANIMATED } from './animated.ts'
 import type { MoveId } from './moves.ts'
 
@@ -30,13 +32,13 @@ export const clipUrl = (key: AnimatedKey, clip: number, kind: 'mp4' | 'jpg') =>
 export const searchUrl = (search: string) =>
   `https://www.youtube.com/results?search_query=${encodeURIComponent(search)}`
 
-export const shown = (key: AnimatedKey, note: string | null = null): Demo => ({
+const shown = (key: AnimatedKey, note: string | null = null): Demo => ({
   key,
   move: null,
   note,
   search: '',
 })
-export const drawn = (move: MoveId, note: string | null = null): Demo => ({
+const drawn = (move: MoveId, note: string | null = null): Demo => ({
   key: null,
   move,
   note,
@@ -133,7 +135,7 @@ export const DRILL_DEMOS: Readonly<Record<string, Demo>> = {
 }
 
 export const drillDemo = (name: string): Demo | null =>
-  Object.hasOwn(DRILL_DEMOS, name) ? (DRILL_DEMOS[name] ?? null) : null
+  Rec.has(DRILL_DEMOS, name) ? (DRILL_DEMOS[name] ?? null) : null
 
 // An exercise's demonstration: the table's, else its own Garmin key when Garmin animates it, else a
 // search for its name
@@ -142,9 +144,11 @@ export const demoOf = (
   name: string,
   garmin: { readonly category: string; readonly exercise_name: string } | null
 ): Demo => {
-  if (Object.hasOwn(DEMOS, id)) {
+  if (Rec.has(DEMOS, id)) {
     const known = DEMOS[id]
-    if (known !== undefined) return known
+    if (known !== undefined) {
+      return known
+    }
   }
   const key = garmin === null ? null : `${garmin.category}/${garmin.exercise_name}`
   return key !== null && isAnimated(key)

@@ -1,17 +1,21 @@
-import { join } from 'node:path'
-
 import {
+  Array as Arr,
   Clock,
   Config,
   Context,
+  DateTime,
   Effect,
   FileSystem,
   Layer,
   Option,
+  Order,
+  Path,
   Queue,
   Ref,
   Schema,
   Semaphore,
+  String as Str,
+  pipe,
 } from 'effect'
 import { HttpClient } from 'effect/http'
 import type { SqlError } from 'effect/sql'
@@ -21,8 +25,16 @@ import { writeAtomic } from '../files.ts'
 import { describe as describeIngest, Ingest } from '../ingest.ts'
 
 import { MEASURE_URL, WithingsError, WithingsLoggedOut, withingsPost } from './client.ts'
-import { fetchRange, MEASURE_TYPES, monthFiles, syncMonths, TIME_ZONE } from './measures.ts'
-import { type WithingsApp, WithingsSession } from './session.ts'
+import {
+  fetchRange,
+  MEASURE_TYPES,
+  MonthFileJson,
+  monthFiles,
+  syncMonths,
+  TIME_ZONE,
+} from './measures.ts'
+import { WithingsSession } from './session.ts'
+import type { WithingsApp } from './session.ts'
 
 // Withings → data/withings/YYYY-MM.json → SQLite, on its own loop: a Garmin session lost does not
 // stop it. Each run fetches the months syncMonths names (the whole history the first time) with
@@ -46,6 +58,8 @@ const Page = Schema.Struct({
 })
 const decodePage = Schema.decodeUnknownOption(Page)
 
+const encodeFile = Schema.encodeEffect(Schema.fromJsonString(MonthFileJson))
+
 export class WithingsSync extends Context.Service<
   WithingsSync,
   {
@@ -68,23 +82,26 @@ export class WithingsSync extends Context.Service<
       const ingest = yield* Ingest
       const http = yield* HttpClient.HttpClient
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const dataDir = yield* Config.String('DATA_DIR')
       const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(1))
       const lock = yield* Semaphore.make(1)
       const last = yield* Ref.make<WithingsOutcome | null>(null)
-      const wake = yield* Queue.sliding<void>(1)
+      const wake = yield* Queue.sliding<'now'>(1)
 
-      const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString())
+      const now = Effect.map(DateTime.now, DateTime.formatIso)
 
       // The newest month in data/withings/: the last run that completed
-      const newestMonth = fs.readDirectory(join(dataDir, DIR)).pipe(
-        Effect.map(
-          (files) =>
-            files
-              .filter((file) => /^\d{4}-\d{2}\.json$/u.test(file))
-              .toSorted()
-              .at(-1)
-              ?.slice(0, 7) ?? null
+      const newestMonth = fs.readDirectory(path.join(dataDir, DIR)).pipe(
+        Effect.map((files) =>
+          pipe(
+            files,
+            Arr.filter((file) => /^\d{4}-\d{2}\.json$/u.test(file)),
+            Arr.sortBy(Order.String),
+            Arr.last,
+            Option.map(Str.slice(0, 7)),
+            Option.getOrNull
+          )
         ),
         Effect.orElseSucceed(() => null)
       )
@@ -141,7 +158,10 @@ export class WithingsSync extends Context.Service<
           }
           groups.push(...decoded.value.measuregrps)
           timezone ??= decoded.value.timezone ?? null
-          if (!decoded.value.more) return { groups, timezone: timezone ?? TIME_ZONE }
+          const more = decoded.value.more ?? false
+          if (more === false || more === 0) {
+            return { groups, timezone: timezone ?? TIME_ZONE }
+          }
           const next = decoded.value.offset ?? offset
           if (next <= offset) {
             return yield* new WithingsError({
@@ -164,11 +184,10 @@ export class WithingsSync extends Context.Service<
         const { groups, timezone } = yield* measures(app, range)
         const files = monthFiles(groups, timezone, wanted)
         for (const file of files) {
-          yield* writeAtomic(
-            fs,
-            join(dataDir, DIR, `${file.month}.json`),
-            JSON.stringify(file)
-          ).pipe(
+          yield* encodeFile(file).pipe(
+            Effect.flatMap((content) =>
+              writeAtomic(fs, path.join(dataDir, DIR, `${file.month}.json`), content)
+            ),
             Effect.mapError(
               (error) =>
                 new WithingsError({ message: `${file.month}: ${error.message}`, refused: false })
@@ -190,18 +209,20 @@ export class WithingsSync extends Context.Service<
       const outcomeOf = (
         result: Effect.Effect<number, WithingsLoggedOut | WithingsError | SqlError.SqlError>
       ) =>
-        result.pipe(
-          Effect.flatMap((files) =>
-            Effect.map(now, (at): WithingsOutcome => ({ _tag: 'Synced', at, files_written: files }))
-          ),
-          Effect.catchTag('WithingsLoggedOut', (error) =>
-            Effect.map(now, (at): WithingsOutcome => ({
-              _tag: 'LoggedOut',
-              at,
-              error: error.message,
-            }))
-          ),
-          Effect.catchTag('WithingsError', (error) => failed(error.message)),
+        Effect.zipWith(result, now, (files, at): WithingsOutcome => ({
+          _tag: 'Synced',
+          at,
+          files_written: files,
+        })).pipe(
+          Effect.catchTags({
+            WithingsLoggedOut: (error) =>
+              Effect.map(now, (at): WithingsOutcome => ({
+                _tag: 'LoggedOut',
+                at,
+                error: error.message,
+              })),
+            WithingsError: (error) => failed(error.message),
+          }),
           Effect.catchCause((cause) =>
             Effect.andThen(
               Effect.logError('Withings sync crashed', cause),
@@ -228,7 +249,9 @@ export class WithingsSync extends Context.Service<
       )
 
       const waitFor = (minutes: number) =>
-        Effect.raceFirst(Effect.sleep(`${minutes} minutes`), Queue.take(wake))
+        Queue.take(wake).pipe(
+          Effect.timeoutOrElse({ duration: `${minutes} minutes`, orElse: () => Effect.void })
+        )
 
       const loop = Option.match(session.app, {
         onNone: () => Effect.never,
@@ -257,7 +280,7 @@ export class WithingsSync extends Context.Service<
       return WithingsSync.of({
         run,
         last: Ref.get(last),
-        trigger: Queue.offer(wake, undefined).pipe(Effect.asVoid),
+        trigger: Queue.offer(wake, 'now').pipe(Effect.asVoid),
         loop,
       })
     })
@@ -285,7 +308,6 @@ export const withingsStatus = Effect.gen(function* () {
     last: yield* WithingsSync.use((sync) => sync.last),
   }
 })
-export type WithingsStatus = Effect.Success<typeof withingsStatus>
 
 // The callback: Withings' code traded for the tokens at once (it lives 30 seconds), then the sync
 // woken; the user's refusal or a failure (logged) as a fixed word, never Withings' own text
@@ -296,7 +318,9 @@ export const connectFromCallback = Effect.fn('WithingsSync.connectFromCallback')
 }) {
   const session = yield* WithingsSession
   const sync = yield* WithingsSync
-  if (Option.isNone(session.app)) return 'off' satisfies ConnectResult
+  if (Option.isNone(session.app)) {
+    return 'off' satisfies ConnectResult
+  }
   if (query.error !== null || query.code === null || query.state === null) {
     return 'denied' satisfies ConnectResult
   }

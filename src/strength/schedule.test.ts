@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import { placeSessions, type WeekDay } from './schedule.ts'
+import { placeSessions } from './schedule.ts'
+import type { WeekDay } from './schedule.ts'
 
 const WEEK = '2026-11-30'
 
@@ -21,12 +23,12 @@ const easy = (date: string) =>
 
 const place = (days: ReadonlyArray<WeekDay>, today = '2026-11-29', target = 2) =>
   placeSessions({ week: WEEK, today, days, target, minDaysApart: 2 })
-const daysOf = (placement: ReturnType<typeof place>) => placement.slots.map((slot) => slot.day)
+const daysOf = (placement: ReturnType<typeof place>) => Arr.map(placement.slots, (slot) => slot.day)
 
 describe('placing the week', () => {
-  it('spreads two sessions over an empty week, as early as the widest gap allows', () => {
+  test('spreads two sessions over an empty week, as early as the widest gap allows', () => {
     const placement = place([])
-    expect(daysOf(placement)).toEqual(['2026-11-30', '2026-12-03'])
+    expect(daysOf(placement)).toStrictEqual(['2026-11-30', '2026-12-03'])
     expect(placement.slots[0]).toMatchObject({
       type: 'rest',
       reason: 'jour sans course',
@@ -35,9 +37,9 @@ describe('placing the week', () => {
     expect(placement.missing).toBe(0)
   })
 
-  it('never the day before a quality session or a long run, nor the long run’s day', () => {
+  test('never the day before a quality session or a long run, nor the long run’s day', () => {
     const placement = place([quality('2026-12-02'), long('2026-12-06')])
-    expect(placement.rejected).toEqual([
+    expect(placement.rejected).toStrictEqual([
       { day: '2026-12-01', why: 'veille d’une séance de qualité (« VMA » dans la séance)' },
       { day: '2026-12-05', why: 'veille de la sortie longue (90 min de course prévus)' },
       { day: '2026-12-06', why: 'sortie longue ce jour-là (90 min de course prévus)' },
@@ -46,9 +48,9 @@ describe('placing the week', () => {
     expect(daysOf(placement)).not.toContain('2026-12-05')
   })
 
-  it('prefers the quality day (after the session), then an easy day, then a day without a run', () => {
+  test('prefers the quality day (after the session), then an easy day, then a day without a run', () => {
     const placement = place([easy('2026-12-01'), quality('2026-12-03'), easy('2026-12-05')])
-    expect(daysOf(placement)).toEqual(['2026-12-01', '2026-12-03'])
+    expect(daysOf(placement)).toStrictEqual(['2026-12-01', '2026-12-03'])
     expect(placement.slots[1]?.reason).toBe(
       'après la séance de qualité (« VMA » dans la séance) : jours durs durs, jours faciles faciles'
     )
@@ -56,12 +58,12 @@ describe('placing the week', () => {
     expect(placement.slots[1]?.warning).toContain('« Plan - VMA » déjà au calendrier ce jour-là')
   })
 
-  it('keeps 48 h from another strength session, the Sunday before included', () => {
+  test('keeps 48 h from another strength session, the Sunday before included', () => {
     const placement = place([
       day('2026-11-29', { strength: true }),
       day('2026-12-03', { strength: true }),
     ])
-    expect(placement.already).toEqual(['2026-12-03'])
+    expect(placement.already).toStrictEqual(['2026-12-03'])
     expect(daysOf(placement)).toHaveLength(1)
     expect(placement.rejected).toContainEqual({
       day: '2026-11-30',
@@ -72,7 +74,7 @@ describe('placing the week', () => {
     }
   })
 
-  it('counts the week’s sessions already there towards the target', () => {
+  test('counts the week’s sessions already there towards the target', () => {
     const placement = place([
       day('2026-12-01', { strength: true }),
       day('2026-12-04', { strength: true }),
@@ -84,14 +86,14 @@ describe('placing the week', () => {
     })
   })
 
-  it('never in the past, and says what the week could not take', () => {
+  test('never in the past, and says what the week could not take', () => {
     const placement = place([], '2026-12-05')
-    expect(daysOf(placement)).toEqual(['2026-12-05'])
+    expect(daysOf(placement)).toStrictEqual(['2026-12-05'])
     expect(placement.missing).toBe(1)
-    expect(placement.rejected.filter((r) => r.why === 'passé')).toHaveLength(5)
+    expect(Arr.filter(placement.rejected, (r) => r.why === 'passé')).toHaveLength(5)
   })
 
-  it('looks at the Monday after for Sunday', () => {
+  test('looks at the Monday after for Sunday', () => {
     const placement = place([quality('2026-12-07')], '2026-12-06', 1)
     expect(placement.rejected).toContainEqual({
       day: '2026-12-06',

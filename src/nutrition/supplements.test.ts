@@ -1,13 +1,8 @@
-import { Schema } from 'effect'
-import { describe, expect, it } from 'vitest'
+import { Option, Schema, Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import {
-  nutrientTotals,
-  scheduleOn,
-  type Supplement,
-  SupplementsJson,
-  supplementsOn,
-} from './supplements.ts'
+import { nutrientTotals, scheduleOn, SupplementsJson, supplementsOn } from './supplements.ts'
+import type { Supplement } from './supplements.ts'
 
 // Made-up products: no real health data in the repository
 
@@ -43,16 +38,16 @@ const decode = Schema.decodeUnknownResult(SupplementsJson)
 const refused = (supplement: unknown) => decode({ supplements: [supplement] })._tag === 'Failure'
 
 describe('the supplements file', () => {
-  it('decodes a list, and nothing at all', () => {
+  test('decodes a list, and nothing at all', () => {
     const list = { supplements: [daily(), everyOther] }
-    expect(decode(JSON.parse(JSON.stringify(list)))).toMatchObject({
+    expect(decode(structuredClone(list))).toMatchObject({
       _tag: 'Success',
       success: list,
     })
     expect(decode({ supplements: [] })._tag).toBe('Success')
   })
 
-  it('takes the Greek mu MCP clients send for µg, and keeps the file’s micro sign', () => {
+  test('takes the Greek mu MCP clients send for µg, and keeps the file’s micro sign', () => {
     // NFKC folds U+00B5 into U+03BC: the model sends the latter back
     const sent = {
       supplements: [
@@ -60,16 +55,21 @@ describe('the supplements file', () => {
       ],
     }
     const decoded = decode(sent)
-    if (decoded._tag === 'Failure') return expect.fail(String(decoded.failure))
-    expect(decoded.success.supplements[0]?.contents).toEqual([
+    if (decoded._tag === 'Failure') {
+      return expect.fail(String(decoded.failure))
+    }
+    expect(decoded.success.supplements[0]?.contents).toStrictEqual([
       { nutrient: 'vitamin_d', amount: 25, unit: '\u00B5g' },
     ])
     expect(
-      Schema.encodeSync(SupplementsJson)(decoded.success).supplements[0]?.contents[0]?.unit
-    ).toBe('\u00B5g')
+      Option.map(
+        Schema.encodeOption(SupplementsJson)(decoded.success),
+        (file) => file.supplements[0]?.contents[0]?.unit
+      )
+    ).toStrictEqual(Option.some('\u00B5g'))
   })
 
-  it('refuses a stop before its start, a moment twice, no intake, an unknown unit', () => {
+  test('refuses a stop before its start, a moment twice, no intake, an unknown unit', () => {
     expect(refused(daily({ stop: '2026-10-31' }))).toBe(true)
     expect(refused(daily({ stop: '2026-11-01' }))).toBe(false)
     expect(
@@ -95,7 +95,7 @@ describe('the supplements file', () => {
 describe('scheduleOn', () => {
   const rhythm = { start: '2026-11-26', stop: '2026-12-01', every_days: 2 }
 
-  it.each([
+  test.for([
     ['2026-11-25', { kind: 'upcoming', next: '2026-11-26' }],
     ['2026-11-26', { kind: 'dose', next: '2026-11-28' }],
     ['2026-11-27', { kind: 'off', next: '2026-11-28' }],
@@ -104,30 +104,30 @@ describe('scheduleOn', () => {
     ['2026-11-30', { kind: 'dose', next: null }],
     ['2026-12-01', { kind: 'off', next: null }],
     ['2026-12-02', { kind: 'stopped' }],
-  ] as const)('on %s: %o', (day, schedule) => {
-    expect(scheduleOn(rhythm, day)).toEqual(schedule)
+  ] as const)('on %s: %o', ([day, schedule]) => {
+    expect(scheduleOn(rhythm, day)).toStrictEqual(schedule)
   })
 
-  it.each([
+  test.for([
     // A year on, no stop: 365 days from the start is odd, 366 even
     [2, '2027-11-26', { kind: 'off', next: '2027-11-27' }],
     [2, '2027-11-27', { kind: 'dose', next: '2027-11-29' }],
     // Every 3 days: 366 is a multiple, 367 one past it
     [3, '2027-11-27', { kind: 'dose', next: '2027-11-30' }],
     [3, '2027-11-28', { kind: 'off', next: '2027-11-30' }],
-  ] as const)('every %i days, far from its start, on %s: %o', (every, day, schedule) => {
-    expect(scheduleOn({ start: '2026-11-26', every_days: every }, day)).toEqual(schedule)
+  ] as const)('every %i days, far from its start, on %s: %o', ([every, day, schedule]) => {
+    expect(scheduleOn({ start: '2026-11-26', every_days: every }, day)).toStrictEqual(schedule)
   })
 
-  it('makes every day of a daily one a dose day, with tomorrow next', () => {
-    expect(scheduleOn(daily(), '2026-11-24')).toEqual({ kind: 'dose', next: '2026-11-25' })
+  test('makes every day of a daily one a dose day, with tomorrow next', () => {
+    expect(scheduleOn(daily(), '2026-11-24')).toStrictEqual({ kind: 'dose', next: '2026-11-25' })
   })
 })
 
 describe('nutrientTotals', () => {
-  it('averages a day: units a day over the serving, over the rhythm', () => {
+  test('averages a day: units a day over the serving, over the rhythm', () => {
     // 2 units a day of a 2-unit serving: 200 mg; one unit every other day: 50 µg and 0.05 mg
-    expect(nutrientTotals([daily(), everyOther])).toEqual([
+    expect(nutrientTotals([daily(), everyOther])).toStrictEqual([
       expect.objectContaining({ nutrient: 'magnesium', per_day: 200, unit: 'mg', status: 'under' }),
       expect.objectContaining({ nutrient: 'vitamin_d', per_day: 50, unit: 'µg', status: 'under' }),
       {
@@ -141,7 +141,7 @@ describe('nutrientTotals', () => {
     ])
   })
 
-  it('sums µg and mg in the limit’s unit, under at the limit and over past it', () => {
+  test('sums µg and mg in the limit’s unit, under at the limit and over past it', () => {
     const atLimit = daily({
       contents: [
         { nutrient: 'magnesium', amount: 249.9, unit: 'mg' },
@@ -162,14 +162,14 @@ describe('nutrientTotals', () => {
     ])
   })
 
-  it('gives a nutrient without a limit its first unit, and its caution when there is one', () => {
+  test('gives a nutrient without a limit its first unit, and its caution when there is one', () => {
     const extract = daily({
       contents: [
         { nutrient: 'ashwagandha', amount: 0.6, unit: 'g' },
         { nutrient: 'taurine', amount: 300, unit: 'mg' },
       ],
     })
-    expect(nutrientTotals([extract])).toEqual([
+    expect(nutrientTotals([extract])).toStrictEqual([
       expect.objectContaining({
         nutrient: 'ashwagandha',
         per_day: 0.6,
@@ -183,9 +183,9 @@ describe('nutrientTotals', () => {
 })
 
 describe('supplementsOn', () => {
-  it('groups today’s doses by moment, keeps a later start for later, and averages once it starts', () => {
+  test('groups today’s doses by moment, keeps a later start for later, and averages once it starts', () => {
     const day = supplementsOn([daily(), everyOther], '2026-11-24')
-    expect(day.moments).toEqual([
+    expect(day.moments).toStrictEqual([
       {
         moment: 'lunch',
         take: [{ name: 'Magnésium test', brand: 'Marque A', units: 1, unit_name: 'gélule' }],
@@ -195,34 +195,36 @@ describe('supplementsOn', () => {
         take: [{ name: 'Magnésium test', brand: 'Marque A', units: 1, unit_name: 'gélule' }],
       },
     ])
-    expect(day.items.map((item) => item.schedule)).toEqual([
+    expect(Arr.map(day.items, (item) => item.schedule)).toStrictEqual([
       { kind: 'dose', next: '2026-11-25' },
       { kind: 'upcoming', next: '2026-11-26' },
     ])
     expect(day.totals.from).toBe('2026-11-26')
-    expect(day.totals.nutrients.map((total) => total.nutrient)).toEqual([
+    expect(Arr.map(day.totals.nutrients, (total) => total.nutrient)).toStrictEqual([
       'magnesium',
       'vitamin_d',
       'vitamin_k2',
     ])
   })
 
-  it('averages from today when everything has started, and leaves out an off day’s intakes', () => {
+  test('averages from today when everything has started, and leaves out an off day’s intakes', () => {
     const day = supplementsOn([daily(), everyOther], '2026-11-27')
     expect(day.totals.from).toBe('2026-11-27')
-    expect(day.moments.flatMap((moment) => moment.take.map((take) => take.name))).toEqual([
-      'Magnésium test',
-      'Magnésium test',
-    ])
-    expect(day.items[1]?.schedule).toEqual({ kind: 'off', next: '2026-11-28' })
+    expect(
+      Arr.flatMap(day.moments, (moment) => Arr.map(moment.take, (take) => take.name))
+    ).toStrictEqual(['Magnésium test', 'Magnésium test'])
+    expect(day.items[1]?.schedule).toStrictEqual({ kind: 'off', next: '2026-11-28' })
   })
 
-  it('drops a stopped supplement, and one that stops before a later start from the averages', () => {
+  test('drops a stopped supplement, and one that stops before a later start from the averages', () => {
     const stopped = daily({ name: 'Ancien', stop: '2026-11-20' })
     const stopsSoon = daily({ name: 'Bientôt fini', stop: '2026-11-25' })
     const day = supplementsOn([stopped, stopsSoon, everyOther], '2026-11-24')
-    expect(day.items.map((item) => item.name)).toEqual(['Bientôt fini', 'D3 test'])
+    expect(Arr.map(day.items, (item) => item.name)).toStrictEqual(['Bientôt fini', 'D3 test'])
     // From the 26th, the magnesium has stopped: only the D3 counts
-    expect(day.totals.nutrients.map((total) => total.nutrient)).toEqual(['vitamin_d', 'vitamin_k2'])
+    expect(Arr.map(day.totals.nutrients, (total) => total.nutrient)).toStrictEqual([
+      'vitamin_d',
+      'vitamin_k2',
+    ])
   })
 })

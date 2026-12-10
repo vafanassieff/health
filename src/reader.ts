@@ -1,7 +1,6 @@
-import { join } from 'node:path'
 import process from 'node:process'
 
-import { Context, Duration, Effect, Layer, Schema, Semaphore } from 'effect'
+import { Config, Context, Duration, Effect, Layer, Option, Path, Schema, Semaphore } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { Database } from './db.ts'
@@ -17,24 +16,22 @@ const ColumnSchema = Schema.Struct({
   table_name: Schema.String,
   column_name: Schema.String,
   data_type: Schema.String,
-  not_null: Schema.Number,
+  not_null: Schema.Finite,
 })
 export type Column = typeof ColumnSchema.Type
 const decodeColumns = Schema.decodeUnknownEffect(Schema.Array(ColumnSchema))
 
-const Outcome = Schema.fromJsonString(
+// What the child prints (read-only.ts): the rows kept and how many there were, or why none
+const OutcomeJson = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       rows: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-      total: Schema.Number,
+      total: Schema.Finite,
     }),
     Schema.Struct({ error: Schema.String }),
   ])
 )
-const decodeOutcome = Schema.decodeUnknownEffect(Outcome)
-
-// Run from source, relative to the working directory
-const script = join('src', 'read-only.ts')
+const decodeOutcome = Schema.decodeUnknownEffect(OutcomeJson)
 
 // Every table and view with its columns, the generated ones included
 const columnsQuery = `
@@ -64,8 +61,17 @@ export class Reader extends Context.Service<
     Layer.effect(
       Reader,
       Effect.gen(function* () {
-        const { path } = yield* Database
+        const database = yield* Database
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const path = yield* Path.Path
+        // Run from source, relative to the working directory
+        const script = path.join('src', 'read-only.ts')
+        // All it gets of the app's environment is the time zone (SQLite's 'localtime'): not the
+        // password hash nor the rest
+        const env = Option.match(yield* Config.option(Config.String('TZ')), {
+          onNone: () => ({}),
+          onSome: (zone) => ({ TZ: zone }),
+        })
 
         // A few processes at a time, the others wait
         const permits = yield* Semaphore.make(QUERIES_AT_ONCE)
@@ -73,16 +79,11 @@ export class Reader extends Context.Service<
         const query = Effect.fn('Reader.query')(function* (statement: string) {
           const output = yield* spawner
             .string(
-              ChildProcess.make(process.execPath, [script, statement, String(MAX_ROWS)], {
-                // The database and the time zone (SQLite's 'localtime'): not the password hash nor
-                // the rest of the app's environment
-                env: {
-                  DATABASE_PATH: path,
-                  ...(process.env['TZ'] === undefined ? {} : { TZ: process.env['TZ'] }),
-                },
-                extendEnv: false,
-                killSignal: 'SIGKILL',
-              })
+              ChildProcess.make(
+                process.execPath,
+                [script, database.path, statement, String(MAX_ROWS)],
+                { env, extendEnv: false, killSignal: 'SIGKILL' }
+              )
             )
             .pipe(
               Effect.timeoutOrElse({
@@ -102,7 +103,9 @@ export class Reader extends Context.Service<
           const outcome = yield* decodeOutcome(output).pipe(
             Effect.mapError(() => new QueryError({ message: 'The query process failed.' }))
           )
-          if ('error' in outcome) return yield* new QueryError({ message: outcome.error })
+          if ('error' in outcome) {
+            return yield* new QueryError({ message: outcome.error })
+          }
           return outcome
         })
 

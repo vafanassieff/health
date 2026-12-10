@@ -1,4 +1,4 @@
-import { ByteSize, Effect, Option } from 'effect'
+import { ByteSize, Effect, Option, Array as Arr, String as Str, pipe } from 'effect'
 import { HttpServerRequest, HttpServerResponse, UrlParams } from 'effect/http'
 
 // What the server's routes read from a request, behind the TLS proxy.
@@ -12,19 +12,24 @@ export const urlOf = (request: Request) =>
 // Who is guessing: the address the reverse proxy saw, the last of X-Forwarded-For, which a
 // client cannot forge; without a proxy, one bucket for all
 export const clientOf = (request: Request) => {
-  const last = (request.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim()
-  return last === undefined || last === '' ? 'direct' : last
+  const last = pipe(
+    request.headers['x-forwarded-for'] ?? '',
+    Str.split(','),
+    Arr.lastNonEmpty,
+    Str.trim
+  )
+  return last === '' ? 'direct' : last
 }
 
-const LOCAL = ['localhost', '127.0.0.1', '[::1]']
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-const local = (request: Request) => LOCAL.includes(urlOf(request).hostname)
+const local = (request: Request) => LOCAL.has(urlOf(request).hostname)
 
 // The app's address as its clients see it, from the Host they named: https behind the TLS proxy,
 // as is on localhost. The MCP's URL (`${origin}/mcp`) is the resource OAuth tokens are for.
 export const originOf = (host: string | undefined) => {
   const url = URL.parse(`http://${host ?? 'localhost'}/`) ?? new URL('http://localhost/')
-  return LOCAL.includes(url.hostname) ? url.origin : `https://${url.host}`
+  return LOCAL.has(url.hostname) ? url.origin : `https://${url.host}`
 }
 
 export const publicOrigin = (request: Request) => originOf(request.headers.host)
@@ -39,7 +44,9 @@ export const bearerOf = (request: Request) =>
 // drops a tab, so `/<tab>/evil.test` would be `//evil.test`), and what it resolves to stays here.
 const HERE = 'http://health.invalid'
 export const safeNext = (next: string | null | undefined) => {
-  if (typeof next !== 'string' || !/^\/[!-~]*$/u.test(next)) return '/'
+  if (typeof next !== 'string' || !/^\/[!-~]*$/u.test(next)) {
+    return '/'
+  }
   const url = new URL(next, HERE)
   // `/..//evil.test` resolves to the path `//evil.test`: another site again
   const path = `${url.pathname}${url.search}${url.hash}`
@@ -69,9 +76,9 @@ export const formOf = (request: Request, max = MAX_FORM) =>
         Effect.map(
           (params) => (name: string) => Option.getOrUndefined(UrlParams.getFirst(params, name))
         ),
-        Effect.orElseSucceed(() => undefined)
+        Effect.orElseSucceed(() => {})
       )
-    : Effect.succeed(undefined)
+    : Effect.undefined
 
 // The answer to a form `formOf` did not read
 export const tooLarge = HttpServerResponse.text('Payload too large\n', { status: 413 })

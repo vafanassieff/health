@@ -1,13 +1,9 @@
-import { Effect } from 'effect'
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { Effect, String as Str, Record as Rec, Array as Arr, pipe } from 'effect'
+import { HttpRouter, HttpServerResponse } from 'effect/http'
+import type { HttpServerRequest } from 'effect/http'
 
-import {
-  type AuthorizeRequest,
-  type Authorization,
-  OAuth,
-  type Refusal,
-  SCOPE,
-} from '../oauth/oauth.ts'
+import { OAuth, SCOPE } from '../oauth/oauth.ts'
+import type { AuthorizeRequest, Authorization, Refusal } from '../oauth/oauth.ts'
 
 import { capped, clientOf, formOf, publicOrigin, sized, tooLarge, urlOf } from './request.ts'
 
@@ -54,16 +50,19 @@ const jsonOf = (request: Request): Effect.Effect<unknown> =>
   sized(request, MAX_JSON)
     ? request.json.pipe(
         capped(MAX_JSON),
-        Effect.orElseSucceed(() => undefined)
+        Effect.orElseSucceed(() => {})
       )
-    : Effect.succeed(undefined)
+    : Effect.undefined
 
+// The ampersand first: the others' entities carry one
 const escapeHtml = (value: string) =>
-  value.replaceAll(
-    /[&<>"']/gu,
-    (character) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ??
-      character
+  pipe(
+    value,
+    Str.replaceAll('&', '&amp;'),
+    Str.replaceAll('<', '&lt;'),
+    Str.replaceAll('>', '&gt;'),
+    Str.replaceAll('"', '&quot;'),
+    Str.replaceAll("'", '&#39;')
   )
 
 // The OAuth pages: plain HTML from the server, styled like the app's paper theme (ink on paper,
@@ -111,8 +110,8 @@ const AUTHORIZE_FIELDS = [
 
 // The request's fields, from a query or a form (checked by OAuth.check)
 const authorizeRequest = (field: (name: string) => string | null | undefined): AuthorizeRequest =>
-  Object.fromEntries(
-    AUTHORIZE_FIELDS.flatMap((name) => {
+  Rec.fromEntries(
+    Arr.flatMap(AUTHORIZE_FIELDS, (name) => {
       const value = field(name)
       return typeof value === 'string' ? [[name, value]] : []
     })
@@ -136,12 +135,16 @@ const refusedPage = (refusal: Refusal) =>
 
 // /authorize's page: who asks, what for, allow or deny (posted to /oauth/authorize)
 const consentPage = (request: AuthorizeRequest, authorization: Authorization) => {
-  const hidden = AUTHORIZE_FIELDS.flatMap((name) => {
-    const value = request[name]
-    return value === undefined
-      ? []
-      : [`<input type="hidden" name="${name}" value="${escapeHtml(value)}">`]
-  }).join('')
+  const hidden = pipe(
+    AUTHORIZE_FIELDS,
+    Arr.flatMap((name) => {
+      const value = request[name]
+      return value === undefined
+        ? []
+        : [`<input type="hidden" name="${name}" value="${escapeHtml(value)}">`]
+    }),
+    Arr.join('')
+  )
   const back = new URL(authorization.redirect_uri)
   return page(
     'Autoriser une application',
@@ -220,7 +223,9 @@ export const layer = HttpRouter.use(
       '/oauth/authorize',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const origin = publicOrigin(request)
         const allowed = field('decision') === 'allow'
         const answer = yield* oauth.answer(
@@ -239,9 +244,13 @@ export const layer = HttpRouter.use(
       '/oauth/token',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const answer = yield* oauth.token((name) => field(name) ?? null)
-        if (!('error' in answer)) return json(answer)
+        if (!('error' in answer)) {
+          return json(answer)
+        }
         return json(answer, answer.error === 'invalid_client' ? 401 : 400)
       })
     )
@@ -252,9 +261,13 @@ export const layer = HttpRouter.use(
       '/oauth/revoke',
       Effect.fnUntraced(function* (request) {
         const field = yield* formOf(request)
-        if (field === undefined) return tooLarge
+        if (field === undefined) {
+          return tooLarge
+        }
         const token = field('token')
-        if (token !== undefined) yield* oauth.revoke(token)
+        if (token !== undefined) {
+          yield* oauth.revoke(token)
+        }
         return HttpServerResponse.empty({ status: 200 })
       })
     )

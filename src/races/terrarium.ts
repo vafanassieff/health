@@ -1,6 +1,9 @@
 import { crc32, deflateSync, inflateSync } from 'node:zlib'
 
-import { ELEVATION_RANGE, type LatLon } from './gpx.ts'
+import { Array as Arr, Number as Num, Option, pipe } from 'effect'
+
+import { ELEVATION_RANGE } from './gpx.ts'
+import type { LatLon } from './gpx.ts'
 
 // Elevation tiles, without I/O: terrarium-encoded PNGs (elevation = R·256 + G + B/256 − 32768),
 // read and written, the tile under a point, the DEM and the aerial photos for a race, and the files
@@ -25,7 +28,9 @@ const chunks = (bytes: Uint8Array) => {
   while (at + 8 <= bytes.length) {
     const length = view.getUint32(at)
     const type = String.fromCodePoint(...bytes.subarray(at + 4, at + 8))
-    if (at + 12 + length > bytes.length) return null
+    if (at + 12 + length > bytes.length) {
+      return null
+    }
     out.push({ type, data: bytes.subarray(at + 8, at + 8 + length) })
     at += 12 + length
   }
@@ -37,7 +42,39 @@ const paeth = (a: number, b: number, c: number) => {
   const pa = Math.abs(p - a)
   const pb = Math.abs(p - b)
   const pc = Math.abs(p - c)
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+  if (pa <= pb && pa <= pc) {
+    return a
+  }
+  return pb <= pc ? b : c
+}
+
+// What a PNG filter (0–4) predicts for a byte, from the bytes left of it, above it and above left
+const predictedBy = (filter: number, left: number, up: number, corner: number) => {
+  switch (filter) {
+    case 1: {
+      return left
+    }
+    case 2: {
+      return up
+    }
+    case 3: {
+      return (left + up) >> 1
+    }
+    case 4: {
+      return paeth(left, up, corner)
+    }
+    default: {
+      return 0
+    }
+  }
+}
+
+// The bytes a pixel takes for a PNG colour type: RGB's or RGBA's, 0 for any other
+const channelsOf = (color: number | undefined) => {
+  if (color === 2) {
+    return 3
+  }
+  return color === 6 ? 4 : 0
 }
 
 // The scanlines unfiltered in place (filters 0–4), `channels` bytes a pixel; false on a bad filter
@@ -52,11 +89,17 @@ const unfilter = (raw: Uint8Array, channels: number) => {
       const up = y > 0 ? (raw[i - stride - 1] ?? 0) : 0
       const corner = x >= channels && y > 0 ? (raw[i - stride - 1 - channels] ?? 0) : 0
       const value = raw[i] ?? 0
-      if (filter === 1) raw[i] = value + left
-      else if (filter === 2) raw[i] = value + up
-      else if (filter === 3) raw[i] = value + ((left + up) >> 1)
-      else if (filter === 4) raw[i] = value + paeth(left, up, corner)
-      else if (filter !== 0) return false
+      if (filter === 1) {
+        raw[i] = value + left
+      } else if (filter === 2) {
+        raw[i] = value + up
+      } else if (filter === 3) {
+        raw[i] = value + ((left + up) >> 1)
+      } else if (filter === 4) {
+        raw[i] = value + paeth(left, up, corner)
+      } else if (filter !== 0) {
+        return false
+      }
     }
   }
   return true
@@ -64,23 +107,40 @@ const unfilter = (raw: Uint8Array, channels: number) => {
 
 // A 256 × 256, 8-bit RGB or RGBA, non-interlaced PNG; null for anything else, refused before inflating
 export const decodePng = (bytes: Uint8Array): Raster | null => {
-  if (bytes.length < 8 || SIGNATURE.some((value, i) => bytes[i] !== value)) return null
+  if (bytes.length < 8 || Arr.some(SIGNATURE, (value, i) => bytes[i] !== value)) {
+    return null
+  }
   const parts = chunks(bytes)
   const header = parts?.[0]
-  if (parts === null || header?.type !== 'IHDR' || header.data.length < 13) return null
+  if (parts === null || header?.type !== 'IHDR' || header.data.length < 13) {
+    return null
+  }
   const view = new DataView(header.data.buffer, header.data.byteOffset, 13)
-  const [depth, color, , , interlace] = header.data.subarray(8, 13)
-  const channels = color === 2 ? 3 : color === 6 ? 4 : 0
-  if (view.getUint32(0) !== SIZE || view.getUint32(4) !== SIZE) return null
-  if (depth !== 8 || channels === 0 || interlace !== 0) return null
-  const idat = Buffer.concat(parts.filter((part) => part.type === 'IDAT').map((part) => part.data))
+  const depth = header.data[8]
+  const interlace = header.data[12]
+  const channels = channelsOf(header.data[9])
+  if (view.getUint32(0) !== SIZE || view.getUint32(4) !== SIZE) {
+    return null
+  }
+  if (depth !== 8 || channels === 0 || interlace !== 0) {
+    return null
+  }
+  const idat = Buffer.concat(
+    pipe(
+      parts,
+      Arr.filter((part) => part.type === 'IDAT'),
+      Arr.map((part) => part.data)
+    )
+  )
   let raw: Uint8Array
   try {
     raw = inflateSync(idat, { maxOutputLength: SIZE * (1 + SIZE * channels) })
   } catch {
     return null
   }
-  if (raw.length !== SIZE * (1 + SIZE * channels) || !unfilter(raw, channels)) return null
+  if (raw.length !== SIZE * (1 + SIZE * channels) || !unfilter(raw, channels)) {
+    return null
+  }
   const rgb = new Uint8Array(SIZE * SIZE * 3)
   for (let p = 0; p < SIZE * SIZE; p += 1) {
     const from = Math.floor(p / SIZE) * (SIZE * channels + 1) + 1 + (p % SIZE) * channels
@@ -119,17 +179,7 @@ export const encodePng = (raster: Raster) => {
         const left = x >= 3 ? (rgb[row + x - 3] ?? 0) : 0
         const up = y > 0 ? (rgb[row + x - stride] ?? 0) : 0
         const corner = x >= 3 && y > 0 ? (rgb[row + x - stride - 3] ?? 0) : 0
-        const predicted =
-          filter === 1
-            ? left
-            : filter === 2
-              ? up
-              : filter === 3
-                ? (left + up) >> 1
-                : filter === 4
-                  ? paeth(left, up, corner)
-                  : 0
-        const byte = (value - predicted) & 0xff
+        const byte = (value - predictedBy(filter, left, up, corner)) & 0xff
         candidate[x] = byte
         cost += byte < 128 ? byte : 256 - byte
       }
@@ -167,10 +217,15 @@ export const putTerrarium = (rgb: Uint8Array, p: number, metres: number) => {
   rgb[p * 3 + 2] = Math.floor((value - whole) * 256)
 }
 
+// A value held within [minimum, maximum]. A NaN stays one, as under Math.min and Math.max:
+// Num.clamp alone takes it to the minimum.
+export const clamp = (value: number, minimum: number, maximum: number) =>
+  Number.isNaN(value) ? value : Num.clamp(value, { minimum, maximum })
+
 // The tile (x, y) at zoom z holding a point, and the point's pixel in it (Web Mercator, XYZ)
 export const tileOf = (point: LatLon, z: number) => {
   const n = 2 ** z
-  const lat = (Math.max(-85.0511, Math.min(85.0511, point.lat)) * Math.PI) / 180
+  const lat = (clamp(point.lat, -85.0511, 85.0511) * Math.PI) / 180
   const fx = ((point.lon + 180) / 360) * n
   const fy = ((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n
   const x = Math.min(n - 1, Math.floor(fx))
@@ -190,8 +245,8 @@ const metresAt = (raster: Raster, x: number, y: number) => {
 // shortcut: clamped at the tile's edge (up to 1 px off at the seams, 13–19 m at the zooms used);
 // read the neighbouring tile if seams ever show in a profile.
 export const terrariumAt = (raster: Raster, px: number, py: number): number | null => {
-  const x = Math.max(0, Math.min(raster.width - 1, px - 0.5))
-  const y = Math.max(0, Math.min(raster.height - 1, py - 0.5))
+  const x = clamp(px - 0.5, 0, raster.width - 1)
+  const y = clamp(py - 0.5, 0, raster.height - 1)
   const x0 = Math.floor(x)
   const y0 = Math.floor(y)
   const x1 = Math.min(raster.width - 1, x0 + 1)
@@ -202,10 +257,12 @@ export const terrariumAt = (raster: Raster, px: number, py: number): number | nu
     metresAt(raster, x0, y1),
     metresAt(raster, x1, y1),
   ] as const
-  if (corners.some((m) => m < ELEVATION_RANGE.min || m > ELEVATION_RANGE.max)) return null
+  const [a, b, c, d] = corners
+  if (Arr.some(corners, (m) => !Num.between(m, ELEVATION_RANGE))) {
+    return null
+  }
   const fx = x - x0
   const fy = y - y0
-  const [a, b, c, d] = corners
   return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 }
 
@@ -233,15 +290,12 @@ export const AWS: Dem = {
 
 // West, south, east, north of points (a fold: a big GPX's points are too many to spread into Math.min)
 export const boundsOf = (points: ReadonlyArray<LatLon>): Bounds =>
-  points.reduce<Bounds>(
-    ([w, s, e, n], p) => [
-      Math.min(w, p.lon),
-      Math.min(s, p.lat),
-      Math.max(e, p.lon),
-      Math.max(n, p.lat),
-    ],
-    [180, 90, -180, -90]
-  )
+  Arr.reduce<LatLon, Bounds>(points, [180, 90, -180, -90], ([w, s, e, n], p) => [
+    Math.min(w, p.lon),
+    Math.min(s, p.lat),
+    Math.max(e, p.lon),
+    Math.max(n, p.lat),
+  ])
 
 // Whether an area's bounds hold the race's box
 const holds = (bounds: Bounds | null, bbox: Bounds) =>
@@ -253,7 +307,7 @@ const holds = (bounds: Bounds | null, bbox: Bounds) =>
 
 // The first local area whose bounds hold the race's, else AWS
 export const demFor = (areas: ReadonlyArray<Dem>, bbox: Bounds) =>
-  areas.find(({ bounds }) => holds(bounds, bbox)) ?? AWS
+  Option.getOrUndefined(Arr.findFirst(areas, ({ bounds }) => holds(bounds, bbox))) ?? AWS
 
 // A raster of aerial photos as MapLibre takes it: an area of data/ortho, JPEG tiles
 export interface Ortho {
@@ -267,7 +321,7 @@ export interface Ortho {
 
 // The first area of photos whose bounds hold the race's, else none: no vendor's photos instead
 export const orthoFor = (areas: ReadonlyArray<Ortho>, bbox: Bounds) =>
-  areas.find(({ bounds }) => holds(bounds, bbox)) ?? null
+  Option.getOrUndefined(Arr.findFirst(areas, ({ bounds }) => holds(bounds, bbox))) ?? null
 
 // The only files served from an area folder: <area>/tiles.json and <area>/<z>/<x>/<y>.<extension>.
 // Anything else (.., an encoded dot or slash, a backslash, an absolute path, another extension) is
@@ -279,7 +333,9 @@ const areaFile = <Type extends string>(extension: 'png' | 'jpg', type: Type) => 
   )
   return (splat: string) => {
     const match = pattern.exec(splat)
-    if (match === null) return null
+    if (match === null) {
+      return null
+    }
     return {
       path: splat,
       type: match[2] === undefined ? ('application/json' as const) : type,

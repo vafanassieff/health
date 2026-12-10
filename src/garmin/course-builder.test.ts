@@ -1,5 +1,7 @@
-import { Result } from 'effect'
-import { describe, expect, it } from 'vitest'
+import * as NodeServices from '@effect/platform-node/NodeServices'
+import { layer } from '@effect/vitest'
+import { Effect, Number as Num, Path, Result, Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import type { Fix } from '../races/gpx.ts'
 
@@ -12,8 +14,8 @@ import {
   messageRequest,
   queuedFor,
   trackOf,
-  type Track,
 } from './course-builder.ts'
+import type { Track } from './course-builder.ts'
 
 // Three points along a meridian, 0.001° (111.2 m) apart, the middle one without an altitude
 const TRACK: Track = [
@@ -26,33 +28,41 @@ const FLAT: Track = [
   { lat: 45.001, lon: 5, ele: null },
 ]
 
-describe('gpxPathOf', () => {
-  it("takes a race's slug or a .gpx file inside data/", () => {
-    expect(gpxPathOf('marathon-de-paris-2027')).toEqual(
-      Result.succeed('races/marathon-de-paris-2027.gpx')
-    )
-    expect(gpxPathOf('data/gpx/2026-08-04-boucle.gpx')).toEqual(
-      Result.succeed('gpx/2026-08-04-boucle.gpx')
-    )
-    expect(gpxPathOf(' gpx/a.GPX ')).toEqual(Result.succeed('gpx/a.GPX'))
-    expect(gpxPathOf('./data/races/x.gpx')).toEqual(Result.succeed('races/x.gpx'))
-    // Back inside data/ once normalized
-    expect(gpxPathOf('gpx/../races/x.gpx')).toEqual(Result.succeed('races/x.gpx'))
-  })
+layer(NodeServices.layer)('gpxPathOf', (test) => {
+  test.effect("takes a race's slug or a .gpx file inside data/", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      expect(gpxPathOf(path, 'marathon-de-paris-2027')).toStrictEqual(
+        Result.succeed('races/marathon-de-paris-2027.gpx')
+      )
+      expect(gpxPathOf(path, 'data/gpx/2026-08-04-boucle.gpx')).toStrictEqual(
+        Result.succeed('gpx/2026-08-04-boucle.gpx')
+      )
+      expect(gpxPathOf(path, ' gpx/a.GPX ')).toStrictEqual(Result.succeed('gpx/a.GPX'))
+      expect(gpxPathOf(path, './data/races/x.gpx')).toStrictEqual(Result.succeed('races/x.gpx'))
+      // Back inside data/ once normalized
+      expect(gpxPathOf(path, 'gpx/../races/x.gpx')).toStrictEqual(Result.succeed('races/x.gpx'))
+    })
+  )
 
-  it('refuses a path out of data/ or a file that is not a GPX', () => {
-    for (const outside of ['../x.gpx', '/etc/x.gpx', 'data/../x.gpx', 'gpx/../../x.gpx']) {
-      expect(gpxPathOf(outside)).toEqual(Result.fail(`${outside}: not a path inside data/.`))
-    }
-    expect(gpxPathOf('garmin.db')).toEqual(
-      Result.fail("garmin.db: neither a race's slug nor a .gpx file of data/.")
-    )
-    expect(Result.isFailure(gpxPathOf(''))).toBe(true)
-  })
+  test.effect('refuses a path out of data/ or a file that is not a GPX', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      for (const outside of ['../x.gpx', '/etc/x.gpx', 'data/../x.gpx', 'gpx/../../x.gpx']) {
+        expect(gpxPathOf(path, outside)).toStrictEqual(
+          Result.fail(`${outside}: not a path inside data/.`)
+        )
+      }
+      expect(gpxPathOf(path, 'garmin.db')).toStrictEqual(
+        Result.fail("garmin.db: neither a race's slug nor a .gpx file of data/.")
+      )
+      expect(Result.isFailure(gpxPathOf(path, ''))).toBe(true)
+    })
+  )
 })
 
 describe('coursePayload', () => {
-  it("builds a private course of the GPX's points and altitudes", () => {
+  test("builds a private course of the GPX's points and altitudes", () => {
     const payload = coursePayload(TRACK, { name: 'Boucle', activity: 'running' })
     expect(payload).toMatchObject({
       courseName: 'Boucle',
@@ -64,15 +74,15 @@ describe('coursePayload', () => {
       coursePoints: [],
     })
     // The GPX's altitudes as they are, the missing one halfway along
-    const [first, middle, last] = payload.geoPoints.map((point) => point.elevation)
-    expect([first, last]).toEqual([200, 210.4])
+    const [first, middle, last] = Arr.map(payload.geoPoints, (point) => point.elevation)
+    expect([first, last]).toStrictEqual([200, 210.4])
     expect(middle).toBeCloseTo(205.2, 6)
-    expect(payload.geoPoints.map((point) => Math.round(point.distance * 10) / 10)).toEqual([
+    expect(Arr.map(payload.geoPoints, (point) => Num.round(point.distance, 1))).toStrictEqual([
       0, 111.2, 222.4,
     ])
     expect(payload.distanceMeter).toBe(payload.geoPoints[2]?.distance)
-    expect(payload.startPoint).toEqual(payload.geoPoints[0])
-    expect(payload.startPoint).toEqual({
+    expect(payload.startPoint).toStrictEqual(payload.geoPoints[0])
+    expect(payload.startPoint).toStrictEqual({
       latitude: 45,
       longitude: 5,
       elevation: 200,
@@ -84,20 +94,20 @@ describe('coursePayload', () => {
     )
   })
 
-  it('leaves the altitudes to Garmin when the GPX has none', () => {
+  test('leaves the altitudes to Garmin when the GPX has none', () => {
     const payload = coursePayload(FLAT, { name: 'x', activity: 'running' })
-    expect(payload.geoPoints.map((point) => point.elevation)).toEqual([null, null])
+    expect(Arr.map(payload.geoPoints, (point) => point.elevation)).toStrictEqual([null, null])
   })
 })
 
-it('narrows two points or more to a track', () => {
+test('narrows two points or more to a track', () => {
   const one: ReadonlyArray<Fix> = [{ lat: 1, lon: 2, ele: null }]
   expect(trackOf(one)).toBeUndefined()
-  expect(trackOf(TRACK)).toEqual(TRACK)
+  expect(trackOf(TRACK)).toStrictEqual(TRACK)
 })
 
-it('queues the course for a device as Connect does, its id to come in a dry run', () => {
-  expect(messageRequest({ courseId: 77, courseName: 'Boucle' }, 3640)).toEqual({
+test('queues the course for a device as Connect does, its id to come in a dry run', () => {
+  expect(messageRequest({ courseId: 77, courseName: 'Boucle' }, 3640)).toStrictEqual({
     method: 'POST',
     path: '/device-service/devicemessage/messages',
     body: [
@@ -118,7 +128,7 @@ it('queues the course for a device as Connect does, its id to come in a dry run'
   ])
 })
 
-it('tells whether Garmin kept the altitudes it was sent', () => {
+test('tells whether Garmin kept the altitudes it was sent', () => {
   const sent = coursePayload(TRACK, { name: 'x', activity: 'running' }).geoPoints
   expect(
     elevationsKept(sent, [{ elevation: 200 }, { elevation: 205.22 }, { elevation: 210.4 }])
@@ -135,7 +145,7 @@ it('tells whether Garmin kept the altitudes it was sent', () => {
 })
 
 // Garmin's answers, in the shapes read from the account (made-up values)
-it("reads the account's courses, newest first", () => {
+test("reads the account's courses, newest first", () => {
   const course = (courseId: number, createdDate: number) => ({
     courseId,
     courseName: `C${courseId}`,
@@ -153,7 +163,7 @@ it("reads the account's courses, newest first", () => {
         { ...course(2, 1_790_000_000_000), privacyRule: { typeKey: 'public' }, activityType: null },
       ],
     })
-  ).toEqual([
+  ).toStrictEqual([
     {
       course_id: 2,
       name: 'C2',
@@ -173,18 +183,18 @@ it("reads the account's courses, newest first", () => {
       created: '2026-09-06T07:15:34.000Z',
     },
   ])
-  expect(listedCourses(null)).toEqual([])
+  expect(listedCourses(null)).toStrictEqual([])
 })
 
-it('sends to the devices that take courses, and finds their queued messages', () => {
+test('sends to the devices that take courses, and finds their queued messages', () => {
   expect(
     courseCapableIds([
       { deviceId: 3640, productDisplayName: 'Forerunner 965', courseCapable: true },
       { deviceId: 12, productDisplayName: 'Index S2', courseCapable: false },
       { deviceId: 13 },
     ])
-  ).toEqual([3640])
-  expect(courseCapableIds({ devices: [] })).toEqual([])
+  ).toStrictEqual([3640])
+  expect(courseCapableIds({ devices: [] })).toStrictEqual([])
   const message = (messageType: string, metaDataId: number) => ({
     messageId: 1,
     messageType,
@@ -197,5 +207,5 @@ it('sends to the devices that take courses, and finds their queued messages', ()
       { messages: [message('courses', 77), message('workouts', 77), message('courses', 78)] },
       77
     )
-  ).toEqual([{ device_id: 3640, status: 'new' }])
+  ).toStrictEqual([{ device_id: 3640, status: 'new' }])
 })

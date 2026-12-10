@@ -3,7 +3,8 @@ import { HttpRouter, HttpServerResponse } from 'effect/http'
 
 import { Anatomy, anatomyFile } from '../anatomy/anatomy.ts'
 import type { Feature } from '../features.ts'
-import { type AreaFile, Terrain } from '../races/terrain.ts'
+import { Terrain } from '../races/terrain.ts'
+import type { AreaFile } from '../races/terrain.ts'
 import { Settings } from '../settings.ts'
 import { DemoMedia, demoFile, rangeOf } from '../strength/demo-media.ts'
 
@@ -52,11 +53,17 @@ export const layer = HttpRouter.use(
       'GET',
       '/demo/*',
       Effect.fnUntraced(function* (request) {
-        if (!(yield* shown('strength'))) return notFound
+        if (!(yield* shown('strength'))) {
+          return notFound
+        }
         const asked = demoFile(yield* splat)
-        if (asked === null) return notFound
+        if (asked === null) {
+          return notFound
+        }
         const found = yield* media.file(asked.key, asked.clip, asked.kind)
-        if (Option.isNone(found)) return notFound
+        if (Option.isNone(found)) {
+          return notFound
+        }
         const { bytes, type } = found.value
         const headers = { 'cache-control': 'private, max-age=2592000', 'accept-ranges': 'bytes' }
         const range = rangeOf(request.headers['range'] ?? null, bytes.length)
@@ -70,8 +77,9 @@ export const layer = HttpRouter.use(
             },
           })
         }
-        if (range === null)
+        if (range === null) {
           return HttpServerResponse.uint8Array(bytes, { contentType: type, headers })
+        }
         return HttpServerResponse.uint8Array(bytes.subarray(range.start, range.end + 1), {
           status: 206,
           contentType: type,
@@ -89,28 +97,36 @@ export const layer = HttpRouter.use(
       'GET',
       '/anatomy/:file',
       Effect.fnUntraced(function* (request) {
-        if (!(yield* shown('body', 'strength'))) return notFound
+        if (!(yield* shown('body', 'strength'))) {
+          return notFound
+        }
         const file = anatomyFile((yield* HttpRouter.params)['file'] ?? '')
-        if (file === null) return notFound
+        if (file === null) {
+          return notFound
+        }
         const answer = yield* anatomy.file(file, request.headers['if-none-match'] ?? null)
         switch (answer._tag) {
-          case 'Missing':
+          case 'Missing': {
             return notFound
-          case 'Broken':
+          }
+          case 'Broken': {
             return HttpServerResponse.text(
               `The anatomy catalog is unreadable: ${answer.message}\n`,
               { status: 500 }
             )
-          case 'NotModified':
+          }
+          case 'NotModified': {
             return HttpServerResponse.empty({
               status: 304,
               headers: { etag: answer.etag, 'cache-control': ANATOMY_CACHE },
             })
-          case 'Found':
+          }
+          case 'Found': {
             return HttpServerResponse.uint8Array(answer.bytes, {
               contentType: answer.type,
               headers: { etag: answer.etag, 'cache-control': ANATOMY_CACHE },
             })
+          }
         }
       })
     )
@@ -118,7 +134,9 @@ export const layer = HttpRouter.use(
     // The 3D maps' files (a race's, an activity's)
     const mapFile = (read: (path: string) => Effect.Effect<Option.Option<AreaFile>>) =>
       Effect.gen(function* () {
-        if (!(yield* shown('races'))) return notFound
+        if (!(yield* shown('races'))) {
+          return notFound
+        }
         return tile(yield* read(yield* splat))
       })
 

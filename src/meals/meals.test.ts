@@ -1,8 +1,5 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { expect, layer } from '@effect/vitest'
-import { Effect, Exit, Layer } from 'effect'
+import { Effect, Exit, FileSystem, Layer, Order, Path, Array as Arr, String as Str } from 'effect'
 
 import { dataDir, put, rows, sql, testLayer } from '../../test/fixtures.ts'
 import { Anatomy } from '../anatomy/anatomy.ts'
@@ -29,77 +26,92 @@ const TestLayer = testLayer(
   )
 )
 
-const directory = Effect.map(dataDir, (root) => join(root, 'meals', '1970'))
-const files = Effect.map(directory, (path) =>
-  existsSync(path) ? readdirSync(path).toSorted() : []
-)
+const directory = Effect.gen(function* () {
+  const path = yield* Path.Path
+  return path.join(yield* dataDir, 'meals', '1970')
+})
+const files = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* directory
+  return (yield* fs.exists(path)) ? Arr.sort(yield* fs.readDirectory(path), Order.String) : []
+})
 const tableTimes = Effect.map(
   rows<{ time: string }>(sql`SELECT time FROM meals ORDER BY time`),
-  (found) => found.map((row) => row.time)
+  (found) => Arr.map(found, (row) => row.time)
 )
 const known = Effect.map(
   rows<{ path: string }>(sql`SELECT path FROM raw_files WHERE path LIKE 'meals/%'`),
-  (found) => found.map((row) => row.path)
+  (found) => Arr.map(found, (row) => row.path)
 )
 
 // The test clock: frozen at 1970-01-01T00:00:00Z (01:00 in Paris)
-layer(TestLayer)('Meals', (it) => {
-  it.effect('writes each meal to its own file, ingests it, and the sleep page lists today’s', () =>
-    Effect.gen(function* () {
-      const meals = yield* Meals
-      // Refused before anything is written
-      for (const input of [
-        { kind: 'dinner', day: '1969-12-31' },
-        { kind: 'dinner', time: '02:00' },
-        { kind: 'dinner', time: '9h30' },
-        { kind: 'dinner', day: '1969-02-30', time: '20:00' },
-      ] as const) {
-        expect(Exit.isFailure(yield* meals.log(input).pipe(Effect.exit))).toBe(true)
-      }
-      expect(yield* files).toEqual([])
+layer(TestLayer)('Meals', (test) => {
+  test.effect(
+    'writes each meal to its own file, ingests it, and the sleep page lists today’s',
+    () =>
+      Effect.gen(function* () {
+        const meals = yield* Meals
+        // Refused before anything is written
+        for (const input of [
+          { kind: 'dinner', day: '1969-12-31' },
+          { kind: 'dinner', time: '02:00' },
+          { kind: 'dinner', time: '9h30' },
+          { kind: 'dinner', day: '1969-02-30', time: '20:00' },
+        ] as const) {
+          expect(Exit.isFailure(yield* meals.log(input).pipe(Effect.exit))).toBe(true)
+        }
+        expect(yield* files).toStrictEqual([])
 
-      const first = yield* meals.log({ kind: 'snack' })
-      expect(first).toEqual({ time: '1970-01-01T00:00:00.000Z', kind: 'snack' })
-      // The same millisecond: the next one, never over the first
-      const second = yield* meals.log({ kind: 'dinner', note: 'tard' })
-      expect(second.time).toBe('1970-01-01T00:00:00.001Z')
-      // Yesterday's dinner, at 20:30 in Paris
-      const yesterday = yield* meals.log({ kind: 'dinner', day: '1969-12-31', time: '20:30' })
-      expect(yesterday.time).toBe('1969-12-31T19:30:00.000Z')
-      expect(yield* files).toEqual([
-        '1970-01-01T00-00-00.000Z.json',
-        '1970-01-01T00-00-00.001Z.json',
-      ])
-      expect(yield* rows(sql`SELECT time, day, kind, note FROM meals ORDER BY time`)).toEqual([
-        { time: yesterday.time, day: '1969-12-31', kind: 'dinner', note: null },
-        { time: first.time, day: '1970-01-01', kind: 'snack', note: null },
-        { time: second.time, day: '1970-01-01', kind: 'dinner', note: 'tard' },
-      ])
+        const first = yield* meals.log({ kind: 'snack' })
+        expect(first).toStrictEqual({ time: '1970-01-01T00:00:00.000Z', kind: 'snack' })
+        // The same millisecond: the next one, never over the first
+        const second = yield* meals.log({ kind: 'dinner', note: 'tard' })
+        expect(second.time).toBe('1970-01-01T00:00:00.001Z')
+        // Yesterday's dinner, at 20:30 in Paris
+        const yesterday = yield* meals.log({ kind: 'dinner', day: '1969-12-31', time: '20:30' })
+        expect(yesterday.time).toBe('1969-12-31T19:30:00.000Z')
+        expect(yield* files).toStrictEqual([
+          '1970-01-01T00-00-00.000Z.json',
+          '1970-01-01T00-00-00.001Z.json',
+        ])
+        expect(
+          yield* rows(sql`SELECT time, day, kind, note FROM meals ORDER BY time`)
+        ).toStrictEqual([
+          { time: yesterday.time, day: '1969-12-31', kind: 'dinner', note: null },
+          { time: first.time, day: '1970-01-01', kind: 'snack', note: null },
+          { time: second.time, day: '1970-01-01', kind: 'dinner', note: 'tard' },
+        ])
 
-      const view = yield* Stats.use((stats) => stats.sleep(30))
-      expect(view.meals).toEqual([
-        { time: first.time, day: '1970-01-01', kind: 'snack', note: null, clock: '01:00' },
-        { time: second.time, day: '1970-01-01', kind: 'dinner', note: 'tard', clock: '01:00' },
-      ])
-    })
+        const view = yield* Stats.use((stats) => stats.sleep(30))
+        expect(view.meals).toStrictEqual([
+          { time: first.time, day: '1970-01-01', kind: 'snack', note: null, clock: '01:00' },
+          { time: second.time, day: '1970-01-01', kind: 'dinner', note: 'tard', clock: '01:00' },
+        ])
+      })
   )
 
-  it.effect('deletes a meal, file and row; the ingest drops one deleted by hand', () =>
+  test.effect('deletes a meal, file and row; the ingest drops one deleted by hand', () =>
     Effect.gen(function* () {
       const meals = yield* Meals
       const ingest = yield* Ingest
       const [a, b, c] = yield* Effect.all(
-        ['00:20', '00:30', '00:40'].map((time) => meals.log({ kind: 'snack', time }))
+        Arr.map(['00:20', '00:30', '00:40'], (time) => meals.log({ kind: 'snack', time }))
       )
-      if (a === undefined || b === undefined || c === undefined) throw new Error('not logged')
+      if (a === undefined || b === undefined || c === undefined) {
+        throw new Error('not logged')
+      }
 
-      expect(yield* meals.remove(a.time)).toEqual(a)
+      expect(yield* meals.remove(a.time)).toStrictEqual(a)
       // Gone twice: nothing left to delete
       const again = yield* meals.remove(a.time).pipe(Effect.flip)
       expect(again._tag).toBe('MealNotFound')
 
       // By hand, then the next ingest
-      rmSync(join(yield* directory, '..', '1969', `${b.time.replaceAll(':', '-')}.json`))
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      yield* fs.remove(
+        path.join(yield* directory, '..', '1969', `${Str.replaceAll(b.time, ':', '-')}.json`)
+      )
       yield* ingest.run()
 
       const times = yield* tableTimes
@@ -112,7 +124,7 @@ layer(TestLayer)('Meals', (it) => {
     })
   )
 
-  it.effect('refuses a file not named by its time, and still ingests the others', () =>
+  test.effect('refuses a file not named by its time, and still ingests the others', () =>
     Effect.gen(function* () {
       const ingest = yield* Ingest
       const time = '1970-01-01T00:00:00.000Z' as Instant
@@ -120,14 +132,14 @@ layer(TestLayer)('Meals', (it) => {
       const other = '1970-01-01T00:05:00.000Z' as Instant
       yield* put(mealPath(other), { time: other, kind: 'lunch' })
       const summary = yield* ingest.run()
-      expect(summary.errors).toEqual([
+      expect(summary.errors).toStrictEqual([
         `meals/1970/copy.json: not a meal: its name is not its time (${time})`,
       ])
       expect(yield* tableTimes).toContain(other)
     })
   )
 
-  it.effect('never writes two meals at once over each other', () =>
+  test.effect('never writes two meals at once over each other', () =>
     Effect.gen(function* () {
       const meals = yield* Meals
       const logged = yield* Effect.all(
@@ -136,7 +148,7 @@ layer(TestLayer)('Meals', (it) => {
           concurrency: 'unbounded',
         }
       )
-      expect(new Set(logged.map((meal) => meal.time)).size).toBe(2)
+      expect(new Set(Arr.map(logged, (meal) => meal.time)).size).toBe(2)
     })
   )
 })
@@ -151,8 +163,8 @@ const nights = Effect.forEach(
         27000, 1800, 80)`)
 )
 
-layer(TestLayer)('Meals, with a sleep plan', (it) => {
-  it.effect('ties the dinners to the nights after them, on the page too', () =>
+layer(TestLayer)('Meals, with a sleep plan', (test) => {
+  test.effect('ties the dinners to the nights after them, on the page too', () =>
     Effect.gen(function* () {
       yield* nights
       const meals = yield* Meals
@@ -161,11 +173,15 @@ layer(TestLayer)('Meals, with a sleep plan', (it) => {
       for (const days of [0, 1, 2, 3, 4]) {
         const night = addDays('1970-01-01', -days)
         yield* meals.log({ kind: 'dinner', day: addDays(night, -1), time: '20:00' })
-        if (days > 0) yield* meals.log({ kind: 'breakfast', day: night, time: '07:30' })
+        if (days > 0) {
+          yield* meals.log({ kind: 'breakfast', day: night, time: '07:30' })
+        }
       }
 
       const insights = yield* Stats.use((stats) => stats.sleepInsights(INSIGHT_MIN_DAYS))
-      if (insights.plan.kind !== 'plan') return expect.fail(`no plan: ${insights.plan.reason}`)
+      if (insights.plan.kind !== 'plan') {
+        return expect.fail(`no plan: ${insights.plan.reason}`)
+      }
       const { tonight, meal_timing } = insights.plan
       expect(meal_timing).toMatchObject({
         dinner_by: tonight.bed_min - 120,
@@ -181,8 +197,8 @@ layer(TestLayer)('Meals, with a sleep plan', (it) => {
         fast_s: 11.5 * 3600,
       })
       expect(insights.dinner.nights.at(-1)).toMatchObject({ night: '1970-01-01', fast_s: null })
-      expect(insights.dinner.gap.map((bucket) => bucket.nights)).toEqual([0, 0, 5])
-      expect(insights.dinner.gap[2]?.recovery.score).toEqual({
+      expect(Arr.map(insights.dinner.gap, (bucket) => bucket.nights)).toStrictEqual([0, 0, 5])
+      expect(insights.dinner.gap[2]?.recovery.score).toStrictEqual({
         kind: 'measured',
         n: 5,
         mean: 80,
@@ -191,13 +207,13 @@ layer(TestLayer)('Meals, with a sleep plan', (it) => {
 
       // The /sleep page reads the same analysis
       const view = yield* Stats.use((stats) => stats.sleep(30))
-      expect(view.insights.dinner).toEqual(insights.dinner)
+      expect(view.insights.dinner).toStrictEqual(insights.dinner)
     })
   )
 })
 
-layer(TestLayer)('Meals, on the analysis’s first night', (it) => {
-  it.effect('keeps the dinner of the evening before the first morning it reads', () =>
+layer(TestLayer)('Meals, on the analysis’s first night', (test) => {
+  test.effect('keeps the dinner of the evening before the first morning it reads', () =>
     Effect.gen(function* () {
       // The 90 days' first morning, asleep 23:00 Paris the evening before, the dinner at 20:00
       const first = addDays('1970-01-01', 1 - INSIGHT_MIN_DAYS)

@@ -1,16 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import {
-  adviseLoad,
-  cueKg,
-  type DoneExercise,
-  type Effort,
-  equipmentOf,
-  type LoadInput,
-  nextSetKg,
-  reserveOf,
-  setsSummary,
-} from './loads.ts'
+import { adviseLoad, cueKg, equipmentOf, nextSetKg, reserveOf, setsSummary } from './loads.ts'
+import type { DoneExercise, Effort, LoadInput } from './loads.ts'
 
 const input = (patch: Partial<LoadInput>): LoadInput => ({
   reps: 10,
@@ -33,7 +25,7 @@ type Done =
 
 const session = (day: string, sets: ReadonlyArray<Done>): DoneExercise => ({
   day,
-  sets: sets.map((set) => ({
+  sets: Arr.map(sets, (set) => ({
     reps: set[0],
     weight_kg: set[1],
     seconds: null,
@@ -42,7 +34,7 @@ const session = (day: string, sets: ReadonlyArray<Done>): DoneExercise => ({
 })
 
 describe('the equipment', () => {
-  it('is the programme’s, else the cue’s first word for one, else the Garmin key’s', () => {
+  test('is the programme’s, else the cue’s first word for one, else the Garmin key’s', () => {
     const key = (exercise_name: string) => ({ exercise_name })
     expect(equipmentOf({ equipment: 'barbell', load: 'RPE 7', garmin: null })).toBe('barbell')
     expect(equipmentOf({ load: 'Poulie ou élastique moyen', garmin: null })).toBe('cable')
@@ -58,7 +50,7 @@ describe('the equipment', () => {
     expect(equipmentOf({ load: 'Descente freinée', garmin: key('LEG_CURL') })).toBe('bodyweight')
   })
 
-  it('reads the cue’s kg and reps in reserve', () => {
+  test('reads the cue’s kg and reps in reserve', () => {
     expect(cueKg('Haltère 8–12 kg, RPE 7')).toBe(8)
     expect(cueKg('Haltères 2×6–8 kg, marche de 20 cm')).toBe(6)
     expect(cueKg('Lest de cheville 1–2 kg')).toBe(1)
@@ -73,7 +65,7 @@ describe('the equipment', () => {
 })
 
 describe('the next load', () => {
-  it('starts from the cue’s kg, else a share of the body weight, else a test set', () => {
+  test('starts from the cue’s kg, else a share of the body weight, else a test set', () => {
     expect(
       adviseLoad(input({ load: 'Haltère 8–12 kg, RPE 7', equipment: 'dumbbell' }))
     ).toMatchObject({ kg: 8, basis: 'cue', per_hand: true })
@@ -85,7 +77,7 @@ describe('the next load', () => {
     expect(test.why).toContain('13 fois')
   })
 
-  it('steps up once every set reached the reps without a hard one', () => {
+  test('steps up once every set reached the reps without a hard one', () => {
     const done = [
       session('2026-12-03', [
         [10, 40],
@@ -95,7 +87,7 @@ describe('the next load', () => {
     ]
     const advice = adviseLoad(input({ history: done }))
     expect(advice).toMatchObject({ kg: 45, basis: 'up' })
-    expect(advice.last).toEqual({ day: '2026-12-03', summary: '3 × 10 à 40 kg' })
+    expect(advice.last).toStrictEqual({ day: '2026-12-03', summary: '3 × 10 à 40 kg' })
     // The pain rule holds it
     expect(adviseLoad(input({ history: done, painful: true }))).toMatchObject({
       kg: 40,
@@ -103,7 +95,7 @@ describe('the next load', () => {
     })
   })
 
-  it('holds a set short or a hard one, steps down two reps short', () => {
+  test('holds a set short or a hard one, steps down two reps short', () => {
     const held = adviseLoad(
       input({
         history: [
@@ -154,7 +146,7 @@ describe('the next load', () => {
     ).toBeGreaterThanOrEqual(5)
   })
 
-  it('carries the load to new reps by the estimated 1RM and the cue’s reserve', () => {
+  test('carries the load to new reps by the estimated 1RM and the cue’s reserve', () => {
     // 10 × 40 kg: 1RM 53.3 kg; 6 reps + 2 in reserve → 53.3 / (1 + 8/30) = 42.1 → 40
     const advice = adviseLoad(
       input({
@@ -171,7 +163,7 @@ describe('the next load', () => {
     expect(advice).toMatchObject({ kg: 40, basis: 'convert' })
   })
 
-  it('follows the heaviest sets, and the user’s own step for the machine', () => {
+  test('follows the heaviest sets, and the user’s own step for the machine', () => {
     const done = [
       session('d', [
         [12, 30],
@@ -185,7 +177,7 @@ describe('the next load', () => {
     })
   })
 
-  it('adds reps or seconds to an easy body-weight exercise', () => {
+  test('adds reps or seconds to an easy body-weight exercise', () => {
     const easy = adviseLoad(
       input({
         equipment: 'bodyweight',
@@ -223,7 +215,7 @@ describe('the next load', () => {
     ).toMatchObject({ basis: 'bodyweight', why: 'Au poids du corps.' })
   })
 
-  it('moves the next set’s load with how the last one went', () => {
+  test('moves the next set’s load with how the last one went', () => {
     expect(nextSetKg(40, { reps: 10, effort: 'easy' }, 10, 5)).toBe(45)
     expect(nextSetKg(40, { reps: 10, effort: 'right' }, 10, 5)).toBe(40)
     expect(nextSetKg(40, { reps: 9, effort: 'hard' }, 10, 5)).toBe(35)
@@ -231,7 +223,7 @@ describe('the next load', () => {
     expect(nextSetKg(40, { reps: 8, effort: null }, 10, null)).toBe(40)
   })
 
-  it('says a session’s sets in words, a pair of sides once', () => {
+  test('says a session’s sets in words, a pair of sides once', () => {
     expect(
       setsSummary(
         [

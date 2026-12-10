@@ -1,12 +1,17 @@
-import { expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { expect, it as test } from '@effect/vitest'
+import { DateTime, Effect, Option, Schema, Array as Arr } from 'effect'
 import { describe } from 'vitest'
 
 import { fakeGarmin, inHours, json, jwt } from '../../test/garmin.ts'
+import { over } from '../../test/over.ts'
 
 import { expiresSoon, login, refresh, verifyMfa } from './sso.ts'
 
 const access = jwt({ exp: inHours(20), client_id: 'GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4' })
+
+// A request's JSON body, null when it is not JSON
+const sent = (body: string) =>
+  Option.getOrNull(Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(body))
 
 // diauth: the first client id refused, the second accepted
 const diauth = (body: string) => {
@@ -18,11 +23,11 @@ const diauth = (body: string) => {
 }
 
 describe('Garmin SSO', () => {
-  it.effect('logs in with the MFA code, the SSO cookies kept between the two steps', () =>
+  test.effect('logs in with the MFA code, the SSO cookies kept between the two steps', () =>
     Effect.gen(function* () {
       const garmin = fakeGarmin(({ url, body, headers }) => {
         if (url.pathname === '/mobile/api/login') {
-          expect(JSON.parse(body)).toMatchObject({ username: 'v@example.com', password: 'secret' })
+          expect(sent(body)).toMatchObject({ username: 'v@example.com', password: 'secret' })
           expect(url.searchParams.get('clientId')).toBe('GCM_IOS_DARK')
           return json(
             {
@@ -34,7 +39,7 @@ describe('Garmin SSO', () => {
         }
         if (url.pathname === '/mobile/api/mfa/verifyCode') {
           expect(headers['cookie']).toContain('SESSION=sso-cookie')
-          expect(JSON.parse(body)).toMatchObject({
+          expect(sent(body)).toMatchObject({
             mfaMethod: 'email',
             mfaVerificationCode: '123456',
           })
@@ -48,10 +53,12 @@ describe('Garmin SSO', () => {
         }
         return new Response('unexpected', { status: 500 })
       })
-      const step = yield* login('v@example.com', 'secret').pipe(Effect.provide(garmin.layer))
-      if (step._tag !== 'NeedsMfa') throw new Error('expected the MFA step')
-      const tokens = yield* verifyMfa(step.mfa, ' 123456 ').pipe(Effect.provide(garmin.layer))
-      expect(tokens).toEqual({
+      const step = yield* login('v@example.com', 'secret').pipe(over(garmin.layer))
+      if (step._tag !== 'NeedsMfa') {
+        throw new Error('expected the MFA step')
+      }
+      const tokens = yield* verifyMfa(step.mfa, ' 123456 ').pipe(over(garmin.layer))
+      expect(tokens).toStrictEqual({
         di_token: access,
         di_refresh_token: 'refresh-1',
         di_client_id: 'GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4',
@@ -59,25 +66,26 @@ describe('Garmin SSO', () => {
     })
   )
 
-  it.effect('stops at a wrong password, without trying the portal', () =>
+  test.effect('stops at a wrong password, without trying the portal', () =>
     Effect.gen(function* () {
       const garmin = fakeGarmin(() =>
         json({ responseStatus: { type: 'INVALID_USERNAME_PASSWORD' } }, { status: 401 })
       )
-      const error = yield* login('v@example.com', 'wrong').pipe(
-        Effect.flip,
-        Effect.provide(garmin.layer)
-      )
+      const error = yield* login('v@example.com', 'wrong').pipe(Effect.flip, over(garmin.layer))
       expect(error._tag).toBe('LoginRefused')
       expect(garmin.log).toHaveLength(1)
     })
   )
 
-  it.effect("falls back to the portal's flow when the mobile one is rate limited", () =>
+  test.effect("falls back to the portal's flow when the mobile one is rate limited", () =>
     Effect.gen(function* () {
       const garmin = fakeGarmin(({ url, body }) => {
-        if (url.pathname === '/mobile/api/login') return json({}, { status: 429 })
-        if (url.pathname === '/portal/sso/en-US/sign-in') return new Response('<html></html>')
+        if (url.pathname === '/mobile/api/login') {
+          return json({}, { status: 429 })
+        }
+        if (url.pathname === '/portal/sso/en-US/sign-in') {
+          return new Response('<html></html>')
+        }
         if (url.pathname === '/portal/api/login') {
           return json({ responseStatus: { type: 'SUCCESSFUL' }, serviceTicketId: 'ST-2' })
         }
@@ -90,10 +98,10 @@ describe('Garmin SSO', () => {
         return new Response('unexpected', { status: 500 })
       })
       const step = yield* login('v@example.com', 'secret', { portalDelay: 0 }).pipe(
-        Effect.provide(garmin.layer)
+        over(garmin.layer)
       )
       expect(step._tag).toBe('LoggedIn')
-      expect(garmin.log.map((r) => r.url.pathname)).toEqual([
+      expect(Arr.map(garmin.log, (r) => r.url.pathname)).toStrictEqual([
         '/mobile/api/login',
         '/portal/sso/en-US/sign-in',
         '/portal/api/login',
@@ -103,7 +111,7 @@ describe('Garmin SSO', () => {
     })
   )
 
-  it.effect('refreshes the access token, and says logged out once Garmin refuses', () =>
+  test.effect('refreshes the access token, and says logged out once Garmin refuses', () =>
     Effect.gen(function* () {
       const tokens = { di_token: access, di_refresh_token: 'refresh-1', di_client_id: 'client' }
       const fresh = jwt({ exp: inHours(24), client_id: 'client' })
@@ -113,25 +121,27 @@ describe('Garmin SSO', () => {
         expect(form.get('refresh_token')).toBe('refresh-1')
         return json({ access_token: fresh })
       })
-      expect(yield* refresh(tokens).pipe(Effect.provide(ok.layer))).toEqual({
+      expect(yield* refresh(tokens).pipe(over(ok.layer))).toStrictEqual({
         di_token: fresh,
         di_refresh_token: 'refresh-1',
         di_client_id: 'client',
       })
       const refused = fakeGarmin(() => json({ error: 'invalid_grant' }, { status: 400 }))
-      const error = yield* refresh(tokens).pipe(Effect.flip, Effect.provide(refused.layer))
+      const error = yield* refresh(tokens).pipe(Effect.flip, over(refused.layer))
       expect(error._tag).toBe('NotLoggedIn')
     })
   )
 
-  it('refreshes 15 minutes before the expiry', () => {
-    const now = new Date()
-    const at = (minutes: number) => ({
-      di_token: jwt({ exp: Math.floor(now.getTime() / 1000) + minutes * 60 }),
-      di_refresh_token: null,
-      di_client_id: 'client',
+  test.effect('refreshes 15 minutes before the expiry', () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now
+      const at = (minutes: number) => ({
+        di_token: jwt({ exp: DateTime.toEpochSeconds(now) + minutes * 60 }),
+        di_refresh_token: null,
+        di_client_id: 'client',
+      })
+      expect(expiresSoon(at(10), now)).toBe(true)
+      expect(expiresSoon(at(20), now)).toBe(false)
     })
-    expect(expiresSoon(at(10), now)).toBe(true)
-    expect(expiresSoon(at(20), now)).toBe(false)
-  })
+  )
 })

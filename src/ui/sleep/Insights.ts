@@ -1,3 +1,4 @@
+import { Array as Arr, pipe } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { INSIGHT_MIN_DAYS, MIN_NIGHTS, TAG_BEFORE_DAYS } from '../../api/periods.ts'
@@ -15,9 +16,9 @@ import type {
   Tags,
 } from '../../sleep-insights.ts'
 import type { SleepView } from '../../stats.ts'
-import { StackedColumns } from '../charts/StackedColumns.ts'
+import { StackedColumns } from '../charts/stacked-columns.ts'
 
-import { MealCard } from './MealCard.ts'
+import { MealCard } from './meal-card.ts'
 
 // What the nights say, the optional part of the sleep page: the window, tonight, the meal card,
 // recovery by bedtime and by duration, regularity, the nights by the gap from dinner to sleep, the
@@ -63,7 +64,7 @@ const BucketTable = <M>(
             )
           ),
           h.tbody(
-            options.rows.map((row) =>
+            Arr.map(options.rows, (row) =>
               h.tr
                 .key(row.label)
                 .children(
@@ -89,7 +90,9 @@ const BucketTable = <M>(
 
 // The window, big, and why
 const WindowCard = <M>(h: Html.H<M>, plan: Plan) => {
-  if (plan.kind === 'too-few') return h.p.class('note muted').children(plan.reason)
+  if (plan.kind === 'too-few') {
+    return h.p.class('note muted').children(plan.reason)
+  }
   const { window } = plan
   return [
     h.div.class('label').children('Fenêtre conseillée'),
@@ -109,7 +112,9 @@ const signedHours = (seconds: number) => (seconds < 0 ? `−${hours(-seconds)}` 
 
 // Tonight's bedtime, the week's debt and the sleep aimed for
 const TonightFacts = <M>(h: Html.H<M>, plan: Plan) => {
-  if (plan.kind === 'too-few') return null
+  if (plan.kind === 'too-few') {
+    return null
+  }
   const { tonight, debt } = plan
   return [
     h.div
@@ -203,7 +208,7 @@ const RegularityTiles = <M>(h: Html.H<M>, regularity: Regularity) => {
                   )
                 ),
                 h.tbody(
-                  regularity.weekdays.map((row) =>
+                  Arr.map(regularity.weekdays, (row) =>
                     h.tr
                       .key(String(row.evening))
                       .children(
@@ -224,12 +229,14 @@ const TAG_LABEL = { supplements: 'compléments', alcohol: 'alcool' } as const
 
 // A tagged night's words: the supplements begun that day, then the note
 const taggedText = (tagged: TaggedNight) =>
-  [
-    tagged.started.length > 0 ? `début : ${tagged.started.join(', ')}` : null,
-    tagged.source === 'journal' ? tagged.text : null,
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
+  pipe(
+    [
+      tagged.started.length > 0 ? `début : ${Arr.join(tagged.started, ', ')}` : null,
+      tagged.source === 'journal' ? tagged.text : null,
+    ],
+    Arr.filter((part) => part !== null),
+    Arr.join(' · ')
+  )
 
 // The tagged notes and the supplements' first days beside their night, and the supplements' before
 // and after
@@ -242,39 +249,39 @@ const TaggedNights = <M>(h: Html.H<M>, tags: Tags) => {
           .children(
             "Aucune note de compléments ou d'alcool, aucun complément commencé : le journal (log_note) et les compléments (set_supplements) les mettent ici, chacun à côté de la nuit qui le suit."
           )
-      : h.div
-          .class('table-wrap')
-          .children(
-            h.table
-              .attr('aria-label', 'Nuits notées : journal et compléments')
-              .children(
-                h.thead(
-                  h.tr(
-                    h.th('Nuit du'),
-                    h.th('Note'),
-                    h.th.class('num').children('Score'),
-                    h.th.class('num').children('HRV'),
-                    h.th.class('num').children('FC repos')
-                  )
-                ),
-                h.tbody(
-                  tags.nights.map((tagged) =>
-                    h.tr
-                      .key(tagged.source === 'journal' ? tagged.time : tagged.day)
-                      .children(
-                        h.td(numericDay(tagged.night)),
-                        h.td(
-                          h.b(tagged.tags.map((tag) => TAG_LABEL[tag]).join(', ')),
-                          ` · ${taggedText(tagged)}`
-                        ),
-                        h.td.class('num').children(fmt(tagged.sleep_score)),
-                        h.td.class('num').children(fmt(tagged.hrv)),
-                        h.td.class('num').children(fmt(tagged.resting_hr))
+      : h.div.class('table-wrap').children(
+          h.table.attr('aria-label', 'Nuits notées : journal et compléments').children(
+            h.thead(
+              h.tr(
+                h.th('Nuit du'),
+                h.th('Note'),
+                h.th.class('num').children('Score'),
+                h.th.class('num').children('HRV'),
+                h.th.class('num').children('FC repos')
+              )
+            ),
+            h.tbody(
+              Arr.map(tags.nights, (tagged) =>
+                h.tr.key(tagged.source === 'journal' ? tagged.time : tagged.day).children(
+                  h.td(numericDay(tagged.night)),
+                  h.td(
+                    h.b(
+                      pipe(
+                        tagged.tags,
+                        Arr.map((tag) => TAG_LABEL[tag]),
+                        Arr.join(', ')
                       )
-                  )
+                    ),
+                    ` · ${taggedText(tagged)}`
+                  ),
+                  h.td.class('num').children(fmt(tagged.sleep_score)),
+                  h.td.class('num').children(fmt(tagged.hrv)),
+                  h.td.class('num').children(fmt(tagged.resting_hr))
                 )
               )
-          ),
+            )
+          )
+        ),
     since !== null &&
       (since.kind === 'too-few'
         ? h.p
@@ -299,21 +306,21 @@ const TaggedNights = <M>(h: Html.H<M>, tags: Tags) => {
                   )
                 ),
                 h.tbody(
-                  (
+                  Arr.map(
                     [
                       [`${TAG_BEFORE_DAYS} jours avant`, since.before],
                       [`depuis le ${numericDay(since.first_night)}`, since.after],
-                    ] as const
-                  ).map(([label, side]) =>
-                    h.tr
-                      .key(label)
-                      .children(
-                        h.td(label),
-                        h.td.class('num').children(String(side.nights)),
-                        MeasuredCell(h, side.score),
-                        MeasuredCell(h, side.hrv),
-                        MeasuredCell(h, side.resting_hr)
-                      )
+                    ] as const,
+                    ([label, side]) =>
+                      h.tr
+                        .key(label)
+                        .children(
+                          h.td(label),
+                          h.td.class('num').children(String(side.nights)),
+                          MeasuredCell(h, side.score),
+                          MeasuredCell(h, side.hrv),
+                          MeasuredCell(h, side.resting_hr)
+                        )
                   )
                 )
               )
@@ -336,14 +343,23 @@ const DinnerGap = <M>(h: Html.H<M>, dinner: Dinner) =>
 
 // The chart's summary for its label: each measured bucket's score and n, and the buckets with too
 // few nights
-export const bedtimeSummary = (buckets: ReadonlyArray<BedtimeBucket>) => {
-  const measured = buckets.flatMap((bucket) =>
+const bedtimeSummary = (buckets: ReadonlyArray<BedtimeBucket>) => {
+  const measured = Arr.flatMap(buckets, (bucket) =>
     bucket.recovery.score.kind === 'measured'
       ? [`${bucket.label} ${fmt(bucket.recovery.score.mean, 1)} (${bucket.nights} nuits)`]
       : []
   )
-  const few = buckets.filter((b) => b.nights > 0 && b.recovery.score.kind === 'few')
-  return `Score de sommeil moyen selon l'heure d'endormissement : ${measured.join(', ') || `aucune tranche de ${MIN_NIGHTS} nuits`}${few.length === 0 ? '' : ` ; trop peu de nuits ${few.map((b) => b.label).join(', ')}`}`
+  const few = Arr.filter(buckets, (b) => b.nights > 0 && b.recovery.score.kind === 'few')
+  const scores = Arr.join(measured, ', ')
+  return `Score de sommeil moyen selon l'heure d'endormissement : ${scores === '' ? `aucune tranche de ${MIN_NIGHTS} nuits` : scores}${
+    few.length === 0
+      ? ''
+      : ` ; trop peu de nuits ${pipe(
+          few,
+          Arr.map((b) => b.label),
+          Arr.join(', ')
+        )}`
+  }`
 }
 
 // The sections, in the page's order; each keyed, as they come and go between the page's own
@@ -358,7 +374,7 @@ export const Insights = <M>(
   }
 ) => {
   const { insights, floored, today, meals } = options
-  const columns = insights.bedtime.flatMap((bucket) =>
+  const columns = Arr.flatMap(insights.bedtime, (bucket) =>
     bucket.recovery.score.kind === 'measured'
       ? [
           {

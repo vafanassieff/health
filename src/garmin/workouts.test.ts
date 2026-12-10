@@ -1,9 +1,11 @@
 import { expect, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Option, Schema, Array as Arr, String as Str, pipe } from 'effect'
 
 import { rows, sql, testLayer } from '../../test/fixtures.ts'
-import { fakeGarmin, inHours, json, jwt, type FakeRequest } from '../../test/garmin.ts'
+import { fakeGarmin, inHours, json, jwt } from '../../test/garmin.ts'
+import type { FakeRequest } from '../../test/garmin.ts'
 import { Garmin } from '../app.ts'
+import { addDays, monthEnd } from '../days.ts'
 
 import { GarminSession } from './session.ts'
 import type { WorkoutInput } from './workout-builder.ts'
@@ -20,6 +22,15 @@ const library = new Map<number, Record<string, unknown>>()
 let calendar: Array<Entry> = []
 let nextId = 9000
 
+// The bodies the app sends
+const Json = Schema.fromJsonString(Schema.Unknown)
+const decodeWorkout = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+)
+const decodeSchedule = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ date: Schema.String }))
+)
+
 const handle = ({ method, url, body }: FakeRequest): Response => {
   const path = url.pathname
   const workout = /^\/workout-service\/workout\/(\d+)$/u.exec(path)
@@ -27,27 +38,31 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
   const month = /^\/calendar-service\/year\/(\d{4})\/month\/(\d{1,2})$/u.exec(path)
   if (method === 'GET' && path === '/workout-service/workouts') {
     const start = Number(url.searchParams.get('start'))
-    return json([...library.values()].toReversed().slice(start, start + 100))
+    return json(pipe([...library.values()], Arr.reverse, Arr.drop(start), Arr.take(100)))
   }
   if (method === 'POST' && path === '/workout-service/workout') {
     nextId += 1
-    const created = { ...(JSON.parse(body) as Record<string, unknown>), workoutId: nextId }
+    const created = { ...Option.getOrThrow(decodeWorkout(body)), workoutId: nextId }
     library.set(nextId, created)
     return json(created)
   }
   if (workout !== null) {
     const id = Number(workout[1])
-    if (!library.has(id)) return json({ message: 'not found' }, { status: 404 })
-    if (method === 'GET') return json(library.get(id))
+    if (!library.has(id)) {
+      return json({ message: 'not found' }, { status: 404 })
+    }
+    if (method === 'GET') {
+      return json(library.get(id))
+    }
     if (method === 'DELETE') {
       library.delete(id)
-      calendar = calendar.filter((entry) => entry.workoutId !== id)
+      calendar = Arr.filter(calendar, (entry) => entry.workoutId !== id)
       return new Response(null, { status: 204 })
     }
   }
   if (schedule !== null && method === 'POST') {
     const id = Number(schedule[1])
-    const date = (JSON.parse(body) as { date: string }).date
+    const { date } = Option.getOrThrow(decodeSchedule(body))
     nextId += 1
     calendar.push({
       id: nextId,
@@ -58,25 +73,27 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
     return json({ workoutScheduleId: nextId, calendarDate: date })
   }
   if (schedule !== null && method === 'DELETE') {
-    calendar = calendar.filter((entry) => entry.id !== Number(schedule[1]))
+    calendar = Arr.filter(calendar, (entry) => entry.id !== Number(schedule[1]))
     return new Response(null, { status: 204 })
   }
   if (month !== null && method === 'GET') {
     // Garmin answers the month's grid: the weeks around it too (here a week either side)
-    const [year, index] = [Number(month[1]), Number(month[2])]
-    const from = new Date(Date.UTC(year, index, 1 - 7)).toISOString().slice(0, 10)
-    const to = new Date(Date.UTC(year, index + 1, 7)).toISOString().slice(0, 10)
+    const first = `${month[1]}-${Str.padStart(String(Number(month[2]) + 1), 2, '0')}-01`
+    const from = addDays(first, -7)
+    const to = addDays(monthEnd(first), 7)
     return json({
-      calendarItems: calendar
-        .filter((entry) => entry.date >= from && entry.date <= to)
-        .map((entry) => ({ ...entry, itemType: 'workout', sportTypeKey: 'running' })),
+      calendarItems: pipe(
+        calendar,
+        Arr.filter((entry) => entry.date >= from && entry.date <= to),
+        Arr.map((entry) => ({ ...entry, itemType: 'workout', sportTypeKey: 'running' }))
+      ),
     })
   }
   return new Response(`unexpected ${method} ${path}`, { status: 500 })
 }
 
 const garmin = fakeGarmin(handle)
-const writes = () => garmin.log.filter((request) => request.method !== 'GET')
+const writes = () => Arr.filter(garmin.log, (request) => request.method !== 'GET')
 
 const TestLayer = testLayer(Garmin, garmin.layer)
 
@@ -106,11 +123,15 @@ const planned = () =>
     sql`SELECT id, day, name, workout_id, steps FROM planned_workouts ORDER BY day`
   )
 
+// The message an effect fails with
 const failure = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E>) =>
-  Effect.map(Effect.flip(effect), (error) => error.message)
+  Effect.match(effect, {
+    onFailure: (error) => error.message,
+    onSuccess: () => expect.unreachable('it should have failed'),
+  })
 
-layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
-  it.effect('builds and checks a workout in a dry run, sending nothing', () =>
+layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (test) => {
+  test.effect('builds and checks a workout in a dry run, sending nothing', () =>
     Effect.gen(function* () {
       yield* loggedIn
       const workouts = yield* GarminWorkouts
@@ -121,19 +142,18 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
         requests: Array<{ method: string; path: string; body: unknown }>
         steps: Array<string>
       }
-      expect(dry.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-        'POST /workout-service/workout',
-        'POST /workout-service/schedule/<workoutId>',
-      ])
+      expect(Arr.map(dry.requests, (request) => `${request.method} ${request.path}`)).toStrictEqual(
+        ['POST /workout-service/workout', 'POST /workout-service/schedule/<workoutId>']
+      )
       expect(dry.requests[0]?.body).toMatchObject({
         workoutName: "Test - wed 13/01 - Easy 30'",
         estimatedDurationInSecs: 1800,
       })
-      expect(dry.steps).toEqual([
+      expect(dry.steps).toStrictEqual([
         'warmup 5:00 HR 110-140',
         'interval 25:00 pace 6:10/km-6:40/km (Easy)',
       ])
-      expect(writes()).toEqual([])
+      expect(writes()).toStrictEqual([])
       // An invalid one says why, each problem by its step
       expect(
         yield* failure(
@@ -149,7 +169,7 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
     })
   )
 
-  it.effect('creates it, schedules it on each date, and reads the calendar back', () =>
+  test.effect('creates it, schedules it on each date, and reads the calendar back', () =>
     Effect.gen(function* () {
       const workouts = yield* GarminWorkouts
       const created = (yield* workouts.create(EASY, {
@@ -160,21 +180,33 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
         planned: Array<{ id: number; day: string; name: string; steps: string }>
       }
       // The upload, then each date in order: Garmin's payload as built
-      expect(writes().map((request) => `${request.method} ${request.url.pathname}`)).toEqual([
+      expect(
+        Arr.map(writes(), (request) => `${request.method} ${request.url.pathname}`)
+      ).toStrictEqual([
         'POST /workout-service/workout',
         `POST /workout-service/schedule/${created.workout_id}`,
         `POST /workout-service/schedule/${created.workout_id}`,
       ])
-      expect(JSON.parse(writes()[1]?.body ?? '')).toEqual({ date: '2027-01-13' })
-      expect(created.scheduled.map((entry) => entry.date)).toEqual(['2027-01-13', '2027-02-03'])
+      expect(yield* Schema.decodeEffect(Json)(writes()[1]?.body ?? '')).toStrictEqual({
+        date: '2027-01-13',
+      })
+      expect(Arr.map(created.scheduled, (entry) => entry.date)).toStrictEqual([
+        '2027-01-13',
+        '2027-02-03',
+      ])
       // The touched months fetched again (January is month 0), into planned_workouts
       expect(
-        garmin.log
-          .filter((request) => request.url.pathname.startsWith('/calendar-service/'))
-          .map((request) => request.url.pathname)
-      ).toEqual(['/calendar-service/year/2027/month/0', '/calendar-service/year/2027/month/1'])
-      expect(created.planned).toEqual(
-        created.scheduled.map((entry) => ({
+        pipe(
+          garmin.log,
+          Arr.filter((request) => Str.startsWith(request.url.pathname, '/calendar-service/')),
+          Arr.map((request) => request.url.pathname)
+        )
+      ).toStrictEqual([
+        '/calendar-service/year/2027/month/0',
+        '/calendar-service/year/2027/month/1',
+      ])
+      expect(created.planned).toStrictEqual(
+        Arr.map(created.scheduled, (entry) => ({
           id: entry.schedule_id,
           day: entry.date,
           workout_id: created.workout_id,
@@ -192,7 +224,7 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
     })
   )
 
-  it.effect('schedules a library workout on one more date', () =>
+  test.effect('schedules a library workout on one more date', () =>
     Effect.gen(function* () {
       const workouts = yield* GarminWorkouts
       const [workout] = yield* workouts.library({ name_contains: 'easy 30' })
@@ -201,7 +233,7 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
         workout_id: workout?.workout_id ?? 0,
         date: '2027-01-20',
       })) as { planned_that_day: Array<{ name: string }> }
-      expect(answer.planned_that_day.map((entry) => entry.name)).toEqual([EASY.name])
+      expect(Arr.map(answer.planned_that_day, (entry) => entry.name)).toStrictEqual([EASY.name])
       expect(yield* planned()).toHaveLength(3)
       expect(yield* failure(workouts.schedule({ workout_id: 1, date: '2027-01-20' }))).toBe(
         'No workout 1 in the library.'
@@ -209,7 +241,7 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
     })
   )
 
-  it.effect('unschedules one entry, named exactly', () =>
+  test.effect('unschedules one entry, named exactly', () =>
     Effect.gen(function* () {
       const workouts = yield* GarminWorkouts
       const [entry] = yield* planned()
@@ -242,11 +274,14 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
       yield* workouts.unschedule({ schedule_id: id, date: '2027-01-13', name: EASY.name })
       expect(writes().at(-1)).toMatchObject({ method: 'DELETE' })
       expect(writes().at(-1)?.url.pathname).toBe(`/workout-service/schedule/${id}`)
-      expect((yield* planned()).map((row) => row.day)).toEqual(['2027-01-20', '2027-02-03'])
+      expect(Arr.map(yield* planned(), (row) => row.day)).toStrictEqual([
+        '2027-01-20',
+        '2027-02-03',
+      ])
     })
   )
 
-  it.effect('deletes one workout, named exactly, with its calendar entries', () =>
+  test.effect('deletes one workout, named exactly, with its calendar entries', () =>
     Effect.gen(function* () {
       const workouts = yield* GarminWorkouts
       const [workout] = yield* workouts.library({})
@@ -267,13 +302,13 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
       }
       expect(writes().at(-1)?.url.pathname).toBe(`/workout-service/workout/${id}`)
       expect(done.calendar_entries_removed).toHaveLength(2)
-      expect(done.still_planned).toEqual([])
-      expect(yield* planned()).toEqual([])
-      expect(yield* workouts.library({})).toEqual([])
+      expect(done.still_planned).toStrictEqual([])
+      expect(yield* planned()).toStrictEqual([])
+      expect(yield* workouts.library({})).toStrictEqual([])
     })
   )
 
-  it.effect("forgets a deleted entry that a neighbouring month's grid still shows", () =>
+  test.effect("forgets a deleted entry that a neighbouring month's grid still shows", () =>
     Effect.gen(function* () {
       const workouts = yield* GarminWorkouts
       const sunday = (yield* workouts.create(EASY, { schedule: ['2027-03-28'] })) as {
@@ -290,8 +325,8 @@ layer(TestLayer, { excludeTestServices: true })('GarminWorkouts', (it) => {
       const done = (yield* workouts.remove({ workout_id: sunday.workout_id, name: EASY.name })) as {
         still_planned: Array<unknown>
       }
-      expect(done.still_planned).toEqual([])
-      expect((yield* planned()).map((row) => row.day)).toEqual(['2027-04-02'])
+      expect(done.still_planned).toStrictEqual([])
+      expect(Arr.map(yield* planned(), (row) => row.day)).toStrictEqual(['2027-04-02'])
     })
   )
 })

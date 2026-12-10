@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Array as Arr, Option, Order, Schema, String as Str, Struct, pipe } from 'effect'
 
 import { describeStep } from '../connect.ts'
 
@@ -58,13 +58,13 @@ const stepFields = {
   note: Schema.optionalKey(Schema.String.annotate({ description: 'Shown on the watch' })),
 }
 
-export const StepSchema = Schema.Struct(stepFields).annotate({
+const StepSchema = Schema.Struct(stepFields).annotate({
   description:
     'One step. It ends after exactly one of duration, distance_m, reps, or lap_button: true. One target at most: pace or hr.',
 })
 export type StepInput = typeof StepSchema.Type
 
-export const TopStepSchema = Schema.Struct({
+const TopStepSchema = Schema.Struct({
   ...stepFields,
   repeat: Schema.optionalKey(
     Schema.Int.annotate({ description: 'A repeat group: how many times its steps run' })
@@ -78,7 +78,7 @@ export const TopStepSchema = Schema.Struct({
 })
 export type TopStepInput = typeof TopStepSchema.Type
 
-export const Sport = Schema.Literals(['running', 'strength_training'])
+const Sport = Schema.Literals(['running', 'strength_training'])
 
 export const WorkoutSchema = Schema.Struct({
   name: Schema.String.annotate({
@@ -101,7 +101,13 @@ export const parseDuration = (input: number | string): number | undefined => {
   if (typeof input === 'number') {
     return Number.isFinite(input) && input > 0 && input <= 86_400 ? input : undefined
   }
-  const value = input.trim().toLowerCase().replaceAll('’', "'").replaceAll('”', '"')
+  const value = pipe(
+    input,
+    Str.trim,
+    Str.toLowerCase,
+    Str.replaceAll('’', "'"),
+    Str.replaceAll('”', '"')
+  )
   let match: RegExpExecArray | null
   let seconds: number | undefined
   if ((match = /^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?$/u.exec(value))) {
@@ -127,12 +133,14 @@ export const parsePace = (input: number | string, slowest = 1200): number | unde
     typeof input === 'number'
       ? input
       : (() => {
-          const value = input
-            .trim()
-            .toLowerCase()
-            .replaceAll('’', "'")
-            .replaceAll('”', '"')
-            .replace(/\s*(?:min)?\s*\/\s*km$/u, '')
+          const value = pipe(
+            input,
+            Str.trim,
+            Str.toLowerCase,
+            Str.replaceAll('’', "'"),
+            Str.replaceAll('”', '"'),
+            Str.replace(/\s*(?:min)?\s*\/\s*km$/u, '')
+          )
           const match = /^(\d{1,2})\s*(?:'|:)\s*([0-5]\d)\s*(?:"|'')?$/u.exec(value)
           return match === null ? undefined : Number(match[1]) * 60 + Number(match[2])
         })()
@@ -143,7 +151,7 @@ export const parsePace = (input: number | string, slowest = 1200): number | unde
 
 export const formatPace = (seconds: number) => {
   const whole = Math.round(seconds)
-  return `${Math.floor(whole / 60)}'${String(whole % 60).padStart(2, '0')}/km`
+  return `${Math.floor(whole / 60)}'${Str.padStart(String(whole % 60), 2, '0')}/km`
 }
 
 // --- Garmin's catalog of strength exercises
@@ -154,42 +162,62 @@ export interface Exercise {
   readonly exercise: string
 }
 
-export const EXERCISES: ReadonlyArray<Exercise> = catalog.exercises.map(
+export const EXERCISES: ReadonlyArray<Exercise> = Arr.map(
+  catalog.exercises,
   ([name = '', category = '', exercise = '']) => ({ name, category, exercise })
 )
 
-const byName = new Map(EXERCISES.map((entry) => [entry.name.toLowerCase(), entry]))
-const byKeys = new Map(EXERCISES.map((entry) => [`${entry.category}/${entry.exercise}`, entry]))
+const byName = new Map(Arr.map(EXERCISES, (entry) => [Str.toLowerCase(entry.name), entry]))
+const byKeys = new Map(
+  Arr.map(EXERCISES, (entry) => [`${entry.category}/${entry.exercise}`, entry])
+)
 
 // The exercises whose name or keys hold every word of `query`, case-insensitive, closest first
 export const findExercises = (query: string, limit = 25): ReadonlyArray<Exercise> => {
-  const words = query
-    .toLowerCase()
-    .split(/[\s_/-]+/u)
-    .filter((word) => word !== '')
-  if (words.length === 0) return []
-  const phrase = words.join(' ')
-  // The exact name first, then the names it starts, then the shortest
-  const rank = (entry: Exercise) => {
-    const name = entry.name.toLowerCase()
-    return (name === phrase ? 0 : name.startsWith(phrase) ? 1 : 2) * 1000 + name.length
+  const words = pipe(
+    query,
+    Str.toLowerCase,
+    Str.split(/[\s_/-]+/u),
+    Arr.filter((word) => word !== '')
+  )
+  if (words.length === 0) {
+    return []
   }
-  return EXERCISES.filter((entry) => {
-    const text = `${entry.name} ${entry.category} ${entry.exercise}`
-      .toLowerCase()
-      .replaceAll('_', ' ')
-    return words.every((word) => text.includes(word))
-  })
-    .toSorted((a, b) => rank(a) - rank(b))
-    .slice(0, limit)
+  const phrase = Arr.join(words, ' ')
+  // The exact name first, then the names it starts, then the shortest
+  const tier = (name: string) => {
+    if (name === phrase) {
+      return 0
+    }
+    return Str.startsWith(name, phrase) ? 1 : 2
+  }
+  const rank = (entry: Exercise) => {
+    const name = Str.toLowerCase(entry.name)
+    return tier(name) * 1000 + name.length
+  }
+  return pipe(
+    EXERCISES,
+    Arr.filter((entry) => {
+      const text = pipe(
+        `${entry.name} ${entry.category} ${entry.exercise}`,
+        Str.toLowerCase,
+        Str.replaceAll('_', ' ')
+      )
+      return Arr.every(words, (word) => Str.includes(text, word))
+    }),
+    Arr.sortWith(rank, Order.Number),
+    Arr.take(limit)
+  )
 }
 
 const exerciseOf = (step: StepInput): Exercise | string => {
   if (step.exercise !== undefined) {
-    const found = byName.get(step.exercise.trim().toLowerCase())
-    if (found !== undefined) return found
-    const close = findExercises(step.exercise, 5).map((entry) => `"${entry.name}"`)
-    return `unknown exercise "${step.exercise}"${close.length > 0 ? ` (close: ${close.join(', ')})` : ' (find_exercises lists them)'}`
+    const found = byName.get(pipe(step.exercise, Str.trim, Str.toLowerCase))
+    if (found !== undefined) {
+      return found
+    }
+    const close = Arr.map(findExercises(step.exercise, 5), (entry) => `"${entry.name}"`)
+    return `unknown exercise "${step.exercise}"${close.length > 0 ? ` (close: ${Arr.join(close, ', ')})` : ' (find_exercises lists them)'}`
   }
   if (step.category !== undefined && step.exercise_name !== undefined) {
     const found = byKeys.get(`${step.category}/${step.exercise_name}`)
@@ -230,7 +258,7 @@ const SPORTS = {
   strength_training: { sportTypeId: 5, sportTypeKey: 'strength_training', displayOrder: 5 },
 } as const
 
-export interface ExecutableStep {
+interface ExecutableStep {
   readonly type: 'ExecutableStepDTO'
   readonly stepOrder: number
   readonly stepType: (typeof STEP_TYPES)[keyof typeof STEP_TYPES]
@@ -246,7 +274,7 @@ export interface ExecutableStep {
   readonly exerciseName?: string
 }
 
-export interface RepeatGroup {
+interface RepeatGroup {
   readonly type: 'RepeatGroupDTO'
   readonly stepOrder: number
   readonly stepType: {
@@ -266,7 +294,7 @@ export interface RepeatGroup {
   readonly workoutSteps: ReadonlyArray<ExecutableStep>
 }
 
-export interface WorkoutPayload {
+interface WorkoutPayload {
   readonly workoutName: string
   readonly description?: string
   readonly sportType: (typeof SPORTS)[keyof typeof SPORTS]
@@ -296,6 +324,135 @@ const REP_SECONDS = 4
 // A distance step's pace when it has no pace target, for the estimated duration
 const DEFAULT_PACE = 360
 
+const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
+
+// An input as it was written, in a problem's message
+const quoted = (value: unknown) => Option.getOrElse(encodeJson(value), () => String(value))
+
+type Condition = keyof typeof CONDITIONS
+
+// What ends a step, its value in seconds, metres or repetitions (none for the lap button)
+const endOf = (
+  step: StepInput,
+  problems: Array<string>
+): { readonly condition: Condition; readonly value: number | null } => {
+  if (step.duration !== undefined) {
+    const parsed = parseDuration(step.duration)
+    if (parsed === undefined) {
+      problems.push(`duration ${quoted(step.duration)} unreadable`)
+    }
+    return { condition: 'time', value: parsed ?? null }
+  }
+  if (step.distance_m !== undefined) {
+    if (!(step.distance_m > 0 && step.distance_m <= 100_000)) {
+      problems.push('distance_m: 1 to 100000')
+    }
+    return { condition: 'distance', value: step.distance_m }
+  }
+  if (step.reps !== undefined) {
+    if (!(Number.isInteger(step.reps) && step.reps > 0 && step.reps <= 500)) {
+      problems.push('reps: a whole number from 1 to 500')
+    }
+    return { condition: 'reps', value: step.reps }
+  }
+  return { condition: 'lap.button', value: null }
+}
+
+type Target = Pick<ExecutableStep, 'targetType' | 'targetValueOne' | 'targetValueTwo'>
+
+// A step's target, and the pace (s/km) a pace target runs it at
+const targetOf = (
+  step: StepInput,
+  strength: boolean,
+  problems: Array<string>
+): { readonly target: Target; readonly paceSeconds: number | undefined } => {
+  const none = { target: { targetType: NO_TARGET }, paceSeconds: undefined }
+  if (step.pace !== undefined && step.hr !== undefined) {
+    problems.push('one target at most: pace or hr')
+  }
+  if (step.pace !== undefined) {
+    if (strength) {
+      problems.push('no pace target on a strength step')
+    }
+    const one = parsePace(step.pace.slow)
+    const two = parsePace(step.pace.fast)
+    if (one === undefined || two === undefined) {
+      problems.push(`pace ${quoted(step.pace)} unreadable (e.g. "6'05/km", or 365 s/km)`)
+      return none
+    }
+    // targetValueOne is the slower bound, in m/s
+    const slow = Math.max(one, two)
+    const fast = Math.min(one, two)
+    return {
+      target: {
+        targetType: PACE_TARGET,
+        targetValueOne: 1000 / slow,
+        targetValueTwo: 1000 / fast,
+      },
+      paceSeconds: (slow + fast) / 2,
+    }
+  }
+  if (step.hr === undefined) {
+    return none
+  }
+  const low = Math.min(step.hr.low, step.hr.high)
+  const high = Math.max(step.hr.low, step.hr.high)
+  if (Number.isInteger(low) && Number.isInteger(high) && low >= 40 && high <= 230 && low < high) {
+    return {
+      target: { targetType: HR_TARGET, targetValueOne: low, targetValueTwo: high },
+      paceSeconds: undefined,
+    }
+  }
+  problems.push('hr: whole bpm, low < high, between 40 and 230')
+  return none
+}
+
+// A strength step's exercise: none for a rest, nor in a run
+const exerciseFor = (
+  step: StepInput,
+  strength: boolean,
+  problems: Array<string>
+): Exercise | undefined => {
+  if (strength && step.kind !== 'rest') {
+    const found = exerciseOf(step)
+    if (typeof found === 'string') {
+      problems.push(found)
+      return undefined
+    }
+    return found
+  }
+  if (
+    step.exercise !== undefined ||
+    step.category !== undefined ||
+    step.exercise_name !== undefined
+  ) {
+    problems.push(strength ? 'a rest step has no exercise' : 'exercises are for strength workouts')
+  }
+  return undefined
+}
+
+// The seconds a step counts for in the estimated duration
+const estimated = (
+  condition: Condition,
+  value: number | null,
+  paceSeconds: number | undefined
+): number => {
+  switch (condition) {
+    case 'time': {
+      return value ?? 0
+    }
+    case 'distance': {
+      return ((value ?? 0) / 1000) * (paceSeconds ?? DEFAULT_PACE)
+    }
+    case 'reps': {
+      return (value ?? 0) * REP_SECONDS
+    }
+    case 'lap.button': {
+      return 0
+    }
+  }
+}
+
 // The workout's JSON for Garmin, or every problem in the input (each named by its step)
 export const buildWorkout = (input: WorkoutInput): Built => {
   const errors: Array<string> = []
@@ -303,8 +460,10 @@ export const buildWorkout = (input: WorkoutInput): Built => {
   let order = 0
   let seconds = 0
 
-  const name = input.name.trim()
-  if (name === '' || name.length > MAX_NAME) errors.push(`name: 1 to ${MAX_NAME} characters`)
+  const name = Str.trim(input.name)
+  if (name === '' || name.length > MAX_NAME) {
+    errors.push(`name: 1 to ${MAX_NAME} characters`)
+  }
   if ((input.description?.length ?? 0) > MAX_TEXT) {
     errors.push(`description: ${MAX_TEXT} characters at most`)
   }
@@ -319,122 +478,48 @@ export const buildWorkout = (input: WorkoutInput): Built => {
     times: number
   ): ExecutableStep | undefined => {
     const problems: Array<string> = []
-    const kind = step.kind ?? 'interval'
-    const ends = [
-      step.duration !== undefined,
-      step.distance_m !== undefined,
-      step.reps !== undefined,
-      step.lap_button === true,
-    ].filter(Boolean).length
+    const ends = Arr.filter(
+      [
+        step.duration !== undefined,
+        step.distance_m !== undefined,
+        step.reps !== undefined,
+        step.lap_button === true,
+      ],
+      Boolean
+    ).length
     if (ends !== 1) {
       problems.push('give exactly one of duration, distance_m, reps, lap_button: true')
     }
-    let condition: keyof typeof CONDITIONS = 'lap.button'
-    let value: number | null = null
-    if (step.duration !== undefined) {
-      const parsed = parseDuration(step.duration)
-      if (parsed === undefined)
-        problems.push(`duration ${JSON.stringify(step.duration)} unreadable`)
-      condition = 'time'
-      value = parsed ?? null
-    } else if (step.distance_m !== undefined) {
-      if (!(step.distance_m > 0 && step.distance_m <= 100_000)) {
-        problems.push('distance_m: 1 to 100000')
-      }
-      condition = 'distance'
-      value = step.distance_m
-    } else if (step.reps !== undefined) {
-      if (!(Number.isInteger(step.reps) && step.reps > 0 && step.reps <= 500)) {
-        problems.push('reps: a whole number from 1 to 500')
-      }
-      condition = 'reps'
-      value = step.reps
+    const { condition, value } = endOf(step, problems)
+    const { target, paceSeconds } = targetOf(step, strength, problems)
+    const exercise = exerciseFor(step, strength, problems)
+    if ((step.note?.length ?? 0) > MAX_TEXT) {
+      problems.push(`note: ${MAX_TEXT} characters at most`)
     }
-
-    let target: Pick<ExecutableStep, 'targetType' | 'targetValueOne' | 'targetValueTwo'> = {
-      targetType: NO_TARGET,
-    }
-    let paceSeconds: number | undefined
-    if (step.pace !== undefined && step.hr !== undefined)
-      problems.push('one target at most: pace or hr')
-    if (step.pace !== undefined) {
-      if (strength) problems.push('no pace target on a strength step')
-      const one = parsePace(step.pace.slow)
-      const two = parsePace(step.pace.fast)
-      if (one === undefined || two === undefined) {
-        problems.push(`pace ${JSON.stringify(step.pace)} unreadable (e.g. "6'05/km", or 365 s/km)`)
-      } else {
-        // targetValueOne is the slower bound, in m/s
-        const slow = Math.max(one, two)
-        const fast = Math.min(one, two)
-        target = {
-          targetType: PACE_TARGET,
-          targetValueOne: 1000 / slow,
-          targetValueTwo: 1000 / fast,
-        }
-        paceSeconds = (slow + fast) / 2
-      }
-    } else if (step.hr !== undefined) {
-      const low = Math.min(step.hr.low, step.hr.high)
-      const high = Math.max(step.hr.low, step.hr.high)
-      if (
-        Number.isInteger(low) &&
-        Number.isInteger(high) &&
-        low >= 40 &&
-        high <= 230 &&
-        low < high
-      ) {
-        target = { targetType: HR_TARGET, targetValueOne: low, targetValueTwo: high }
-      } else {
-        problems.push('hr: whole bpm, low < high, between 40 and 230')
-      }
-    }
-
-    let exercise: Exercise | undefined
-    const named =
-      step.exercise !== undefined || step.category !== undefined || step.exercise_name !== undefined
-    if (strength && kind !== 'rest') {
-      const found = exerciseOf(step)
-      if (typeof found === 'string') problems.push(found)
-      else exercise = found
-    } else if (named) {
-      problems.push(
-        strength ? 'a rest step has no exercise' : 'exercises are for strength workouts'
-      )
-    }
-    if ((step.note?.length ?? 0) > MAX_TEXT) problems.push(`note: ${MAX_TEXT} characters at most`)
 
     if (problems.length > 0) {
-      errors.push(...problems.map((problem) => `${where}: ${problem}`))
+      errors.push(...Arr.map(problems, (problem) => `${where}: ${problem}`))
       return undefined
     }
-    seconds +=
-      times *
-      (condition === 'time'
-        ? (value ?? 0)
-        : condition === 'distance'
-          ? ((value ?? 0) / 1000) * (paceSeconds ?? DEFAULT_PACE)
-          : condition === 'reps'
-            ? (value ?? 0) * REP_SECONDS
-            : 0)
+    seconds += times * estimated(condition, value, paceSeconds)
     order += 1
     return {
       type: 'ExecutableStepDTO',
       stepOrder: order,
-      stepType: STEP_TYPES[kind],
+      stepType: STEP_TYPES[step.kind ?? 'interval'],
       endCondition: { ...CONDITIONS[condition], displayable: true },
       endConditionValue: value,
       ...target,
-      ...(step.note === undefined || step.note.trim() === ''
+      ...(step.note === undefined || Str.trim(step.note) === ''
         ? {}
-        : { description: step.note.trim() }),
+        : { description: Str.trim(step.note) }),
       ...(exercise === undefined
         ? {}
         : { category: exercise.category, exerciseName: exercise.exercise }),
     }
   }
 
-  const steps = input.steps.flatMap((step, index): Array<ExecutableStep | RepeatGroup> => {
+  const steps = Arr.flatMap(input.steps, (step, index): Array<ExecutableStep | RepeatGroup> => {
     const where = `steps[${index}]`
     if (step.repeat === undefined && step.steps === undefined) {
       const built = executable(step, where, 1)
@@ -442,7 +527,7 @@ export const buildWorkout = (input: WorkoutInput): Built => {
     }
     const times = step.repeat ?? 0
     const inner = step.steps ?? []
-    const own = Object.keys(step).filter((key) => key !== 'repeat' && key !== 'steps')
+    const own = Arr.filter(Struct.keys(step), (key) => key !== 'repeat' && key !== 'steps')
     if (!(Number.isInteger(times) && times >= 1 && times <= MAX_REPEAT)) {
       errors.push(`${where}: repeat: a whole number from 1 to ${MAX_REPEAT}, with steps`)
       return []
@@ -452,12 +537,12 @@ export const buildWorkout = (input: WorkoutInput): Built => {
       return []
     }
     if (own.length > 0) {
-      errors.push(`${where}: a repeat group has only repeat and steps (not ${own.join(', ')})`)
+      errors.push(`${where}: a repeat group has only repeat and steps (not ${Arr.join(own, ', ')})`)
       return []
     }
     order += 1
     const groupOrder = order
-    const children = inner.flatMap((child, at) => {
+    const children = Arr.flatMap(inner, (child, at) => {
       const built = executable(child, `${where}.steps[${at}]`, times)
       return built === undefined ? [] : [built]
     })
@@ -486,10 +571,12 @@ export const buildWorkout = (input: WorkoutInput): Built => {
   ) {
     errors.push('estimated_minutes: 1 to 1440')
   }
-  if (errors.length > 0) return { ok: false, errors }
+  if (errors.length > 0) {
+    return { ok: false, errors }
+  }
 
   const sport = SPORTS[input.sport]
-  const description = input.description?.trim()
+  const description = input.description === undefined ? undefined : Str.trim(input.description)
   const payload: WorkoutPayload = {
     workoutName: name,
     ...(description === undefined || description === '' ? {} : { description }),
@@ -499,5 +586,5 @@ export const buildWorkout = (input: WorkoutInput): Built => {
     ),
     workoutSegments: [{ segmentOrder: 1, sportType: sport, workoutSteps: steps }],
   }
-  return { ok: true, payload, steps: steps.map((step) => describeStep(step)) }
+  return { ok: true, payload, steps: Arr.map(steps, (step) => describeStep(step)) }
 }

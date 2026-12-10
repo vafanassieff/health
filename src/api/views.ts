@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, Array as Arr, Number as Num } from 'effect'
 
 import { Anatomy, readableCatalog } from '../anatomy/anatomy.ts'
 import { Caffeine } from '../caffeine/caffeine.ts'
@@ -6,8 +6,9 @@ import { explain, GarminLogin } from '../garmin/login.ts'
 import { GarminSync } from '../garmin/sync.ts'
 import { bodyHistory } from '../journal/history.ts'
 import { Nutrition } from '../nutrition/nutrition.ts'
-import { type GrantView, OAuth } from '../oauth/oauth.ts'
-import { raceArea, runArea } from '../races/area.ts'
+import { OAuth } from '../oauth/oauth.ts'
+import type { GrantView } from '../oauth/oauth.ts'
+import { runArea } from '../races/area.ts'
 import { Areas } from '../races/areas.ts'
 import { totals } from '../races/course.ts'
 import { Races } from '../races/races.ts'
@@ -27,7 +28,9 @@ import type { NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
 // JSON data only.
 
 // sync_runs.warnings: the JSON array the sync wrote
-const decodeWarnings = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))
+const decodeWarnings = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))
+const warningsOf = (warnings: string | null) =>
+  warnings === null ? Effect.succeed([]) : Effect.orDie(decodeWarnings(warnings))
 
 export interface SyncRunView {
   readonly started_at: string
@@ -49,19 +52,20 @@ const garminView = Effect.gen(function* () {
     syncing: yield* sync.running,
     // The whole history asked and not fetched yet (see sync.ts)
     backfilling: yield* sync.backfilling,
-    runs: runs.map((run): SyncRunView => ({
-      started_at: run.started_at,
-      finished_at: run.finished_at,
-      ok: run.ok,
-      logged_out: run.logged_out,
-      account: run.account,
-      files_written: run.files_written,
-      warnings: run.warnings === null ? [] : decodeWarnings(run.warnings),
-      error: run.error,
-    })),
+    runs: yield* Effect.forEach(runs, (run) =>
+      Effect.map(warningsOf(run.warnings), (warnings): SyncRunView => ({
+        started_at: run.started_at,
+        finished_at: run.finished_at,
+        ok: run.ok,
+        logged_out: run.logged_out,
+        account: run.account,
+        files_written: run.files_written,
+        warnings,
+        error: run.error,
+      }))
+    ),
   }
 })
-export type GarminView = Effect.Success<typeof garminView>
 
 // The home page: the dashboard, the Garmin session and its syncs, today's caffeine
 export const dashboard = Effect.gen(function* () {
@@ -127,9 +131,13 @@ export type ActivitiesView = Effect.Success<ReturnType<typeof activities>>
 export const activity = (id: number) =>
   Effect.gen(function* () {
     const found = yield* Stats.use((stats) => stats.activity(id))
-    if (found === null) return null
+    if (found === null) {
+      return null
+    }
     const { bounds } = found
-    if (bounds === null) return { ...found, dem: null, ortho: null }
+    if (bounds === null) {
+      return { ...found, dem: null, ortho: null }
+    }
     const terrain = yield* Terrain
     return {
       ...found,
@@ -180,12 +188,13 @@ export const race = (slug: Slug) =>
         dem,
         ortho,
         bounds: boundsOf(course),
-        track: course.map(
+        track: Arr.map(
+          course,
           (p, i) =>
             [
-              Math.round(p.lon * 1e6) / 1e6,
-              Math.round(p.lat * 1e6) / 1e6,
-              Math.round(p.ele * 10) / 10,
+              Num.round(p.lon, 6),
+              Num.round(p.lat, 6),
+              Num.round(p.ele, 1),
               Math.round(p.d),
               times === null ? null : Math.round(times.t[i] ?? 0),
             ] as const
@@ -203,8 +212,8 @@ export type CaffeineView = Effect.Success<typeof caffeine>
 // named by the server and boxed from its own course or track, never from anything the page sends
 export type AreaTarget = { readonly race: Slug } | { readonly activity: number }
 
-const nameOf = (target: AreaTarget) =>
-  'race' in target ? raceArea(target.race) : runArea(target.activity)
+const nameOf = (areas: Areas['Service'], target: AreaTarget) =>
+  'race' in target ? areas.raceArea(target.race) : Effect.succeed(runArea(target.activity))
 
 // The box of the course or the track; none without one
 const boxOf = (target: AreaTarget) =>
@@ -219,15 +228,20 @@ const boxOf = (target: AreaTarget) =>
       )
 
 // How the area's download goes: none before one since the server started
-export const area = (target: AreaTarget) => Areas.use((areas) => areas.progress(nameOf(target)))
+export const area = (target: AreaTarget) =>
+  Areas.use((areas) => Effect.flatMap(nameOf(areas, target), (name) => areas.progress(name)))
 
 // The area downloaded, in the background (only what no local area holds yet): its progress,
 // none for a race or an activity without a course or a route
 export const buildArea = (target: AreaTarget) =>
   Effect.gen(function* () {
     const bbox = yield* boxOf(target)
-    if (bbox === null) return null
-    return yield* Areas.use((areas) => areas.build(nameOf(target), bbox))
+    if (bbox === null) {
+      return null
+    }
+    return yield* Areas.use((areas) =>
+      Effect.flatMap(nameOf(areas, target), (name) => areas.build(name, bbox))
+    )
   })
 export type AreaView = Effect.Success<ReturnType<typeof buildArea>>
 

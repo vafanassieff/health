@@ -1,4 +1,4 @@
-import { Effect, Option } from 'effect'
+import { Effect, Option, Array as Arr, String as Str } from 'effect'
 import { HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http'
 import { RpcClient, RpcTest } from 'effect/rpc'
 import { Router } from 'effect/ui'
@@ -6,11 +6,11 @@ import { HtmlServer } from 'effect/ui/html'
 
 import { WebRpcs } from '../api/rpcs.ts'
 import { Settings } from '../settings.ts'
-import { App } from '../ui/App.ts'
+import { App } from '../ui/app.ts'
 import { AppRoute, FEATURE_OF } from '../ui/routes.ts'
 import { Api } from '../ui/rpc.ts'
 
-import { Assets, CLIENT_DIR } from './assets.ts'
+import { Assets, clientDir } from './assets.ts'
 
 // The pages, rendered on the server with their data and brought alive in the browser by
 // ui/client.ts; and, for any other GET, the build's static files (the scripts, the themes, the
@@ -18,18 +18,21 @@ import { Assets, CLIENT_DIR } from './assets.ts'
 
 // Every page of the app: no indexing, a phone's home-screen app (no service worker: health data
 // is never cached offline)
-const HEAD = [
-  '<meta charset="utf-8">',
-  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-  '<meta name="robots" content="noindex">',
-  '<meta name="mobile-web-app-capable" content="yes">',
-  '<meta name="apple-mobile-web-app-capable" content="yes">',
-  '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
-  '<meta name="apple-mobile-web-app-title" content="Health">',
-  '<link rel="manifest" href="/manifest.webmanifest">',
-  '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
-  '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
-].join('')
+const HEAD = Arr.join(
+  [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    '<meta name="robots" content="noindex">',
+    '<meta name="mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
+    '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
+    '<meta name="apple-mobile-web-app-title" content="Health">',
+    '<link rel="manifest" href="/manifest.webmanifest">',
+    '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  ],
+  ''
+)
 
 // The page's own head (title, theme) and markup come escaped from the render; its state is every
 // query the render settled, for the browser to start from
@@ -45,7 +48,7 @@ export const layer = HttpRouter.use(
     const assets = yield* Assets
     // The pages' calls answered in process: same handlers as /rpc, no HTTP
     const api = yield* RpcTest.makeClient(WebRpcs)
-    const files = yield* HttpStaticServer.make({ root: CLIENT_DIR, index: undefined }).pipe(
+    const files = yield* HttpStaticServer.make({ root: yield* clientDir, index: undefined }).pipe(
       Effect.option
     )
     // One deadline for the page's data; what misses it loads in the browser
@@ -53,7 +56,9 @@ export const layer = HttpRouter.use(
 
     yield* router.add('GET', '*', (request) => {
       const resolved = AppRoute.resolve(request.url)
-      if (Option.isNone(resolved)) return Effect.succeed(html('Not found', 404))
+      if (Option.isNone(resolved)) {
+        return Effect.succeed(html('Not found', 404))
+      }
       const { invalid, notFound, redirected, route } = resolved.value
       if (notFound && Option.isSome(files)) {
         // Not a page: a file of the build, cached for a year when its name carries its hash
@@ -62,7 +67,7 @@ export const layer = HttpRouter.use(
             HttpServerResponse.setHeader(
               response,
               'cache-control',
-              request.url.startsWith('/assets/')
+              Str.startsWith(request.url, '/assets/')
                 ? 'public, max-age=31536000, immutable'
                 : 'no-cache'
             )
@@ -78,12 +83,15 @@ export const layer = HttpRouter.use(
         )
       }
       const feature = FEATURE_OF[route._tag]
-      if (feature === undefined) return page(notFound ? 404 : 200)
+      if (feature === undefined) {
+        return page(notFound ? 404 : 200)
+      }
       // A page of a part that is off does not exist
       return Effect.flatMap(settings.enabled(feature), (on) => page(on ? 200 : 404))
 
       function page(status: number) {
         return render.pipe(
+          // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the render's entry point: a router a request
           Effect.provide(Router.static({ routes: AppRoute, url: request.url })),
           Effect.provideService(Api, api),
           // The site's name, for the calls that print its address (the MCP's URL)

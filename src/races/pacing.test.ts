@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, Option } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { profileOf, segmentCourse } from './course.ts'
 import { bestEffort, distanceAt, fuelling, gelEvery, riegel, timeAt, timeline } from './pacing.ts'
 
 const profile = (d: Array<number>, ele: Array<number>) => {
   const made = profileOf(d, ele)
-  if (made === null) throw new Error('no profile')
+  if (made === null) {
+    throw new Error('no profile')
+  }
   return made
 }
 
@@ -14,12 +17,12 @@ const hilly = profile([0, 10_000, 13_000, 16_000], [100, 100, 400, 100])
 const reference = { moving_s: 3000, equivalent_m: 10_000 }
 
 describe('the pacing', () => {
-  it('carries a time to another distance with Riegel', () => {
+  test('carries a time to another distance with Riegel', () => {
     expect(riegel(3000, 10_000, 10_000)).toBe(3000)
     expect(riegel(3000, 10_000, 21_097.5)).toBeCloseTo(3000 * 2.10975 ** 1.06, 6)
   })
 
-  it('predicts from the run that carries best', () => {
+  test('predicts from the run that carries best', () => {
     const runs = [
       { id: 1, moving_s: 3000, equivalent_m: 10_000 },
       { id: 2, moving_s: 1200, equivalent_m: 4000 },
@@ -30,11 +33,11 @@ describe('the pacing', () => {
     expect(bestEffort([])).toBeNull()
   })
 
-  it("splits the model's time by effort, monotonic to its total", () => {
+  test("splits the model's time by effort, monotonic to its total", () => {
     const segments = segmentCourse(hilly)
     const line = timeline(hilly, segments, reference, new Map())
     const total = line.t.at(-1) ?? 0
-    expect(line.t.every((t, i) => i === 0 || t > (line.t[i - 1] ?? 0))).toBe(true)
+    expect(Arr.every(line.t, (t, i) => i === 0 || t > (line.t[i - 1] ?? 0))).toBe(true)
     expect(line.t[0]).toBe(0)
     expect(total).toBeGreaterThan(riegel(3000, 10_000, 16_000))
     // Uphill slower than flat, by the GAP factor
@@ -43,17 +46,19 @@ describe('the pacing', () => {
     expect(climbPace / flatPace).toBeGreaterThan(1.4)
   })
 
-  it("gives a planned pace's time to its segment", () => {
+  test("gives a planned pace's time to its segment", () => {
     const segments = segmentCourse(hilly)
-    const climb = segments.find((s) => s.kind === 'climb')
-    if (climb === undefined) throw new Error('no climb')
+    const climb = Option.getOrUndefined(Arr.findFirst(segments, (s) => s.kind === 'climb'))
+    if (climb === undefined) {
+      throw new Error('no climb')
+    }
     const line = timeline(hilly, segments, reference, new Map([[climb.index, 600]]))
     const spent = timeAt(line, climb.to_km * 1000) - timeAt(line, climb.from_km * 1000)
     expect(spent).toBeCloseTo(600 * climb.km, 6)
     expect(distanceAt(line, timeAt(line, 12_345))).toBeCloseTo(12_345, 6)
   })
 
-  it('places a gel every 25 minutes at 60 g/h, and water by the hour', () => {
+  test('places a gel every 25 minutes at 60 g/h, and water by the hour', () => {
     const segments = segmentCourse(hilly)
     const line = timeline(hilly, segments, reference, new Map())
     const total = line.t.at(-1) ?? 0
@@ -62,17 +67,19 @@ describe('the pacing', () => {
       gel_carbs_g: 25,
       water_ml_per_h: 500,
     })
-    expect(plan.gels.map((gel) => gel.at_s)).toEqual(
+    expect(Arr.map(plan.gels, (gel) => gel.at_s)).toStrictEqual(
       Array.from({ length: Math.ceil(total / 1500) - 1 }, (_, k) => (k + 1) * 1500)
     )
-    expect(plan.gels.every((gel, i) => i === 0 || gel.km > (plan.gels[i - 1]?.km ?? 0))).toBe(true)
-    expect(plan.per_segment.reduce((sum, s) => sum + s.gels, 0)).toBe(plan.gels.length)
-    expect(plan.per_segment.reduce((sum, s) => sum + s.water_ml, 0)).toBeCloseTo(
+    expect(Arr.every(plan.gels, (gel, i) => i === 0 || gel.km > (plan.gels[i - 1]?.km ?? 0))).toBe(
+      true
+    )
+    expect(Arr.reduce(plan.per_segment, 0, (sum, s) => sum + s.gels)).toBe(plan.gels.length)
+    expect(Arr.reduce(plan.per_segment, 0, (sum, s) => sum + s.water_ml)).toBeCloseTo(
       (500 * total) / 3600,
       6
     )
     const none = { carbs_g_per_h: 0, gel_carbs_g: 25, water_ml_per_h: 0 }
-    expect(fuelling(line, segments, none).gels).toEqual([])
+    expect(fuelling(line, segments, none).gels).toStrictEqual([])
     expect(gelEvery(none)).toBeNull()
     expect(gelEvery({ ...none, carbs_g_per_h: 60 })).toBe(1500)
   })

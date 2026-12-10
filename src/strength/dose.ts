@@ -1,4 +1,5 @@
 // A prescribed exercise's dose in words, without imports: the browser shows it too
+import { Array as Arr, pipe } from 'effect'
 
 // "3 × 10 par côté · tempo 3-0-3", "3 × 20 s par côté"
 export const doseLabel = (exercise: {
@@ -8,12 +9,14 @@ export const doseLabel = (exercise: {
   readonly per_side: boolean
   readonly tempo: string | null
 }) =>
-  [
-    `${exercise.sets} × ${exercise.reps ?? `${exercise.seconds ?? 0} s`}${exercise.per_side ? ' par côté' : ''}`,
-    exercise.tempo === null ? null : `tempo ${exercise.tempo}`,
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
+  pipe(
+    [
+      `${exercise.sets} × ${exercise.reps ?? `${exercise.seconds ?? 0} s`}${exercise.per_side ? ' par côté' : ''}`,
+      exercise.tempo === null ? null : `tempo ${exercise.tempo}`,
+    ],
+    Arr.filter((part) => part !== null),
+    Arr.join(' · ')
+  )
 
 // Where a session is best done, in a few words (see program.ts placeOf)
 export const PLACE_LABEL = {

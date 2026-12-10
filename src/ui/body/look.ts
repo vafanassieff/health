@@ -1,11 +1,7 @@
-import {
-  type BodyPoint,
-  type Catalog,
-  painLevel,
-  type ScenePalette,
-  structureOf,
-  type Tissue,
-} from '../../anatomy/catalog.ts'
+import { Array as Arr, Number as Num, Option, Record as Rec, String as Str } from 'effect'
+
+import { painLevel, structureOf } from '../../anatomy/catalog.ts'
+import type { BodyPoint, Catalog, ScenePalette, Tissue } from '../../anatomy/catalog.ts'
 
 // What the body map's scene decides without three.js: each structure's look, what a pointer's
 // hits mean, where the label goes.
@@ -19,7 +15,7 @@ export interface HoloLook {
 }
 
 // How much each tissue shows when nothing is pinned on it: bones the brightest core
-export const TISSUE_GLOW: Record<Tissue, number> = {
+const TISSUE_GLOW: Record<Tissue, number> = {
   bone: 0.6,
   muscle: 0.4,
   tendon: 0.55,
@@ -41,7 +37,7 @@ export interface LookState {
 
 // A record's own entry (never an inherited key like `constructor`)
 const own = <A>(record: Readonly<Record<string, A>> | undefined, id: string): A | undefined =>
-  record !== undefined && Object.hasOwn(record, id) ? record[id] : undefined
+  record !== undefined && Rec.has(record, id) ? record[id] : undefined
 
 // What is pointed at, hurts or is worked is filled too, to read as a volume among the contours
 export const lookOf = (id: string, state: LookState): HoloLook => {
@@ -69,7 +65,7 @@ export const lookOf = (id: string, state: LookState): HoloLook => {
 // One material per look
 export const lookKey = (look: HoloLook) => `${look.color}|${look.opacity}|${look.fill}`
 
-const round = (value: number) => Math.round(value * 1000) / 1000
+const round = (value: number) => Num.round(value, 3)
 
 // A hit point as a note stores it: millimetres
 export const pointOf = (point: {
@@ -89,7 +85,9 @@ export interface Hit {
 
 // The structure pointed at: the nearest one, a pin in front or not. `hits` nearest first.
 export const hoverOf = (hits: ReadonlyArray<Hit>): { id: string; point: BodyPoint } | null => {
-  const hit = hits.find((candidate) => !candidate.name.startsWith(PIN))
+  const hit = Option.getOrUndefined(
+    Arr.findFirst(hits, (candidate) => !Str.startsWith(candidate.name, PIN))
+  )
   return hit === undefined ? null : { id: hit.name, point: hit.point }
 }
 
@@ -108,12 +106,23 @@ export const clickOf = (
   pressed: ReadonlyArray<Hit>,
   moved: number
 ): Click | null => {
-  if (hits.length === 0) return moved <= 2 ? { tag: 'missed' } : null
-  const pin = hits.find(
-    (hit) => hit.name.startsWith(PIN) && pressed.some((candidate) => candidate.name === hit.name)
+  if (hits.length === 0) {
+    return moved <= 2 ? { tag: 'missed' } : null
+  }
+  const pin = Option.getOrUndefined(
+    Arr.findFirst(
+      hits,
+      (hit) =>
+        Str.startsWith(hit.name, PIN) &&
+        Arr.some(pressed, (candidate) => candidate.name === hit.name)
+    )
   )
-  if (pin !== undefined) return { tag: 'pin', time: pin.name.slice(PIN.length) }
-  if (hits.some((hit) => hit.name.startsWith(PIN))) return null
+  if (pin !== undefined) {
+    return { tag: 'pin', time: Str.slice(pin.name, PIN.length) }
+  }
+  if (Arr.some(hits, (hit) => Str.startsWith(hit.name, PIN))) {
+    return null
+  }
   const [nearest] = hits
   return nearest !== undefined && moved <= 4 && hoverOf(pressed) !== null
     ? { tag: 'pick', id: nearest.name, point: nearest.point }

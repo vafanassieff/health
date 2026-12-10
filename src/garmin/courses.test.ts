@@ -1,11 +1,9 @@
-import { symlinkSync, truncateSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-
 import { expect, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, FileSystem, Option, Path, Schema, Array as Arr } from 'effect'
 
 import { dataDir, put, testLayer } from '../../test/fixtures.ts'
-import { fakeGarmin, inHours, json, jwt, type FakeRequest } from '../../test/garmin.ts'
+import { fakeGarmin, inHours, json, jwt } from '../../test/garmin.ts'
+import type { FakeRequest } from '../../test/garmin.ts'
 import { Garmin } from '../app.ts'
 import { MAX_GPX_BYTES } from '../races/race.ts'
 
@@ -26,12 +24,18 @@ let anonymous = false
 let forgetting = false
 let nextId = 500
 
+// The bodies the app sends
+const Json = Schema.fromJsonString(Schema.Unknown)
+const Fields = Schema.Record(Schema.String, Schema.Unknown)
+const decodeCourse = Schema.decodeOption(Schema.fromJsonString(Fields))
+const decodeMessages = Schema.decodeOption(Schema.fromJsonString(Schema.Array(Fields)))
+
 const handle = ({ method, url, body }: FakeRequest): Response => {
   const path = url.pathname
   const course = /^\/course-service\/course\/(\d+)$/u.exec(path)
   if (method === 'GET' && path === '/web-gateway/course/owner/') {
     return json({
-      coursesForUser: [...courses.values()].map((saved) => ({
+      coursesForUser: Arr.map([...courses.values()], (saved) => ({
         courseId: saved['courseId'],
         courseName: saved['courseName'],
         activityType: { typeId: 1, typeKey: 'running' },
@@ -45,10 +49,12 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
     return json(devices)
   }
   if (method === 'POST' && path === '/course-service/course') {
-    if (anonymous) return json({})
+    if (anonymous) {
+      return json({})
+    }
     nextId += 1
     const saved = {
-      ...(JSON.parse(body) as Record<string, unknown>),
+      ...Option.getOrThrow(decodeCourse(body)),
       courseId: nextId,
       elevationSource: 3,
       createdDate: 1_790_000_000_000 + nextId,
@@ -58,8 +64,12 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
   }
   if (course !== null) {
     const saved = courses.get(Number(course[1]))
-    if (saved === undefined || forgetting) return json({ message: 'not found' }, { status: 404 })
-    if (method === 'GET') return json(saved)
+    if (saved === undefined || forgetting) {
+      return json({ message: 'not found' }, { status: 404 })
+    }
+    if (method === 'GET') {
+      return json(saved)
+    }
     if (method === 'DELETE') {
       courses.delete(Number(course[1]))
       return new Response(null, { status: 204 })
@@ -68,7 +78,7 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
   if (path === '/device-service/devicemessage/messages') {
     if (method === 'GET') {
       return json({
-        messages: queue.map((message, i) => ({
+        messages: Arr.map(queue, (message, i) => ({
           messageId: i + 1,
           messageType: message['messageType'],
           messageStatus: 'new',
@@ -77,7 +87,7 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
         })),
       })
     }
-    const [message] = JSON.parse(body) as Array<Record<string, unknown>>
+    const [message] = Option.getOrThrow(decodeMessages(body))
     if (message === undefined || message['deviceId'] === refusing) {
       return json({ message: 'refused' }, { status: 400 })
     }
@@ -88,7 +98,7 @@ const handle = ({ method, url, body }: FakeRequest): Response => {
 }
 
 const garmin = fakeGarmin(handle)
-const writes = () => garmin.log.filter((request) => request.method !== 'GET')
+const writes = () => Arr.filter(garmin.log, (request) => request.method !== 'GET')
 
 const TestLayer = testLayer(Garmin, garmin.layer)
 
@@ -113,11 +123,15 @@ const GPX = `<?xml version="1.0" encoding="UTF-8"?>
 
 const LOOP = { gpx: 'data/gpx/loop.gpx', name: 'Test loop 0.2 km', activity: 'running' } as const
 
+// The message an effect fails with
 const failure = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E>) =>
-  Effect.map(Effect.flip(effect), (error) => error.message)
+  Effect.match(effect, {
+    onFailure: (error) => error.message,
+    onSuccess: () => expect.unreachable('it should have failed'),
+  })
 
-layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
-  it.effect('builds the course and its device message in a dry run, sending nothing', () =>
+layer(TestLayer, { excludeTestServices: true })('GarminCourses', (test) => {
+  test.effect('builds the course and its device message in a dry run, sending nothing', () =>
     Effect.gen(function* () {
       yield* loggedIn
       yield* put('gpx/loop.gpx', GPX)
@@ -127,10 +141,9 @@ layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
         elevations: unknown
         devices: Array<number>
       }
-      expect(dry.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-        'POST /course-service/course',
-        'POST /device-service/devicemessage/messages',
-      ])
+      expect(Arr.map(dry.requests, (request) => `${request.method} ${request.path}`)).toStrictEqual(
+        ['POST /course-service/course', 'POST /device-service/devicemessage/messages']
+      )
       expect(dry.requests[0]?.body).toMatchObject({
         courseName: LOOP.name,
         rulePK: 2,
@@ -141,21 +154,23 @@ layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
         { deviceId: 3640, messageUrl: 'course-service/course/fit/<courseId>/3640?elevation=true' },
       ])
       // The scale takes no course
-      expect(dry.devices).toEqual([3640])
+      expect(dry.devices).toStrictEqual([3640])
       expect(dry.points).toBe(3)
-      expect(dry.elevations).toEqual({ from_gpx: 2, filled: 1 })
-      expect(writes()).toEqual([])
+      expect(dry.elevations).toStrictEqual({ from_gpx: 2, filled: 1 })
+      expect(writes()).toStrictEqual([])
     })
   )
 
-  it.effect('refuses a GPX out of data/, missing or broken, sending nothing', () =>
+  test.effect('refuses a GPX out of data/, missing or broken, sending nothing', () =>
     Effect.gen(function* () {
       const created = yield* GarminCourses
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const root = yield* dataDir
       // A file outside data/ (beside it, in the test's directory), reached through a symlink inside it
-      const outside = join(dirname(root), 'secret.gpx')
-      writeFileSync(outside, GPX)
-      symlinkSync(outside, join(root, 'gpx', 'link.gpx'))
+      const outside = path.join(path.dirname(root), 'secret.gpx')
+      yield* fs.writeFileString(outside, GPX)
+      yield* fs.symlink(outside, path.join(root, 'gpx', 'link.gpx'))
       yield* put(
         'gpx/broken.gpx',
         '<gpx><trk><trkseg><trkpt lat="91" lon="0"/></trkseg></trk></gpx>'
@@ -168,22 +183,24 @@ layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
       expect(yield* refused('no-such-race-2030')).toBe('No file data/races/no-such-race-2030.gpx.')
       // A sparse file one byte over the limit: refused before it is read
       yield* put('gpx/huge.gpx', '')
-      truncateSync(join(root, 'gpx', 'huge.gpx'), MAX_GPX_BYTES + 1)
+      yield* fs.truncate(path.join(root, 'gpx', 'huge.gpx'), MAX_GPX_BYTES + 1)
       expect(yield* refused('gpx/huge.gpx')).toBe('data/gpx/huge.gpx: over 20 MB, not a course.')
-      expect(writes()).toEqual([])
+      expect(writes()).toStrictEqual([])
     })
   )
 
-  it.effect('creates it private, sends it to the watch, and reads it back', () =>
+  test.effect('creates it private, sends it to the watch, and reads it back', () =>
     Effect.gen(function* () {
       const created = yield* GarminCourses
       const done = (yield* created.create(LOOP)) as Record<string, unknown> & { course_id: number }
       const id = done.course_id
-      expect(writes().map((request) => `${request.method} ${request.url.pathname}`)).toEqual([
+      expect(
+        Arr.map(writes(), (request) => `${request.method} ${request.url.pathname}`)
+      ).toStrictEqual([
         'POST /course-service/course',
         'POST /device-service/devicemessage/messages',
       ])
-      expect(JSON.parse(writes()[1]?.body ?? '')).toEqual([
+      expect(yield* Schema.decodeEffect(Json)(writes()[1]?.body ?? '')).toStrictEqual([
         {
           deviceId: 3640,
           messageUrl: `course-service/course/fit/${id}/3640?elevation=true`,
@@ -215,7 +232,7 @@ layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
     })
   )
 
-  it.effect('says what was done when a step after the save fails', () =>
+  test.effect('says what was done when a step after the save fails', () =>
     Effect.gen(function* () {
       const created = yield* GarminCourses
       // Garmin saves it but answers without its id
@@ -240,25 +257,27 @@ layer(TestLayer, { excludeTestServices: true })('GarminCourses', (it) => {
     })
   )
 
-  it.effect('deletes one course, named exactly', () =>
+  test.effect('deletes one course, named exactly', () =>
     Effect.gen(function* () {
       const created = yield* GarminCourses
-      const [course] = (yield* created.list).filter((listed) => listed.name === LOOP.name)
-      const id = course?.course_id ?? 0
+      const id = Arr.findFirst(yield* created.list, (listed) => listed.name === LOOP.name).pipe(
+        Option.map((course) => course.course_id),
+        Option.getOrElse(() => 0)
+      )
       const before = writes().length
       expect(yield* failure(created.remove({ course_id: id, name: 'Test' }))).toBe(
         `Course ${id} is "${LOOP.name}", not "Test": nothing deleted.`
       )
       expect(yield* failure(created.remove({ course_id: 1, name: LOOP.name }))).toBe('No course 1.')
       const dry = yield* created.remove({ course_id: id, name: LOOP.name, dry_run: true })
-      expect(dry).toEqual({
+      expect(dry).toStrictEqual({
         dry_run: true,
         delete: { course_id: id, name: LOOP.name },
         requests: [{ method: 'DELETE', path: `/course-service/course/${id}` }],
       })
       expect(writes()).toHaveLength(before)
 
-      expect(yield* created.remove({ course_id: id, name: LOOP.name })).toEqual({
+      expect(yield* created.remove({ course_id: id, name: LOOP.name })).toStrictEqual({
         deleted: { course_id: id, name: LOOP.name },
         still_listed: [],
       })

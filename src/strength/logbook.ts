@@ -1,6 +1,5 @@
-import { join } from 'node:path'
-
 import {
+  Array as Arr,
   Clock,
   Config,
   Context,
@@ -8,23 +7,19 @@ import {
   FileSystem,
   Layer,
   Option,
+  Path,
+  Record as Rec,
   Schema,
   Semaphore,
 } from 'effect'
 
-import { type Instant, instantOf } from '../caffeine/intake.ts'
+import { instantOf } from '../caffeine/intake.ts'
+import type { Instant } from '../caffeine/intake.ts'
 import { writeAtomic } from '../files.ts'
 import { Ingest } from '../ingest.ts'
 
-import {
-  logPath,
-  type Machine,
-  type Machines,
-  MACHINES_PATH,
-  MachinesJson,
-  type SessionLog,
-  SessionLogJson,
-} from './log.ts'
+import { logPath, MACHINES_PATH, MachinesJson, SessionLogJson } from './log.ts'
+import type { Machine, Machines, SessionLog } from './log.ts'
 
 // The logbook's writer (the session player of the Renfo page): a session done is written to its
 // own file in data/strength/log/, then ingested; one logged by mistake is deleted by its time, file
@@ -43,8 +38,12 @@ export class LogNotFound extends Schema.TaggedError<LogNotFound>()('LogNotFound'
 // A session started this long ahead of the server's clock is refused (a phone's clock drifts)
 const AHEAD_MS = 5 * 60 * 1000
 
-const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(SessionLogJson))
-const decodeMachines = Schema.decodeUnknownEffect(Schema.fromJsonString(MachinesJson))
+const LogFile = Schema.fromJsonString(SessionLogJson)
+const decodeFile = Schema.decodeUnknownOption(LogFile)
+const encodeFile = Schema.encodeEffect(LogFile)
+const MachinesFile = Schema.fromJsonString(MachinesJson, { space: 2 })
+const decodeMachines = Schema.decodeUnknownEffect(MachinesFile)
+const encodeMachines = Schema.encodeEffect(MachinesFile)
 
 export class Logbook extends Context.Service<
   Logbook,
@@ -66,18 +65,21 @@ export class Logbook extends Context.Service<
     Logbook,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const ingest = yield* Ingest
       const dataDir = yield* Config.String('DATA_DIR')
       const lock = yield* Semaphore.make(1)
-      const machinesFile = join(dataDir, MACHINES_PATH)
+      const machinesFile = path.join(dataDir, MACHINES_PATH)
 
-      const fileOf = (time: Instant) => join(dataDir, logPath(time))
+      const fileOf = (time: Instant) => path.join(dataDir, logPath(time))
 
       // The first instant from `at` whose file is free
       const freeTime = (at: number) =>
         Effect.gen(function* () {
           let ms = at
-          while (yield* fs.exists(fileOf(instantOf(ms)))) ms += 1
+          while (yield* fs.exists(fileOf(instantOf(ms)))) {
+            ms += 1
+          }
           return instantOf(ms)
         }).pipe(Effect.orDie)
 
@@ -103,7 +105,10 @@ export class Logbook extends Context.Service<
               time,
               finished: input.finished < time ? time : input.finished,
             }
-            yield* writeAtomic(fs, fileOf(time), JSON.stringify(saved)).pipe(Effect.orDie)
+            yield* encodeFile(saved).pipe(
+              Effect.flatMap((text) => writeAtomic(fs, fileOf(time), text)),
+              Effect.orDie
+            )
             yield* reingest
             return saved
           })
@@ -140,15 +145,16 @@ export class Logbook extends Context.Service<
       ) {
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
-            const others = Object.entries(yield* machines).filter(([id]) => id !== exercise)
+            const others = Arr.filter(Rec.toEntries(yield* machines), ([id]) => id !== exercise)
             const kept =
               machine === null || (machine.note === null && machine.step_kg === null)
                 ? others
                 : [...others, [exercise, machine] as const]
-            const next = yield* Schema.decodeUnknownEffect(MachinesJson)(
-              Object.fromEntries(kept)
-            ).pipe(Effect.mapError((error) => new LogRefused({ message: error.message })))
-            yield* writeAtomic(fs, machinesFile, `${JSON.stringify(next, null, 2)}\n`).pipe(
+            const next = yield* Schema.decodeEffect(MachinesJson)(Rec.fromEntries(kept)).pipe(
+              Effect.mapError((error) => new LogRefused({ message: error.message }))
+            )
+            yield* encodeMachines(next).pipe(
+              Effect.flatMap((text) => writeAtomic(fs, machinesFile, `${text}\n`)),
               Effect.orDie
             )
             return next

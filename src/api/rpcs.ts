@@ -1,16 +1,13 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import {
-  CaffeineIntakeJson,
-  type CaffeineIntake,
-  ClockSchema,
-  InstantSchema,
-  Mg,
-} from '../caffeine/intake.ts'
+import { CaffeineIntakeJson, ClockSchema, InstantSchema, Mg } from '../caffeine/intake.ts'
+import type { CaffeineIntake } from '../caffeine/intake.ts'
 import { SettingsJson } from '../features.ts'
-import { type JournalNote, JournalNoteJson, NoteBodyJson } from '../journal/note.ts'
-import { type Meal, MealJson } from '../meals/meal.ts'
+import { JournalNoteJson, NoteBodyJson } from '../journal/note.ts'
+import type { JournalNote } from '../journal/note.ts'
+import { MealJson } from '../meals/meal.ts'
+import type { Meal } from '../meals/meal.ts'
 import type { AreaProgress } from '../races/areas.ts'
 import { SlugSchema } from '../races/slug.ts'
 import { ExerciseId, LOG_SOURCES, SessionLogJson } from '../strength/log.ts'
@@ -42,7 +39,7 @@ import type {
 
 // A call's answer as its handler built it: typed for the pages, sent as JSON without a schema of
 // its own. Plain data only (no Date, no Map, no undefined in a list).
-export const Json = <A>() => Schema.Unknown as unknown as Schema.Codec<A>
+export const Json = <A>() => Schema.Unknown.pipe(Schema.refine((_answer): _answer is A => true))
 
 // What a call refuses with: a message for the user (see tool.ts's refusalOf)
 export class Refused extends Schema.TaggedError<Refused>()('Refused', {

@@ -1,11 +1,25 @@
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import {
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Number as Num,
+  Option,
+  Order,
+  Schema,
+  String as Str,
+  Array as Arr,
+  pipe,
+} from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { Database } from '../db.ts'
 
-import { type ApiFailure, GarminApi, type WriteMethod } from './api.ts'
+import { GarminApi } from './api.ts'
+import type { ApiFailure, WriteMethod } from './api.ts'
 import { GarminSync } from './sync.ts'
-import { buildWorkout, type WorkoutInput } from './workout-builder.ts'
+import { buildWorkout } from './workout-builder.ts'
+import type { WorkoutInput } from './workout-builder.ts'
 
 // The workouts on the user's watch: Garmin Connect's workout library and its calendar, written
 // through the app's own session (create, schedule, unschedule, delete). Each write is checked
@@ -25,7 +39,7 @@ export interface WriteRequest {
 }
 
 // A calendar entry as planned_workouts holds it: `id` is what unschedule_workout takes
-export interface CalendarEntry {
+interface CalendarEntry {
   readonly id: number
   readonly day: string
   readonly workout_id: number | null
@@ -48,25 +62,25 @@ const LIBRARY_PAGE = 100
 const LIBRARY_MAX = 1000
 const MAX_DATES = 120
 
-const Id = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const Id = Schema.Finite.check(Schema.isInt(), Schema.isGreaterThan(0))
 const Created = Schema.Struct({ workoutId: Id })
 const Scheduled = Schema.Struct({
-  workoutScheduleId: Schema.optional(Schema.NullOr(Schema.Number)),
+  workoutScheduleId: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 const Workout = Schema.Struct({
   workoutId: Id,
   workoutName: Schema.String,
   sportType: Schema.optional(Schema.NullOr(Schema.Struct({ sportTypeKey: Schema.String }))),
-  estimatedDurationInSecs: Schema.optional(Schema.NullOr(Schema.Number)),
+  estimatedDurationInSecs: Schema.optional(Schema.NullOr(Schema.Finite)),
   createdDate: Schema.optional(Schema.NullOr(Schema.String)),
   updateDate: Schema.optional(Schema.NullOr(Schema.String)),
 })
 const CalendarItem = Schema.Struct({
-  id: Schema.Number,
+  id: Schema.Finite,
   itemType: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   date: Schema.String,
-  workoutId: Schema.optional(Schema.NullOr(Schema.Number)),
+  workoutId: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 const Calendar = Schema.Struct({ calendarItems: Schema.Array(Schema.Unknown) })
 const decode =
@@ -75,11 +89,12 @@ const decode =
     Option.getOrUndefined(Schema.decodeUnknownOption(schema)(value))
 
 // A real day, YYYY-MM-DD: not 2026-02-30 (another day once parsed) nor 2026-13-01 (no date)
-export const isDay = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false
-  const date = new Date(`${value}T00:00:00Z`)
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
-}
+const isDay = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/u.test(value) &&
+  Option.exists(
+    DateTime.make(`${value}T00:00:00Z`),
+    (date) => DateTime.formatIsoDateUtc(date) === value
+  )
 
 const failed = (error: ApiFailure | SqlError.SqlError) =>
   new WorkoutError({
@@ -150,7 +165,9 @@ export class GarminWorkouts extends Context.Service<
       const refresh = (days: ReadonlyArray<string>) =>
         days.length === 0
           ? Effect.void
-          : sync.refreshCalendar(days.map((day) => day.slice(0, 7))).pipe(Effect.mapError(failed))
+          : sync
+              .refreshCalendar(Arr.map(days, (day) => Str.slice(day, 0, 7)))
+              .pipe(Effect.mapError(failed))
 
       const workoutById = (id: number) =>
         api.json(`${WORKOUT}/${id}`).pipe(
@@ -176,10 +193,12 @@ export class GarminWorkouts extends Context.Service<
           const page = yield* api
             .json('/workout-service/workouts', { start, limit: LIBRARY_PAGE })
             .pipe(Effect.mapError(failed))
-          const items = Array.isArray(page) ? page : []
+          const items = Arr.isArray(page) ? page : []
           for (const item of items) {
             const workout = decode(Workout)(item)
-            if (workout === undefined) continue
+            if (workout === undefined) {
+              continue
+            }
             all.push({
               workout_id: workout.workoutId,
               name: workout.workoutName,
@@ -192,26 +211,37 @@ export class GarminWorkouts extends Context.Service<
               updated: workout.updateDate ?? null,
             })
           }
-          if (items.length < LIBRARY_PAGE) break
+          if (items.length < LIBRARY_PAGE) {
+            break
+          }
         }
-        const needle = options.name_contains?.toLowerCase()
-        const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), LIBRARY_MAX)
-        return all
-          .filter((workout) => needle === undefined || workout.name.toLowerCase().includes(needle))
-          .slice(0, limit)
+        const needle =
+          options.name_contains === undefined ? undefined : Str.toLowerCase(options.name_contains)
+        const limit = Num.clamp(Math.trunc(options.limit ?? 100), {
+          minimum: 1,
+          maximum: LIBRARY_MAX,
+        })
+        return pipe(
+          all,
+          Arr.filter(
+            (workout) =>
+              needle === undefined || pipe(workout.name, Str.toLowerCase, Str.includes(needle))
+          ),
+          Arr.take(limit)
+        )
       })
 
       const checkDays = (days: ReadonlyArray<string>) => {
-        const bad = days.filter((day) => !isDay(day))
+        const bad = Arr.filter(days, (day) => !isDay(day))
         if (bad.length > 0) {
           return Effect.fail(
-            new WorkoutError({ message: `Not dates (YYYY-MM-DD): ${bad.join(', ')}` })
+            new WorkoutError({ message: `Not dates (YYYY-MM-DD): ${Arr.join(bad, ', ')}` })
           )
         }
         if (days.length > MAX_DATES) {
           return Effect.fail(new WorkoutError({ message: `${MAX_DATES} dates at most per call.` }))
         }
-        return Effect.succeed([...new Set(days)].toSorted())
+        return Effect.succeed(pipe(days, Arr.dedupe, Arr.sortBy(Order.String)))
       }
 
       const create = Effect.fn('GarminWorkouts.create')(function* (
@@ -225,16 +255,20 @@ export class GarminWorkouts extends Context.Service<
         const built = buildWorkout(input)
         if (!built.ok) {
           return yield* new WorkoutError({
-            message: `The workout is invalid:\n${built.errors.join('\n')}`,
+            message: `The workout is invalid:\n${Arr.join(built.errors, '\n')}`,
           })
         }
         const days = yield* checkDays(options.schedule ?? [])
         const name = built.payload.workoutName
         if (options.allow_duplicate_name !== true) {
-          const same = (yield* library({})).filter((workout) => workout.name === name)
+          const same = Arr.filter(yield* library({}), (workout) => workout.name === name)
           if (same.length > 0) {
             return yield* new WorkoutError({
-              message: `A workout named "${name}" is already in the library (${same.map((workout) => workout.workout_id).join(', ')}): schedule it, delete it first, or pass allow_duplicate_name.`,
+              message: `A workout named "${name}" is already in the library (${pipe(
+                same,
+                Arr.map((workout) => String(workout.workout_id)),
+                Arr.join(', ')
+              )}): schedule it, delete it first, or pass allow_duplicate_name.`,
             })
           }
         }
@@ -246,7 +280,7 @@ export class GarminWorkouts extends Context.Service<
             steps: built.steps,
             requests: [
               upload,
-              ...days.map((date): WriteRequest => ({
+              ...Arr.map(days, (date): WriteRequest => ({
                 method: 'POST',
                 path: `${SCHEDULE}/<workoutId>`,
                 body: { date },
@@ -271,7 +305,15 @@ export class GarminWorkouts extends Context.Service<
             Effect.mapError(
               (error) =>
                 new WorkoutError({
-                  message: `Workout ${id} "${name}" was created${scheduled.length > 0 ? ` and scheduled on ${scheduled.map((entry) => entry.date).join(', ')}` : ''}, but scheduling it on ${date} failed: ${error.message}`,
+                  message: `Workout ${id} "${name}" was created${
+                    scheduled.length > 0
+                      ? ` and scheduled on ${pipe(
+                          scheduled,
+                          Arr.map((entry) => entry.date),
+                          Arr.join(', ')
+                        )}`
+                      : ''
+                  }, but scheduling it on ${date} failed: ${error.message}`,
                 })
             )
           )
@@ -332,17 +374,26 @@ export class GarminWorkouts extends Context.Service<
         const calendar = decode(Calendar)(
           yield* api
             .json(
-              `/calendar-service/year/${date.slice(0, 4)}/month/${Number(date.slice(5, 7)) - 1}`
+              `/calendar-service/year/${Str.slice(date, 0, 4)}/month/${Number(Str.slice(date, 5, 7)) - 1}`
             )
             .pipe(Effect.mapError(failed))
         )
-        const items = (calendar?.calendarItems ?? []).flatMap((raw) => {
+        const items = Arr.flatMap(calendar?.calendarItems ?? [], (raw) => {
           const item = decode(CalendarItem)(raw)
           return item === undefined || item.itemType !== 'workout' ? [] : [item]
         })
-        const that = items.filter((item) => item.date.slice(0, 10) === date)
-        const listed = that.map((item) => `${item.id} "${item.title ?? ''}"`).join(', ') || 'none'
-        const entry = that.find((item) => item.id === options.schedule_id)
+        const that = Arr.filter(items, (item) => Str.slice(item.date, 0, 10) === date)
+        const listed =
+          that.length === 0
+            ? 'none'
+            : pipe(
+                that,
+                Arr.map((item) => `${item.id} "${item.title ?? ''}"`),
+                Arr.join(', ')
+              )
+        const entry = Option.getOrUndefined(
+          Arr.findFirst(that, (item) => item.id === options.schedule_id)
+        )
         if (entry === undefined) {
           return yield* new WorkoutError({
             message: `No calendar entry ${options.schedule_id} on ${date}. The workouts that day: ${listed}.`,
@@ -360,8 +411,9 @@ export class GarminWorkouts extends Context.Service<
           name: entry.title ?? '',
           workout_id: entry.workoutId ?? null,
         }
-        if (options.dry_run === true)
+        if (options.dry_run === true) {
           return { dry_run: true, unschedule: removed, requests: [request] }
+        }
         yield* send(request)
         yield* refresh([date])
         return { unscheduled: removed, planned_that_day: yield* entriesOn(date) }
@@ -391,7 +443,7 @@ export class GarminWorkouts extends Context.Service<
           }
         }
         yield* send(request)
-        yield* refresh(entries.map((entry) => entry.day))
+        yield* refresh(Arr.map(entries, (entry) => entry.day))
         return {
           deleted,
           calendar_entries_removed: entries,

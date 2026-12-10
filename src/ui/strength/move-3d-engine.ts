@@ -1,7 +1,8 @@
+import { Array as Arr, String as Str, pipe } from 'effect'
 import {
   Bone,
   BoxGeometry,
-  type BufferGeometry,
+  BufferGeometry,
   Color,
   CylinderGeometry,
   DirectionalLight,
@@ -10,7 +11,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  Object3D,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -22,19 +22,14 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
+import type { Object3D } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-import { lengthOf, type Move, poseAt, type Prop } from '../../strength/moves.ts'
-import {
-  fixedShapes,
-  type Joints3,
-  joints3,
-  movingShapes,
-  type Shape3,
-  type V3,
-  viewOf,
-} from '../../strength/moves3d.ts'
+import { lengthOf, poseAt } from '../../strength/moves.ts'
+import type { Move, Prop } from '../../strength/moves.ts'
+import { fixedShapes, joints3, movingShapes, viewOf } from '../../strength/moves3d.ts'
+import type { Joints3, Shape3, V3 } from '../../strength/moves3d.ts'
 
 // The drawn moves done by a 3D mannequin in the manner of a coach app's (a smooth grey body, an
 // orange shirt, black shorts, dark shoes, on white with its shadow). The body is Quaternius's
@@ -79,15 +74,19 @@ vec3 garment(vec3 p) {
 
 const BODY = new MeshStandardMaterial({ roughness: 0.62, metalness: 0 })
 BODY.onBeforeCompile = (shader) => {
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;')
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\nvarying vec3 vRest;\n${GARMENTS}`)
-    .replace(
+  shader.vertexShader = pipe(
+    shader.vertexShader,
+    Str.replace('#include <common>', '#include <common>\nvarying vec3 vRest;'),
+    Str.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;')
+  )
+  shader.fragmentShader = pipe(
+    shader.fragmentShader,
+    Str.replace('#include <common>', `#include <common>\nvarying vec3 vRest;\n${GARMENTS}`),
+    Str.replace(
       '#include <color_fragment>',
       '#include <color_fragment>\ndiffuseColor.rgb = garment(vRest);'
     )
+  )
 }
 
 // The props the hands hold
@@ -105,7 +104,9 @@ const vec = (p: V3) => new Vector3(p[0], p[1], p[2])
 const between = (mesh: Mesh, a: Vector3, b: Vector3) => {
   mesh.position.copy(a).lerp(b, 0.5)
   const direction = b.clone().sub(a)
-  if (direction.lengthSq() > 1e-9) mesh.quaternion.setFromUnitVectors(Y, direction.normalize())
+  if (direction.lengthSq() > 1e-9) {
+    mesh.quaternion.setFromUnitVectors(Y, direction.normalize())
+  }
 }
 
 // --- The rig
@@ -147,6 +148,31 @@ interface Rest {
 
 type Side = 'L' | 'R'
 
+// Along a finger at one of its bones: on to the next one, else on from the one before
+const alongFinger = (rest: Rest, next: Rest | undefined, previous: Rest | undefined) => {
+  if (next !== undefined) {
+    return next.worldPosition.clone().sub(rest.worldPosition)
+  }
+  return previous === undefined ? null : rest.worldPosition.clone().sub(previous.worldPosition)
+}
+
+// Where a foot points: toward its toe, else at the viewer from the front, else on from the shin
+const footwardOf = (
+  knee: Vector3,
+  ankle: Vector3,
+  toe: Vector3 | undefined,
+  view: Move['view'],
+  facing: Vector3
+) => {
+  if (toe !== undefined) {
+    return toe.clone().sub(ankle).normalize()
+  }
+  const level = new Vector3(facing.x, 0, facing.z)
+  return view === 'front' && level.lengthSq() > 1e-6
+    ? level.normalize()
+    : ankle.clone().sub(knee).normalize()
+}
+
 // The model, loaded once for the page
 let template: Object3D | null = null
 let loading: Promise<void> | null = null
@@ -174,7 +200,9 @@ export class Rig {
     })
     this.root.updateMatrixWorld(true)
     body.traverse((object) => {
-      if (!(object instanceof Bone)) return
+      if (!(object instanceof Bone)) {
+        return
+      }
       this.rest.set(object.name, {
         bone: object,
         position: object.position.clone(),
@@ -195,18 +223,19 @@ export class Rig {
     const palm = new Vector3(0, -1, 0)
     for (const rest of this.rest.values()) {
       const match = /^(f_[a-z]+|thumb)_0([123])_([LR])$/u.exec(rest.bone.name)
-      if (match === null) continue
+      if (match === null) {
+        continue
+      }
       const [, finger = '', digit = '1', side = 'L'] = match
       const step = Number(digit)
-      const next = this.rest.get(`${finger}_0${step + 1}_${side}`)
-      const previous = this.rest.get(`${finger}_0${step - 1}_${side}`)
-      const along =
-        next === undefined
-          ? previous === undefined
-            ? null
-            : rest.worldPosition.clone().sub(previous.worldPosition)
-          : next.worldPosition.clone().sub(rest.worldPosition)
-      if (along === null) continue
+      const along = alongFinger(
+        rest,
+        this.rest.get(`${finger}_0${step + 1}_${side}`),
+        this.rest.get(`${finger}_0${step - 1}_${side}`)
+      )
+      if (along === null) {
+        continue
+      }
       const axis = new Vector3()
         .crossVectors(along.normalize(), palm)
         .normalize()
@@ -226,14 +255,17 @@ export class Rig {
   // One hand's fingers straight (a palm flat on the floor)
   private straighten(side: Side) {
     for (const [name, rest] of this.rest) {
-      if (this.curls.has(name) && name.endsWith(`_${side}`))
+      if (this.curls.has(name) && Str.endsWith(name, `_${side}`)) {
         rest.bone.quaternion.copy(rest.quaternion)
+      }
     }
   }
 
   private restOf(name: string) {
     const rest = this.rest.get(name)
-    if (rest === undefined) throw new Error(`mannequin: no bone ${name}`)
+    if (rest === undefined) {
+      throw new Error(`mannequin: no bone ${name}`)
+    }
     return rest
   }
 
@@ -257,12 +289,11 @@ export class Rig {
   }
 
   pose(j: Joints3, view: Move['view'], grip: boolean) {
+    const hands = grip ? 'grip' : 'relaxed'
     for (const [name, rest] of this.rest) {
       rest.bone.position.copy(rest.position)
       const curl = this.curls.get(name)
-      rest.bone.quaternion.copy(
-        curl === undefined ? rest.quaternion : grip ? curl.grip : curl.relaxed
-      )
+      rest.bone.quaternion.copy(curl === undefined ? rest.quaternion : curl[hands])
     }
     this.root.updateMatrixWorld(true)
 
@@ -272,7 +303,9 @@ export class Rig {
     const shoulders = vec(j.shoulders.near).sub(vec(j.shoulders.far))
     // Seen from above the body lies face down
     const facing = new Vector3().crossVectors(spine, shoulders).normalize()
-    if (view === 'above') facing.negate()
+    if (view === 'above') {
+      facing.negate()
+    }
     const right = new Vector3().crossVectors(facing, spine).normalize()
     const near: Side = shoulders.dot(right) > 0 ? 'R' : 'L'
     const trunk = turn(spine, right.clone().negate(), this.spine0, new Vector3(1, 0, 0))
@@ -280,13 +313,16 @@ export class Rig {
     this.setWorld('hips', trunk.clone().multiply(hips.worldQuaternion))
     const offset = this.hipMiddle0.clone().sub(hips.worldPosition).applyQuaternion(trunk)
     const parent = hips.bone.parent
-    if (parent !== null) hips.bone.position.copy(parent.worldToLocal(hip.clone().sub(offset)))
+    if (parent !== null) {
+      hips.bone.position.copy(parent.worldToLocal(hip.clone().sub(offset)))
+    }
     hips.bone.updateMatrixWorld(true)
 
+    const far: Side = near === 'R' ? 'L' : 'R'
     for (const key of ['near', 'far'] as const) {
-      const side: Side = key === 'near' ? near : near === 'R' ? 'L' : 'R'
-      this.leg(side, j.legs[key].points.map(vec), view, facing, trunk)
-      this.arm(side, j.arms[key].points.map(vec), facing, trunk)
+      const side = key === 'near' ? near : far
+      this.leg(side, Arr.map(j.legs[key].points, vec), view, facing, trunk)
+      this.arm(side, Arr.map(j.arms[key].points, vec), facing, trunk)
     }
   }
 
@@ -309,10 +345,14 @@ export class Rig {
       straight ?? pole0.clone().applyQuaternion(trunk).applyQuaternion(swing),
       reach
     )
-    if (root === undefined || middle === undefined || end === undefined) return fallback
+    if (root === undefined || middle === undefined || end === undefined) {
+      return fallback
+    }
     const bend = degrees(middle.clone().sub(root), end.clone().sub(middle))
     const drawn = across(middle.clone().sub(root), end.clone().sub(root))
-    if (drawn.lengthSq() < 1e-8) return fallback
+    if (drawn.lengthSq() < 1e-8) {
+      return fallback
+    }
     const actual = across(drawn, reach).normalize()
     return fallback
       .normalize()
@@ -339,18 +379,15 @@ export class Rig {
     trunk: Quaternion
   ) {
     const [root, knee, ankle, toe] = points
-    if (root === undefined || knee === undefined || ankle === undefined) return
+    if (root === undefined || knee === undefined || ankle === undefined) {
+      return
+    }
     const [thigh, shin, foot] = [`thigh_${side}`, `shin_${side}`, `foot_${side}`]
-    // The foot: toward its toe, else at the viewer from the front, else on from the shin
-    const level = new Vector3(facing.x, 0, facing.z)
-    const footward =
-      toe === undefined
-        ? view === 'front' && level.lengthSq() > 1e-6
-          ? level.normalize()
-          : ankle.clone().sub(knee).normalize()
-        : toe.clone().sub(ankle).normalize()
+    const footward = footwardOf(knee, ankle, toe, view, facing)
     let up = across(knee.clone().sub(ankle), footward)
-    if (up.lengthSq() < 1e-6) up = across(facing.clone(), footward)
+    if (up.lengthSq() < 1e-6) {
+      up = across(facing.clone(), footward)
+    }
     up.normalize()
     const target = ankle.clone().add(up.clone().multiplyScalar(ANKLE_LIFT))
     const start = this.restOf(thigh).bone.getWorldPosition(new Vector3())
@@ -371,8 +408,10 @@ export class Rig {
   }
 
   private arm(side: Side, points: ReadonlyArray<Vector3>, facing: Vector3, trunk: Quaternion) {
-    const [, , wrist] = points
-    if (wrist === undefined) return
+    const wrist = points[2]
+    if (wrist === undefined) {
+      return
+    }
     const [upper, fore, hand] = [`upper_arm_${side}`, `forearm_${side}`, `hand_${side}`]
     const start = this.restOf(upper).bone.getWorldPosition(new Vector3())
     const reach = wrist.clone().sub(start)
@@ -381,12 +420,10 @@ export class Rig {
     // An arm lying on the floor lies palm down
     const down = new Vector3(0, -1, 0)
     const along = reach.clone().normalize()
-    const lying =
-      wrist.y < 0.15 && (points[1]?.y ?? 1) < 0.22
-        ? side === 'L'
-          ? along.clone().cross(down)
-          : down.clone().cross(along)
-        : undefined
+    let lying: Vector3 | undefined
+    if (wrist.y < 0.15 && (points[1]?.y ?? 1) < 0.22) {
+      lying = side === 'L' ? along.clone().cross(down) : down.clone().cross(along)
+    }
     const pole = this.pole(points, reach, upper, fore, back0, trunk, lying)
     const elbow = this.solve(start, wrist, this.length(upper, fore), this.length(fore, hand), pole)
     this.aim(upper, elbow.clone().sub(start), pole, back0, fore)
@@ -396,7 +433,9 @@ export class Rig {
     if (wrist.y < 0.15 && forearm.y < 0.5) {
       const level = new Vector3(forearm.x, 0, forearm.z)
       const ahead = level.lengthSq() > 0.01 ? level : new Vector3(facing.x, 0, facing.z)
-      if (ahead.lengthSq() < 1e-6) return
+      if (ahead.lengthSq() < 1e-6) {
+        return
+      }
       const rest = this.restOf(hand)
       this.straighten(side)
       const y0 = new Vector3(side === 'L' ? 1 : -1, 0, 0)
@@ -410,15 +449,19 @@ export class Rig {
   }
 }
 
+// The model is there: every figure is drawn again, with its body
+const adopt = (model: Object3D) => {
+  template = model
+  for (const figure of figures) {
+    figure.drawn = false
+  }
+  wake()
+}
+
 const loadModel = () => {
   loading ??= new GLTFLoader()
     .loadAsync(MODEL_URL)
-    .then((gltf) => {
-      template = gltf.scene
-      for (const figure of figures) figure.drawn = false
-      wake()
-      return undefined
-    })
+    .then((gltf) => adopt(gltf.scene))
     .catch((error: unknown) => {
       console.warn('mannequin: not loaded', error)
     })
@@ -428,7 +471,7 @@ const loadModel = () => {
 const geometryOf = (shape: Shape3): Object3D => {
   switch (shape.kind) {
     case 'box': {
-      const size = [0, 1, 2].map((axis) =>
+      const size = Arr.map([0, 1, 2], (axis) =>
         Math.abs((shape.max[axis] ?? 0) - (shape.min[axis] ?? 0))
       )
       const mesh = new Mesh(
@@ -493,8 +536,13 @@ const geometryOf = (shape: Shape3): Object3D => {
 // The geometries under an object, freed (the materials are shared, and so is the body's)
 const dispose = (root: Object3D) => {
   root.traverse((object) => {
-    if (object instanceof Mesh && !(object instanceof SkinnedMesh))
-      (object.geometry as BufferGeometry).dispose()
+    if (
+      object instanceof Mesh &&
+      !(object instanceof SkinnedMesh) &&
+      object.geometry instanceof BufferGeometry
+    ) {
+      object.geometry.dispose()
+    }
   })
 }
 
@@ -552,7 +600,9 @@ const sceneOf = (move: Move) => {
   floor.rotation.x = -Math.PI / 2
   floor.receiveShadow = true
   scene.add(floor)
-  for (const shape of fixedShapes(move)) scene.add(geometryOf(shape))
+  for (const shape of fixedShapes(move)) {
+    scene.add(geometryOf(shape))
+  }
   return scene
 }
 
@@ -577,7 +627,9 @@ const draw = (figure: Figure, now: number) => {
   figure.rig.pose(j, figure.move.view, figure.grip)
   dispose(figure.moving)
   figure.moving.clear()
-  for (const shape of movingShapes(figure.move, j)) figure.moving.add(geometryOf(shape))
+  for (const shape of movingShapes(figure.move, j)) {
+    figure.moving.add(geometryOf(shape))
+  }
   const gl = rendererOf()
   gl.setSize(width, height, false)
   gl.render(figure.scene, figure.camera)
@@ -590,16 +642,26 @@ const tick = (now: number) => {
   frame = 0
   let moving = false
   for (const figure of figures) {
-    if (!figure.visible) continue
-    if (figure.still && figure.drawn) continue
+    if (!figure.visible) {
+      continue
+    }
+    if (figure.still && figure.drawn) {
+      continue
+    }
     draw(figure, now)
-    if (!figure.still) moving = true
+    if (!figure.still) {
+      moving = true
+    }
   }
-  if (moving) frame = requestAnimationFrame(tick)
+  if (moving) {
+    frame = requestAnimationFrame(tick)
+  }
 }
 
 const wake = () => {
-  if (frame === 0) frame = requestAnimationFrame(tick)
+  if (frame === 0) {
+    frame = requestAnimationFrame(tick)
+  }
 }
 
 // A figure drawn into a canvas until disposed: moving, or still at the middle of its movement
@@ -617,7 +679,7 @@ export const show = (canvas: HTMLCanvasElement, move: Move, still: boolean) => {
     scene,
     camera,
     rig: null,
-    grip: move.props.some((prop) => GRIPPED.has(prop.kind)),
+    grip: Arr.some(move.props, (prop) => GRIPPED.has(prop.kind)),
     moving,
     still,
     start: performance.now(),
@@ -626,8 +688,10 @@ export const show = (canvas: HTMLCanvasElement, move: Move, still: boolean) => {
   }
   figures.add(figure)
   const watch = new IntersectionObserver((entries) => {
-    figure.visible = entries.some((entry) => entry.isIntersecting)
-    if (figure.visible) wake()
+    figure.visible = Arr.some(entries, (entry) => entry.isIntersecting)
+    if (figure.visible) {
+      wake()
+    }
   })
   watch.observe(canvas)
   return () => {

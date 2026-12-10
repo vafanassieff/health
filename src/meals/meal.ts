@@ -1,11 +1,7 @@
-import { Option, Result, Schema } from 'effect'
+import { Option, Result, Schema, String as Str, Array as Arr } from 'effect'
 
-import {
-  CaffeineIntakeJson,
-  type Instant,
-  InstantSchema,
-  type WhenInput,
-} from '../caffeine/intake.ts'
+import { CaffeineIntakeJson, InstantSchema } from '../caffeine/intake.ts'
+import type { Instant, WhenInput } from '../caffeine/intake.ts'
 import { parisWall } from '../days.ts'
 import type { MealRow } from '../tables.ts'
 
@@ -33,7 +29,7 @@ export type Meal = typeof MealJson.Type
 
 // Its file, relative to data/ (no ':' in a file name)
 export const mealPath = (time: Instant) =>
-  `meals/${time.slice(0, 4)}/${time.replaceAll(':', '-')}.json`
+  `meals/${Str.slice(time, 0, 4)}/${Str.replaceAll(time, ':', '-')}.json`
 
 export const decodeMeal = Schema.decodeUnknownOption(MealJson)
 
@@ -42,7 +38,7 @@ export interface MealInput extends WhenInput {
   readonly note?: string | undefined
 }
 
-export type { MealRow }
+export type { MealRow } from '../tables.ts'
 
 // One file's row, its day the Paris day it was eaten; a file not named by its time is refused, so
 // the key stays unique and every row can be deleted by its time
@@ -68,11 +64,13 @@ const rowOf = (file: {
 export const mealRows = (
   files: ReadonlyArray<{ readonly path: string; readonly json: Option.Option<unknown> }>
 ) => {
-  const outcomes = files.map((file) => [file.path, rowOf(file)] as const)
+  const outcomes = Arr.map(files, (file) => [file.path, rowOf(file)] as const)
   return {
-    rows: outcomes.flatMap(([, outcome]) => (Result.isSuccess(outcome) ? [outcome.success] : [])),
+    rows: Arr.flatMap(outcomes, ([, outcome]) =>
+      Result.isSuccess(outcome) ? [outcome.success] : []
+    ),
     errors: new Map(
-      outcomes.flatMap(([path, outcome]) =>
+      Arr.flatMap(outcomes, ([path, outcome]) =>
         Result.isFailure(outcome) ? [[path, outcome.failure] as const] : []
       )
     ),

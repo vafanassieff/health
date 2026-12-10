@@ -1,5 +1,15 @@
-import { Profile, type SetMesg } from '@garmin/fitsdk'
-import { Option, Predicate, Schema } from 'effect'
+import { Profile } from '@garmin/fitsdk'
+import type { SetMesg } from '@garmin/fitsdk'
+import {
+  Array as Arr,
+  Number as Num,
+  Option,
+  Order,
+  Predicate,
+  Schema,
+  String as Str,
+  pipe,
+} from 'effect'
 
 // A strength activity's sets, without I/O, from either source, in the keys of Garmin's exercise
 // catalog (exercises.json: LUNGE / DUMBBELL_BULGARIAN_SPLIT_SQUAT):
@@ -22,11 +32,13 @@ export interface StrengthSet {
 // A FIT profile name as the catalog spells it: hipRaise → HIP_RAISE, 3WayCalfRaise →
 // _3_WAY_CALF_RAISE (a key never starts with a digit), hangingLSit → HANGING_L_SIT
 export const catalogKey = (camel: string) => {
-  const snake = camel
-    .replaceAll(/([a-z])([A-Z0-9])/gu, '$1_$2')
-    .replaceAll(/([A-Z])([A-Z][a-z])/gu, '$1_$2')
-    .replaceAll(/([0-9])([A-Za-z])/gu, '$1_$2')
-    .toUpperCase()
+  const snake = pipe(
+    camel,
+    Str.replaceAll(/([a-z])([A-Z0-9])/gu, '$1_$2'),
+    Str.replaceAll(/([A-Z])([A-Z][a-z])/gu, '$1_$2'),
+    Str.replaceAll(/([0-9])([A-Za-z])/gu, '$1_$2'),
+    Str.toUpperCase
+  )
   return /^\d/u.test(snake) ? `_${snake}` : snake
 }
 
@@ -37,7 +49,7 @@ const positive = (value: unknown) => {
   return n !== null && n > 0 ? n : null
 }
 const round = (value: number | null, digits: number) =>
-  value === null ? null : Math.round(value * 10 ** digits) / 10 ** digits
+  value === null ? null : Num.round(value, digits)
 
 // Connect's exercise set weight is in grams (the FIT file's in kg): this side of the unit,
 // unchecked against a live account, is the one place to fix if a sync proves it wrong
@@ -49,14 +61,14 @@ export const connectWeightKg = (grams: unknown) => {
 const ConnectExercise = Schema.Struct({
   category: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.NullOr(Schema.String)),
-  probability: Schema.optional(Schema.NullOr(Schema.Number)),
+  probability: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 const ConnectSet = Schema.Struct({
   setType: Schema.optional(Schema.NullOr(Schema.String)),
   exercises: Schema.optional(Schema.NullOr(Schema.Array(ConnectExercise))),
-  repetitionCount: Schema.optional(Schema.NullOr(Schema.Number)),
-  weight: Schema.optional(Schema.NullOr(Schema.Number)),
-  duration: Schema.optional(Schema.NullOr(Schema.Number)),
+  repetitionCount: Schema.optional(Schema.NullOr(Schema.Finite)),
+  weight: Schema.optional(Schema.NullOr(Schema.Finite)),
+  duration: Schema.optional(Schema.NullOr(Schema.Finite)),
   startTime: Schema.optional(Schema.NullOr(Schema.String)),
 })
 const ConnectSets = Schema.Struct({ exerciseSets: Schema.NullOr(Schema.Array(Schema.Unknown)) })
@@ -70,13 +82,19 @@ const key = (value: string | null | undefined) =>
 // Connect's exerciseSets answer, its active sets; null when it is not one
 export const connectSets = (json: unknown): ReadonlyArray<StrengthSet> | null => {
   const answer = decodeSets(json)
-  if (Option.isNone(answer)) return null
-  const sets = (answer.value.exerciseSets ?? []).flatMap((raw) => {
+  if (Option.isNone(answer)) {
+    return null
+  }
+  const sets = Arr.flatMap(answer.value.exerciseSets ?? [], (raw) => {
     const set = Option.getOrUndefined(decodeSet(raw))
-    if (set === undefined || (set.setType ?? 'ACTIVE') !== 'ACTIVE') return []
+    if (set === undefined || (set.setType ?? 'ACTIVE') !== 'ACTIVE') {
+      return []
+    }
     // Connect guesses: the likeliest exercise first
-    const [likeliest] = (set.exercises ?? []).toSorted(
-      (a, b) => (b.probability ?? 0) - (a.probability ?? 0)
+    const [likeliest] = Arr.sortWith(
+      set.exercises ?? [],
+      (exercise) => exercise.probability ?? 0,
+      Order.flip(Order.Number)
     )
     const category = key(likeliest?.category)
     return [
@@ -90,12 +108,14 @@ export const connectSets = (json: unknown): ReadonlyArray<StrengthSet> | null =>
       },
     ]
   })
-  return sets.map((set, idx) => ({ idx, ...set }))
+  return Arr.map(sets, (set, idx) => ({ idx, ...set }))
 }
 
 // The FIT profile's name of a category's exercise (squat 7 → BARBELL_BULGARIAN_SPLIT_SQUAT…)
 const exerciseName = (category: string, subtype: number | null): string | null => {
-  if (subtype === null) return null
+  if (subtype === null) {
+    return null
+  }
   const names: Readonly<Record<string, string>> | undefined =
     Profile.types[`${category}ExerciseName`]
   const name = names?.[String(subtype)]
@@ -108,9 +128,10 @@ const iso = (value: unknown): string | null =>
 // The FIT file's `set` messages as Garmin's SDK decodes them (its enums as strings), their active
 // sets
 export const fitSets = (messages: ReadonlyArray<SetMesg>): Array<StrengthSet> =>
-  messages
-    .filter((set) => String(set.setType) === 'active')
-    .map((set, idx) => {
+  pipe(
+    messages,
+    Arr.filter((set) => String(set.setType) === 'active'),
+    Arr.map((set, idx) => {
       const first: unknown = set.category?.[0]
       const category =
         typeof first === 'string' && first !== 'unknown' && first !== 'invalid' ? first : null
@@ -125,3 +146,4 @@ export const fitSets = (messages: ReadonlyArray<SetMesg>): Array<StrengthSet> =>
         duration_s: round(positive(set.duration), 1),
       }
     })
+  )

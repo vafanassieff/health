@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import {
   Clock,
   Config,
@@ -8,17 +6,20 @@ import {
   FileSystem,
   Layer,
   Option,
+  Path,
   Result,
   Schema,
   Semaphore,
 } from 'effect'
 
-import { type Instant, instantOf, resolveAt } from '../caffeine/intake.ts'
+import { instantOf, resolveAt } from '../caffeine/intake.ts'
+import type { Instant } from '../caffeine/intake.ts'
 import { parisToday } from '../days.ts'
 import { writeAtomic } from '../files.ts'
 import { Ingest } from '../ingest.ts'
 
-import { type Meal, type MealInput, MealJson, mealPath } from './meal.ts'
+import { MealJson, mealPath } from './meal.ts'
+import type { Meal, MealInput } from './meal.ts'
 
 // The meal log's writer (the MCP's log_meal and delete_meal, the /sleep page's card): a meal is
 // resolved, written to its own file in data/meals/, then ingested; a mistaken one is deleted by its
@@ -36,7 +37,9 @@ export class MealNotFound extends Schema.TaggedError<MealNotFound>()('MealNotFou
   message: Schema.String,
 }) {}
 
-const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(MealJson))
+const MealFile = Schema.fromJsonString(MealJson)
+const decodeFile = Schema.decodeUnknownOption(MealFile)
+const encodeFile = Schema.encodeEffect(MealFile)
 
 export class Meals extends Context.Service<
   Meals,
@@ -51,17 +54,20 @@ export class Meals extends Context.Service<
     Meals,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const ingest = yield* Ingest
       const dataDir = yield* Config.String('DATA_DIR')
       const lock = yield* Semaphore.make(1)
 
-      const fileOf = (time: Instant) => join(dataDir, mealPath(time))
+      const fileOf = (time: Instant) => path.join(dataDir, mealPath(time))
 
       // The first instant from `at` whose file is free
       const freeTime = (at: number) =>
         Effect.gen(function* () {
           let ms = at
-          while (yield* fs.exists(fileOf(instantOf(ms)))) ms += 1
+          while (yield* fs.exists(fileOf(instantOf(ms)))) {
+            ms += 1
+          }
           return instantOf(ms)
         }).pipe(Effect.orDie)
 
@@ -78,15 +84,20 @@ export class Meals extends Context.Service<
           now: yield* Clock.currentTimeMillis,
           today: yield* parisToday,
         })
-        if (Result.isFailure(at)) return yield* new MealRefused({ message: at.failure })
+        if (Result.isFailure(at)) {
+          return yield* new MealRefused({ message: at.failure })
+        }
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
-            const saved = yield* Schema.decodeUnknownEffect(MealJson)({
+            const saved = yield* Schema.decodeEffect(MealJson)({
               time: yield* freeTime(at.success),
               kind: input.kind,
               ...(input.note === undefined ? {} : { note: input.note }),
             })
-            yield* writeAtomic(fs, fileOf(saved.time), JSON.stringify(saved)).pipe(Effect.orDie)
+            yield* encodeFile(saved).pipe(
+              Effect.flatMap((json) => writeAtomic(fs, fileOf(saved.time), json)),
+              Effect.orDie
+            )
             yield* reingest
             return saved
           })

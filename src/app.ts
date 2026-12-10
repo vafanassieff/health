@@ -33,7 +33,6 @@ import { WithingsSync } from './withings/sync.ts'
 // it a stubbed HTTP client and a temporary directory; `App` and main.ts's `runMain` give it Node's.
 
 // SQLite and the ingest of data/ into it, defined beside the ingest's CLI (see ingest.ts)
-export { Storage } from './ingest.ts'
 
 // The Garmin account: its session (a file of its own), the API, the sync into data/ and SQLite,
 // the login (web and CLI), the workouts written to its calendar and the courses sent to the watch
@@ -63,8 +62,6 @@ export const Withings = WithingsSync.layer.pipe(
 // server. A layer is built once however many parts use it: Storage is one SQLite connection, the
 // only writer.
 export const Services = Layer.mergeAll(
-  Garmin,
-  Withings,
   Reader.layer,
   Tools.layer,
   Journal.layer,
@@ -78,6 +75,8 @@ export const Services = Layer.mergeAll(
   // The exercises' animations, fetched from Garmin's catalog once and kept in data/demos
   DemoMedia.layer
 ).pipe(
+  Layer.provideMerge(Garmin),
+  Layer.provideMerge(Withings),
   // The caffeine tracker's bedtime is the sleep analysis's
   Layer.provideMerge(Stats.layer),
   Layer.provideMerge(Strength.layer),

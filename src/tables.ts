@@ -1,5 +1,4 @@
 import type { DrinkKind, Instant } from './caffeine/intake.ts'
-import type { NoteBody } from './journal/note.ts'
 import type { MealKind } from './meals/meal.ts'
 import type { Effort, Equipment } from './strength/loads.ts'
 import type { LogSource } from './strength/log.ts'
@@ -454,18 +453,6 @@ export const plannedWorkouts = table<PlannedWorkoutRow>()('planned_workouts', [
   'estimated_distance_m',
   'steps',
 ])
-
-// The user's notes (the MCP's log_note), one file each in data/journal/ (see journal/note.ts)
-export interface JournalRow {
-  // The instant it was written
-  readonly time: string
-  // The day it is about
-  readonly day: string
-  readonly text: string
-  // A pain pinned on the body map (see journal/note.ts's NoteBody), stored as its JSON text; NULL
-  // otherwise
-  readonly body: NoteBody | null
-}
 
 // The caffeine the user drank (the MCP's log_caffeine, the Café card), one file each in
 // data/caffeine/ (see caffeine/intake.ts); rebuilt whenever one of them changes or goes

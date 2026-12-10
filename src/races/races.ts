@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import {
   Config,
   Context,
@@ -7,9 +5,14 @@ import {
   FileSystem,
   Layer,
   Option,
+  Order,
+  Path,
   Result,
   Schema,
   Semaphore,
+  Array as Arr,
+  String as Str,
+  pipe,
 } from 'effect'
 import type { SqlError } from 'effect/sql'
 
@@ -17,38 +20,29 @@ import { addDays, parisToday } from '../days.ts'
 import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 
-import { raceArea } from './area.ts'
 import { Areas } from './areas.ts'
+import { courseOf, equivalentM, plausible, profileOf, segmentCourse, totals } from './course.ts'
+import type { Course } from './course.ts'
+import { gpxOf, parseGpx } from './gpx.ts'
+import type { Fix } from './gpx.ts'
+import { bestEffort } from './pacing.ts'
+import type { Run, Timeline } from './pacing.ts'
 import {
-  type Course,
-  courseOf,
-  equivalentM,
-  plausible,
-  profileOf,
-  segmentCourse,
-  totals,
-} from './course.ts'
-import { type Fix, gpxOf, parseGpx } from './gpx.ts'
-import { bestEffort, type Run, type Timeline } from './pacing.ts'
-import {
-  type FactsInput,
   planFile,
-  type PlanInput,
   RaceError,
-  type RaceFacts,
   RaceFactsJson,
   RacePlanJson,
   racePaths,
-  type RaceSummary,
   raceTimes,
-  type RaceView,
   raceView,
-  type Slug,
   SlugSchema,
   slugOf,
 } from './race.ts'
-import { Terrain, type TerrainError } from './terrain.ts'
-import { type Dem, demFor, type Ortho, orthoFor } from './terrarium.ts'
+import type { FactsInput, PlanInput, RaceFacts, RaceSummary, RaceView, Slug } from './race.ts'
+import { Terrain } from './terrain.ts'
+import type { TerrainError } from './terrain.ts'
+import { demFor, orthoFor } from './terrarium.ts'
+import type { Dem, Ortho } from './terrarium.ts'
 
 // The races (data/races/, the source of truth, as data/journal): written here, then read and
 // computed on each request, never copied into SQLite (a plan written shows at once, and
@@ -72,6 +66,9 @@ export interface RaceDetail {
 
 const decodeFacts = Schema.decodeUnknownEffect(Schema.fromJsonString(RaceFactsJson))
 const decodePlan = Schema.decodeUnknownEffect(Schema.fromJsonString(RacePlanJson))
+// The files as written: indented
+const encodeFacts = Schema.encodeEffect(Schema.fromJsonString(RaceFactsJson, { space: 2 }))
+const encodePlan = Schema.encodeEffect(Schema.fromJsonString(RacePlanJson, { space: 2 }))
 const isSlug = Schema.is(SlugSchema)
 
 export class Races extends Context.Service<
@@ -101,19 +98,22 @@ export class Races extends Context.Service<
     Races,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const { sql } = yield* Database
       const terrain = yield* Terrain
       const areas = yield* Areas
       const dataDir = yield* Config.String('DATA_DIR')
       const lock = yield* Semaphore.make(1)
+      // Where a file of data/ is on disk
+      const onDisk = (file: string) => path.join(dataDir, file)
 
       const broken = (path: string, why: string) =>
         new RaceError({ reason: 'file', message: `${path} : ${why}` })
 
       // A file of data/, none when it is not there
       const read = (path: string) =>
-        fs.readFileString(join(dataDir, path)).pipe(
-          Effect.map(Option.some),
+        fs.readFileString(onDisk(path)).pipe(
+          Effect.asSome,
           Effect.catchTag('PlatformError', (error) =>
             error.reason._tag === 'NotFound'
               ? Effect.succeedNone
@@ -122,8 +122,19 @@ export class Races extends Context.Service<
         )
 
       const write = (path: string, text: string) =>
-        writeAtomic(fs, join(dataDir, path), text).pipe(
+        writeAtomic(fs, onDisk(path), text).pipe(
           Effect.mapError((error) => broken(path, error.message))
+        )
+
+      // A JSON file of data/, as its codec writes it
+      const writeJson = <A>(
+        path: string,
+        encode: (value: A) => Effect.Effect<string, Schema.SchemaError>,
+        value: A
+      ) =>
+        encode(value).pipe(
+          Effect.mapError((error) => broken(path, error.message)),
+          Effect.flatMap((text) => write(path, `${text}\n`))
         )
 
       // The course of a GPX file's text, or why not
@@ -139,9 +150,13 @@ export class Races extends Context.Service<
         Effect.gen(function* () {
           const paths = racePaths(slug)
           const gpx = yield* read(paths.gpx)
-          if (Option.isNone(gpx)) return Option.none()
+          if (Option.isNone(gpx)) {
+            return Option.none()
+          }
           const factsText = yield* read(paths.facts)
-          if (Option.isNone(factsText)) return yield* broken(paths.facts, 'absent')
+          if (Option.isNone(factsText)) {
+            return yield* broken(paths.facts, 'absent')
+          }
           const facts = yield* decodeFacts(factsText.value).pipe(
             Effect.mapError((error) => broken(paths.facts, error.message))
           )
@@ -170,11 +185,11 @@ export class Races extends Context.Service<
               AND a.day >= ${since} AND a.distance_m >= 3000 AND s.distance IS NOT NULL
             ORDER BY s.activity_id, s.t`
           const traces = Map.groupBy(samples, (sample) => sample.activity_id)
-          return activities.map((run): Run => {
+          return Arr.map(activities, (run): Run => {
             const trace = traces.get(run.id) ?? []
             const profile = profileOf(
-              trace.map((sample) => sample.distance),
-              trace.map((sample) => sample.alt)
+              Arr.map(trace, (sample) => sample.distance),
+              Arr.map(trace, (sample) => sample.alt)
             )
             return {
               ...run,
@@ -191,7 +206,9 @@ export class Races extends Context.Service<
 
       const get = Effect.fn('Races.get')(function* (slug: Slug) {
         const loaded = yield* load(slug)
-        if (Option.isNone(loaded)) return Option.none<RaceDetail>()
+        if (Option.isNone(loaded)) {
+          return Option.none<RaceDetail>()
+        }
         const { facts, plan, course } = loaded.value
         const best = yield* reference
         const view = raceView({ slug, facts, plan, course, reference: best })
@@ -204,7 +221,7 @@ export class Races extends Context.Service<
 
       const list = Effect.gen(function* () {
         const names = yield* fs
-          .readDirectory(join(dataDir, 'races'))
+          .readDirectory(onDisk('races'))
           .pipe(
             Effect.catch((error) =>
               error.reason._tag === 'NotFound'
@@ -212,15 +229,17 @@ export class Races extends Context.Service<
                 : Effect.as(Effect.logWarning('races: data/races unreadable', error), [])
             )
           )
-        const slugs = names.flatMap((name) => {
-          const slug = name.endsWith('.gpx') ? name.slice(0, -4) : ''
+        const slugs = Arr.flatMap(names, (name) => {
+          const slug = Str.endsWith(name, '.gpx') ? Str.slice(name, 0, -4) : ''
           return isSlug(slug) ? [slug] : []
         })
         const best = yield* reference
-        const listed = yield* Effect.forEach(slugs.toSorted(), (slug) =>
+        const listed = yield* Effect.forEach(Arr.sort(slugs, Order.String), (slug) =>
           load(slug).pipe(
             Effect.map((loaded): Array<ListedRace> => {
-              if (Option.isNone(loaded)) return []
+              if (Option.isNone(loaded)) {
+                return []
+              }
               const { facts, plan, course } = loaded.value
               const { prediction, ...view } = raceView({
                 slug,
@@ -252,10 +271,12 @@ export class Races extends Context.Service<
         // By date, the broken ones last
         const all = listed.flat()
         return [
-          ...all
-            .filter((race) => race._tag === 'Race')
-            .toSorted((a, b) => a.date.localeCompare(b.date)),
-          ...all.filter((race) => race._tag === 'Broken'),
+          ...pipe(
+            all,
+            Arr.filter((race) => race._tag === 'Race'),
+            Arr.sortWith((race) => race.date, Order.String)
+          ),
+          ...Arr.filter(all, (race) => race._tag === 'Broken'),
         ]
       })
 
@@ -279,10 +300,10 @@ export class Races extends Context.Service<
       const withAltitudes = (
         fixes: ReadonlyArray<Fix>
       ): Effect.Effect<{ text: string | null; elevation: RaceFacts['elevation'] }, TerrainError> =>
-        fixes.some((fix) => fix.ele !== null)
+        Arr.some(fixes, (fix) => fix.ele !== null)
           ? Effect.succeed({ text: null, elevation: { source: 'gpx' as const } })
           : Effect.map(terrain.elevations(fixes), ({ metres, dem }) => ({
-              text: gpxOf(fixes.map((fix, i) => ({ ...fix, ele: metres[i] ?? 0 }))),
+              text: gpxOf(Arr.map(fixes, (fix, i) => ({ ...fix, ele: metres[i] ?? 0 }))),
               elevation: { source: 'dem' as const, attribution: dem.attribution },
             }))
 
@@ -291,10 +312,14 @@ export class Races extends Context.Service<
           const paths = racePaths(slug)
           const stored = gpx === undefined ? null : yield* prepared(gpx)
           const elevation = stored?.elevation ?? (yield* storedElevation(slug))
-          if (stored !== null) yield* write(paths.gpx, stored.text ?? gpx ?? '')
+          if (stored !== null) {
+            yield* write(paths.gpx, stored.text ?? gpx ?? '')
+          }
           const file: RaceFacts = { ...facts, elevation }
-          yield* write(paths.facts, `${JSON.stringify(file, null, 2)}\n`)
-          if (stored !== null) yield* areas.build(raceArea(slug), totals(stored.course).bbox)
+          yield* writeJson(paths.facts, encodeFacts, file)
+          if (stored !== null) {
+            yield* areas.build(yield* areas.raceArea(slug), totals(stored.course).bbox)
+          }
           return slug
         })
 
@@ -303,7 +328,9 @@ export class Races extends Context.Service<
         Effect.gen(function* () {
           const path = racePaths(slug).facts
           const text = yield* read(path)
-          if (Option.isNone(text)) return { source: 'gpx' as const }
+          if (Option.isNone(text)) {
+            return { source: 'gpx' as const }
+          }
           const facts = yield* decodeFacts(text.value).pipe(
             Effect.mapError((error) =>
               broken(path, `${error.message} (renvoie le GPX avec add_race pour le réécrire)`)
@@ -313,7 +340,7 @@ export class Races extends Context.Service<
         })
 
       const exists = (slug: Slug) =>
-        fs.exists(join(dataDir, racePaths(slug).gpx)).pipe(Effect.orElseSucceed(() => false))
+        fs.exists(onDisk(racePaths(slug).gpx)).pipe(Effect.orElseSucceed(() => false))
 
       const add = Effect.fn('Races.add')(function* (race: {
         readonly facts: FactsInput
@@ -351,9 +378,7 @@ export class Races extends Context.Service<
         if (Result.isFailure(file)) {
           return yield* new RaceError({ reason: 'plan', message: file.failure })
         }
-        yield* lock.withPermits(1)(
-          write(racePaths(slug).plan, `${JSON.stringify(file.success, null, 2)}\n`)
-        )
+        yield* lock.withPermits(1)(writeJson(racePaths(slug).plan, encodePlan, file.success))
         const best = yield* reference
         return raceView({ slug, ...loaded.value, plan: file.success, reference: best })
       })

@@ -1,3 +1,5 @@
+import { Array as Arr } from 'effect'
+
 import type { Bounds } from '../../races/terrarium.ts'
 
 import type { TrackPoint } from './track.ts'
@@ -41,14 +43,15 @@ const ORBIT_DEG_PER_MS = 360 / 90_000
 // altitude ± 3/4 of its span (at least MIN_SPAN), a quarter of the span past each end; one color,
 // one stop; no altitudes, around 0 m. A fold, not a spread: a big GPX has too many points for Math.min.
 export const reliefStops = (altitudes: ReadonlyArray<number>, colors: ReadonlyArray<string>) => {
-  const [low, high] = altitudes.reduce(
-    ([min, max], altitude) => [Math.min(min, altitude), Math.max(max, altitude)],
-    [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
+  const [low, high] = Arr.reduce(
+    altitudes,
+    [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+    ([min, max], altitude) => [Math.min(min, altitude), Math.max(max, altitude)]
   )
   const middle = altitudes.length === 0 ? 0 : (low + high) / 2
   const half = 0.75 * Math.max(altitudes.length === 0 ? 0 : high - low, MIN_SPAN)
   const last = Math.max(1, colors.length - 1)
-  return colors.flatMap((color, k) => [middle - half + (2 * half * k) / last, color])
+  return Arr.flatMap(colors, (color, k) => [middle - half + (2 * half * k) / last, color])
 }
 
 const bearing = (from: TrackPoint, to: TrackPoint) => {
@@ -67,22 +70,21 @@ export const followCamera = (track: ReadonlyArray<TrackPoint>, i: number) => {
   const here = track[i]
   const from = track[j]
   const ahead = track[Math.min(track.length - 1, j + 12)]
-  if (here === undefined || from === undefined || ahead === undefined) return null
-  return {
-    center: [here[0], here[1]] as [number, number],
-    bearing: bearing(from, ahead),
-    pitch: 72,
-    zoom: 14.2,
+  if (here === undefined || from === undefined || ahead === undefined) {
+    return null
   }
+  const center: [number, number] = [here[0], here[1]]
+  return { center, bearing: bearing(from, ahead), pitch: 72, zoom: 14.2 }
 }
 
 // The orbit's camera `elapsed` ms in: the centre gliding from `from` to `to`, the bearing turning
 export const orbitCamera = (from: Center, to: Center, start: number, elapsed: number) => {
   const t = Math.min(1, Math.max(0, elapsed / GLIDE_MS))
-  return {
-    center: [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t] as [number, number],
-    bearing: start + elapsed * ORBIT_DEG_PER_MS,
-  }
+  const center: [number, number] = [
+    from[0] + (to[0] - from[0]) * t,
+    from[1] + (to[1] - from[1]) * t,
+  ]
+  return { center, bearing: start + elapsed * ORBIT_DEG_PER_MS }
 }
 
 export type Motion = 'still' | 'flight' | 'orbit'
@@ -90,8 +92,12 @@ export type Mode = Exclude<Motion, 'still'>
 
 // A press of a mode's button. It stops a running motion: always its own, and any under reduced
 // motion. From still: one step under reduced motion, else that mode.
-export const pressed = (motion: Motion, mode: Mode, reduced: boolean): Motion | 'step' =>
-  motion === mode || (reduced && motion !== 'still') ? 'still' : reduced ? 'step' : mode
+export const pressed = (motion: Motion, mode: Mode, reduced: boolean): Motion | 'step' => {
+  if (motion === mode || (reduced && motion !== 'still')) {
+    return 'still'
+  }
+  return reduced ? 'step' : mode
+}
 
 // Whether the visitor's hand moves the map, so stops a flight or an orbit. Under cooperative
 // gestures (touch screens) one finger scrolls the page and a plain wheel too: the map takes two

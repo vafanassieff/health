@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import reference from '../../test/workouts.json' with { type: 'json' }
 
@@ -8,20 +9,24 @@ import {
   formatPace,
   parseDuration,
   parsePace,
-  type WorkoutInput,
 } from './workout-builder.ts'
+import type { WorkoutInput } from './workout-builder.ts'
 
 const HR = { low: 120, high: 150 }
 
 const built = (input: WorkoutInput) => {
   const result = buildWorkout(input)
-  if (!result.ok) throw new Error(result.errors.join('; '))
+  if (!result.ok) {
+    throw new Error(Arr.join(result.errors, '; '))
+  }
   return result
 }
 
 const errors = (input: WorkoutInput) => {
   const result = buildWorkout(input)
-  if (result.ok) throw new Error('built')
+  if (result.ok) {
+    throw new Error('built')
+  }
   return result.errors
 }
 
@@ -32,7 +37,7 @@ const run = (steps: WorkoutInput['steps']): WorkoutInput => ({
 })
 
 describe('conversions', () => {
-  it('reads paces as seconds per km', () => {
+  test('reads paces as seconds per km', () => {
     for (const pace of [365, "6'05/km", "6'05", '6:05', `6'05"/km`, '6:05 min/km', '6’05/km']) {
       expect(parsePace(pace), String(pace)).toBe(365)
     }
@@ -42,7 +47,7 @@ describe('conversions', () => {
     expect(formatPace(365)).toBe("6'05/km")
   })
 
-  it('reads durations as seconds', () => {
+  test('reads durations as seconds', () => {
     const cases: ReadonlyArray<readonly [number | string, number]> = [
       [180, 180],
       ['180', 180],
@@ -57,7 +62,9 @@ describe('conversions', () => {
       ["1h30'", 5400],
       [1.5 * 60, 90],
     ]
-    for (const [input, seconds] of cases) expect(parseDuration(input), String(input)).toBe(seconds)
+    for (const [input, seconds] of cases) {
+      expect(parseDuration(input), String(input)).toBe(seconds)
+    }
     for (const input of [0, -5, 'soon', '3:75', 100_000]) {
       expect(parseDuration(input), String(input)).toBeUndefined()
     }
@@ -66,7 +73,7 @@ describe('conversions', () => {
 
 describe('buildWorkout', () => {
   // The reference plan script's own payloads (test/workouts.json), step for step
-  it('builds what the reference script posted: HR targets, strides in a repeat group', () => {
+  test('builds what the reference script posted: HR targets, strides in a repeat group', () => {
     expect(
       built({
         name: "Test - Easy 40' + 3 strides",
@@ -84,10 +91,10 @@ describe('buildWorkout', () => {
           },
         ],
       }).payload
-    ).toEqual(reference.easy)
+    ).toStrictEqual(reference.easy)
   })
 
-  it('builds intervals with pace targets, warm-up and cool-down, and estimates the duration', () => {
+  test('builds intervals with pace targets, warm-up and cool-down, and estimates the duration', () => {
     const result = built({
       name: "Test - Threshold 6x3'",
       sport: 'running',
@@ -105,15 +112,15 @@ describe('buildWorkout', () => {
         { kind: 'cooldown', duration: 600, hr: HR, note: 'Cool-down' },
       ],
     })
-    expect(result.payload).toEqual(reference.threshold)
-    expect(result.steps).toEqual([
+    expect(result.payload).toStrictEqual(reference.threshold)
+    expect(result.steps).toStrictEqual([
       'warmup 15:00 HR 120-150 (Warm-up)',
       '6× [interval 3:00 pace 5:35/km-5:45/km, recovery 1:30 (Jog)]',
       'cooldown 10:00 HR 120-150 (Cool-down)',
     ])
   })
 
-  it('builds distance steps', () => {
+  test('builds distance steps', () => {
     expect(
       built({
         name: 'Test - Race 21.1 km',
@@ -126,10 +133,10 @@ describe('buildWorkout', () => {
           { distance_m: 6098, note: 'Finish' },
         ],
       }).payload
-    ).toEqual(reference.race)
+    ).toStrictEqual(reference.race)
   })
 
-  it("builds strength circuits from Garmin's catalog, by name or by keys", () => {
+  test("builds strength circuits from Garmin's catalog, by name or by keys", () => {
     expect(
       built({
         name: 'Test - Core routine',
@@ -148,11 +155,11 @@ describe('buildWorkout', () => {
           { exercise: 'hip raise', reps: 12 },
         ],
       }).payload
-    ).toEqual(reference.core)
+    ).toStrictEqual(reference.core)
   })
 
-  it('needs exactly one way to end each step', () => {
-    expect(errors(run([{ hr: HR }]))).toEqual([
+  test('needs exactly one way to end each step', () => {
+    expect(errors(run([{ hr: HR }]))).toStrictEqual([
       'steps[0]: give exactly one of duration, distance_m, reps, lap_button: true',
     ])
     expect(errors(run([{ duration: 60, distance_m: 400 }]))[0]).toMatch(/exactly one/u)
@@ -162,7 +169,7 @@ describe('buildWorkout', () => {
     ).toMatchObject({ endCondition: { conditionTypeKey: 'lap.button' }, endConditionValue: null })
   })
 
-  it('refuses unreadable or contradictory targets', () => {
+  test('refuses unreadable or contradictory targets', () => {
     expect(errors(run([{ duration: 60, pace: { slow: 'slow', fast: "5'00" } }]))[0]).toMatch(
       /pace .* unreadable/u
     )
@@ -173,7 +180,7 @@ describe('buildWorkout', () => {
     expect(errors(run([{ duration: 'later' }]))[0]).toMatch(/duration "later" unreadable/u)
   })
 
-  it("checks exercises against Garmin's catalog, suggesting close ones", () => {
+  test("checks exercises against Garmin's catalog, suggesting close ones", () => {
     const strength = (steps: WorkoutInput['steps']): WorkoutInput => ({
       name: 'Test',
       sport: 'strength_training',
@@ -193,17 +200,17 @@ describe('buildWorkout', () => {
       errors(strength([{ exercise: 'Cat Camel', reps: 10, pace: { slow: 360, fast: 350 } }]))[0]
     ).toMatch(/no pace target/u)
     expect(errors(run([{ exercise: 'Cat Camel', reps: 10 }]))[0]).toMatch(/for strength workouts/u)
-    expect(findExercises('superman floor').map((entry) => entry.exercise)).toContain(
+    expect(Arr.map(findExercises('superman floor'), (entry) => entry.exercise)).toContain(
       'SUPERMAN_FROM_FLOOR'
     )
-    expect(findExercises('side plank')[0]).toEqual({
+    expect(findExercises('side plank')[0]).toStrictEqual({
       name: 'Side Plank',
       category: 'PLANK',
       exercise: 'SIDE_PLANK',
     })
   })
 
-  it('keeps repeat groups to repeat and steps', () => {
+  test('keeps repeat groups to repeat and steps', () => {
     expect(errors(run([{ repeat: 3, steps: [] }]))[0]).toMatch(/1 to 50 steps/u)
     expect(errors(run([{ repeat: 0, steps: [{ duration: 60 }] }]))[0]).toMatch(/repeat: a whole/u)
     expect(errors(run([{ repeat: 3, duration: 60, steps: [{ duration: 60 }] }]))[0]).toMatch(
@@ -212,7 +219,7 @@ describe('buildWorkout', () => {
     // Every problem at once, each named by its step
     expect(
       errors(run([{ duration: 'x' }, { repeat: 2, steps: [{ duration: 60 }, { reps: 0 }] }]))
-    ).toEqual([
+    ).toStrictEqual([
       'steps[0]: duration "x" unreadable',
       'steps[1].steps[1]: reps: a whole number from 1 to 500',
     ])

@@ -1,3 +1,5 @@
+import { Array as Arr, Number as Num, Option, Order } from 'effect'
+
 import { addDays, daysBetween, mondayOf, parisMinutesFromNoon } from '../days.ts'
 import { fmt, hours, plural } from '../format.ts'
 import { mean, round } from '../numbers.ts'
@@ -10,44 +12,44 @@ import type { NutritionPlan } from './plan.ts'
 // pretend to measure a gap.
 
 // Running, a kcal a km: the coach's figure (about 1 kcal per kg of body weight per km)
-export const KCAL_PER_KM = 75
+const KCAL_PER_KM = 75
 // A kg of body fat, in kcal: the usual rule of thumb
-export const KCAL_PER_KG_FAT = 7700
+const KCAL_PER_KG_FAT = 7700
 // Km a week of a first marathon plan: Hal Higdon's Novice 1, its first week and its peak
-export const MARATHON_PLAN_KM = { start: 24, peak: 64 }
+const MARATHON_PLAN_KM = { start: 24, peak: 64 }
 // Protein in a deficit to keep the lean mass (g a kg of body weight): ISSN 2017 (Jäger et al.),
 // 1.4–2.0 g/kg for athletes and more in a deficit
-export const PROTEIN_G_PER_KG = { min: 1.8, max: 2.2 }
+const PROTEIN_G_PER_KG = { min: 1.8, max: 2.2 }
 // Strength sessions a week: ACSM, resistance training two days a week at least
-export const STRENGTH_PER_WEEK = 2
+const STRENGTH_PER_WEEK = 2
 // Steps a day, and what 2 000 more burn: the coach's figures
-export const STEPS_GOAL = 10_000
-export const KCAL_PER_2000_STEPS = 100
+const STEPS_GOAL = 10_000
+const KCAL_PER_2000_STEPS = 100
 // Hours a night: AASM and SRS 2015, adults 7 h at least
-export const SLEEP_MIN_H = 7
+const SLEEP_MIN_H = 7
 // 00:30 on parisMinutesFromNoon's axis: a later bedtime is a late night
-export const LATE_BEDTIME = 750
+const LATE_BEDTIME = 750
 // More than one late night a week is room
-export const LATE_NIGHTS_MAX_SHARE = 1 / 7
+const LATE_NIGHTS_MAX_SHARE = 1 / 7
 // An illustration of a day over its target: a dessert or a drink
-export const REST_DAY_OVER_KCAL = 300
+const REST_DAY_OVER_KCAL = 300
 // The running coaches' 10 % rule, kept for the knee
-export const MAX_WEEKLY_INCREASE = 0.1
+const MAX_WEEKLY_INCREASE = 0.1
 // CIQUAL (ANSES): a croissant about 240 kcal, a pain au chocolat about 290; a 150 g skyr, a fruit
 // and 30 g of oats about 290: swapping a two-pastry breakfast saves about 200 to 300 kcal a day
-export const BREAKFAST_SWAP_KCAL = { min: 200, max: 300 }
+const BREAKFAST_SWAP_KCAL = { min: 200, max: 300 }
 // The user's week: lunch at the office 4 days, with a microwave and a fridge; cooking twice, 45 min
 // each, Sunday and Wednesday evening
-export const OFFICE_DAYS_PER_WEEK = 4
-export const COOKING_SESSIONS = { count: 2, minutes: 45 }
+const OFFICE_DAYS_PER_WEEK = 4
+const COOKING_SESSIONS = { count: 2, minutes: 45 }
 // The coach's: plain frozen vegetables in the pan, a little olive oil, about 8 min; legumes 2 to 3
 // times a week in place of pasta
-export const FROZEN_VEG_PAN_MIN = 8
-export const LEGUMES_PER_WEEK = { min: 2, max: 3 }
+const FROZEN_VEG_PAN_MIN = 8
+const LEGUMES_PER_WEEK = { min: 2, max: 3 }
 // The coach's: a snack between 17 and 18 h, out of dinner's share; a light dinner at least 2 h
 // before bed
 export const SNACK_WINDOW_H = { from: 17, to: 18 }
-export const DINNER_BEFORE_BED_H = 2
+const DINNER_BEFORE_BED_H = 2
 
 interface Window {
   readonly from: string
@@ -80,7 +82,7 @@ export interface LeverFacts {
   }>
 }
 
-export const LEVER_KEYS = [
+const LEVER_KEYS = [
   'rest-days',
   'breakfast',
   'batch-cooking',
@@ -182,6 +184,14 @@ const SNACK_LEVER: Lever = {
   text: `Une collation vers ${SNACK_WINDOW_H.from}–${SNACK_WINDOW_H.to} h (un fruit, un skyr, 2 carrés de chocolat noir), prise sur la part du dîner et pas en plus des kcal du jour : elle coupe la fringale du soir. Puis un dîner léger, au moins ${DINNER_BEFORE_BED_H} h avant le coucher conseillé ce soir (carte Café).`,
 }
 
+// Where a protein per kg falls against PROTEIN_G_PER_KG
+const placeOf = (perKg: number) => {
+  if (perKg < PROTEIN_G_PER_KG.min) {
+    return 'sous'
+  }
+  return perKg > PROTEIN_G_PER_KG.max ? 'au-dessus de' : 'dans'
+}
+
 // The plan's protein per kg of the weight (intake is not recorded: it judges the plan's target);
 // room under PROTEIN_G_PER_KG.min, fine in it or above it (more is no lever); no-data without a
 // weight
@@ -200,8 +210,7 @@ const proteinLever = (
   }
   const perKg = round(proteinG / weight.kg, 2) ?? 0
   const range = `${fmt(PROTEIN_G_PER_KG.min, 1)} à ${fmt(PROTEIN_G_PER_KG.max, 1)} g/kg, soit ${fmt(PROTEIN_G_PER_KG.min * weight.kg)} à ${fmt(PROTEIN_G_PER_KG.max * weight.kg)} g pour ${fmt(weight.kg, 1)} kg`
-  const place =
-    perKg < PROTEIN_G_PER_KG.min ? 'sous' : perKg > PROTEIN_G_PER_KG.max ? 'au-dessus de' : 'dans'
+  const place = placeOf(perKg)
   return {
     key: 'protein',
     status: place === 'sous' ? 'room' : 'fine',
@@ -289,7 +298,7 @@ const stepsLever = (steps: ReadonlyArray<number>, days: Window): Lever => {
 // Sleep over the nights: room under SLEEP_MIN_H on average, or with more than one night a week
 // asleep after 00:30 (unknown bedtimes leave that test out); no-data without a measured night
 const sleepLever = (nights: LeverFacts['nights'], window: Window): Lever => {
-  const slept = nights.flatMap((night) => (night.sleep_s === null ? [] : [night.sleep_s]))
+  const slept = Arr.flatMap(nights, (night) => (night.sleep_s === null ? [] : [night.sleep_s]))
   const average = mean(slept)
   if (average === null) {
     return {
@@ -300,12 +309,12 @@ const sleepLever = (nights: LeverFacts['nights'], window: Window): Lever => {
       text: 'Aucune nuit mesurée sur la période.',
     }
   }
-  const bedtimes = nights.flatMap((night) => {
+  const bedtimes = Arr.flatMap(nights, (night) => {
     const minutes = parisMinutesFromNoon(night.sleep_start)
     return minutes === null ? [] : [minutes]
   })
-  const late = bedtimes.filter((minutes) => minutes > LATE_BEDTIME).length
-  const share = bedtimes.length === 0 ? null : late / bedtimes.length
+  const late = Arr.filter(bedtimes, (minutes) => minutes > LATE_BEDTIME).length
+  const share = Option.getOrNull(Num.divide(late, bedtimes.length))
   const short = average / 3600 < SLEEP_MIN_H
   const room = short || (share !== null && share > LATE_NIGHTS_MAX_SHARE)
   const lateText =
@@ -327,6 +336,10 @@ const STATUS_RANK: Record<Lever['status'], number> = {
   fine: 2,
   'no-data': 3,
 }
+const ranked = Order.combine(
+  Order.mapInput(Order.Number, (lever: Lever) => STATUS_RANK[lever.status]),
+  Order.mapInput(Order.flip(Order.Number), (lever: Lever) => lever.kcal_per_day?.max ?? 0)
+)
 
 // The ten levers, ranked by status (room, untracked, fine, no-data), then by their effect's max
 // (none counts 0), then in LEVER_KEYS order (the order they are built in: the sort is stable)
@@ -338,7 +351,7 @@ export const leversOf = (input: {
   readonly weight: { readonly kg: number; readonly from: string; readonly to: string } | null
 }): Array<Lever> => {
   const { facts, windows, plan } = input
-  return [
+  const levers = [
     restDaysLever(facts.active_days, windows.days, plan.kcal.rest),
     BREAKFAST_LEVER,
     BATCH_COOKING_LEVER,
@@ -349,9 +362,6 @@ export const leversOf = (input: {
     runningLever(facts.running_km, windows.weeks),
     stepsLever(facts.steps, windows.days),
     sleepLever(facts.nights, windows.nights),
-  ].toSorted(
-    (a, b) =>
-      STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
-      (b.kcal_per_day?.max ?? 0) - (a.kcal_per_day?.max ?? 0)
-  )
+  ]
+  return Arr.sort(levers, ranked)
 }

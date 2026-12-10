@@ -1,6 +1,7 @@
-import { Option, Result, Schema } from 'effect'
+import { Array as Arr, Option, Order, Result, Schema, String as Str, pipe } from 'effect'
 
-import { type Instant, InstantSchema } from '../caffeine/intake.ts'
+import { InstantSchema } from '../caffeine/intake.ts'
+import type { Instant } from '../caffeine/intake.ts'
 import { parisWall } from '../days.ts'
 import type { StrengthLogRow } from '../tables.ts'
 
@@ -23,7 +24,7 @@ export const ExerciseId = Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,40}
 export const LOG_SOURCES = ['program', 'home'] as const
 export type LogSource = (typeof LOG_SOURCES)[number]
 
-export const LoggedSetJson = Schema.Struct({
+const LoggedSetJson = Schema.Struct({
   exercise: ExerciseId,
   name: Text(80),
   // Its set (a circuit's round), 1-based
@@ -58,9 +59,9 @@ export type SessionLog = typeof SessionLogJson.Type
 
 // Its file, relative to data/ (no ':' in a file name)
 export const logPath = (time: Instant) =>
-  `strength/log/${time.slice(0, 4)}/${time.replaceAll(':', '-')}.json`
+  `strength/log/${Str.slice(time, 0, 4)}/${Str.replaceAll(time, ':', '-')}.json`
 
-export const decodeLog = Schema.decodeUnknownOption(SessionLogJson)
+const decodeLog = Schema.decodeUnknownOption(SessionLogJson)
 
 export type LogRow = StrengthLogRow
 
@@ -78,7 +79,7 @@ const rowsOf = (file: {
       }
       const day = parisWall(Date.parse(log.time)).day
       return Result.succeed(
-        log.sets.map((set, idx) => ({
+        Arr.map(log.sets, (set, idx) => ({
           session_time: log.time,
           idx,
           day,
@@ -108,11 +109,13 @@ const rowsOf = (file: {
 export const logRows = (
   files: ReadonlyArray<{ readonly path: string; readonly json: Option.Option<unknown> }>
 ) => {
-  const outcomes = files.map((file) => [file.path, rowsOf(file)] as const)
+  const outcomes = Arr.map(files, (file) => [file.path, rowsOf(file)] as const)
   return {
-    rows: outcomes.flatMap(([, outcome]) => (Result.isSuccess(outcome) ? outcome.success : [])),
+    rows: Arr.flatMap(outcomes, ([, outcome]) =>
+      Result.isSuccess(outcome) ? outcome.success : []
+    ),
     errors: new Map(
-      outcomes.flatMap(([path, outcome]) =>
+      Arr.flatMap(outcomes, ([path, outcome]) =>
         Result.isFailure(outcome) ? [[path, outcome.failure] as const] : []
       )
     ),
@@ -123,7 +126,7 @@ export const logRows = (
 
 export const MACHINES_PATH = 'strength/machines.json'
 
-export const MachineJson = Schema.Struct({
+const MachineJson = Schema.Struct({
   // "Siège 4, dossier 2, goupille au 7"
   note: Schema.NullOr(Text(200)),
   // The steps its load moves by, when not the equipment's (a stack of 7 kg plates)
@@ -148,9 +151,10 @@ export interface LoggedSession {
 
 // The rows of strength_log as sessions, newest first, their sets in order
 export const sessionsOf = (rows: ReadonlyArray<LogRow>): Array<LoggedSession> =>
-  [...Map.groupBy(rows, (row) => row.session_time).values()]
-    .map((sets) => {
-      const ordered = sets.toSorted((a, b) => a.idx - b.idx)
+  pipe(
+    [...Map.groupBy(rows, (row) => row.session_time).values()],
+    Arr.map((sets) => {
+      const ordered = Arr.sortWith(sets, (row) => row.idx, Order.Number)
       const [first] = ordered
       return {
         time: first?.session_time ?? '',
@@ -161,15 +165,16 @@ export const sessionsOf = (rows: ReadonlyArray<LogRow>): Array<LoggedSession> =>
         title: first?.title ?? '',
         sets: ordered,
       }
-    })
-    .toSorted((a, b) => b.time.localeCompare(a.time))
+    }),
+    Arr.sortWith((session) => session.time, Order.flip(Order.String))
+  )
 
 // --- The logbook against the watch's history
 
 // The key the history follows a logged exercise by: the programme exercise's exact Garmin key,
 // the watch's sessions of it then on the same line; else its own
 export const loggedKey = (exercise: string, exactKeys: ReadonlyMap<string, string>) =>
-  exactKeys.get(exercise) ?? `JARVIS/${exercise.toUpperCase()}`
+  exactKeys.get(exercise) ?? `JARVIS/${Str.toUpperCase(exercise)}`
 
 // The logged sessions as the history reads the watch's (history.ts): an activity each, with a
 // negative id, its sets keyed by loggedKey. A day with a logged session drops the watch's sets of
@@ -182,10 +187,10 @@ export const mergeLogged = <
   logged: ReadonlyArray<LoggedSession>,
   exactKeys: ReadonlyMap<string, string>
 ) => {
-  const loggedDays = new Set(logged.map((session) => session.day))
-  const kept = watch.activities.filter((activity) => !loggedDays.has(activity.day))
-  const keptIds = new Set(kept.map((activity) => activity.id))
-  const activities = logged.map((session, index) => ({
+  const loggedDays = new Set(Arr.map(logged, (session) => session.day))
+  const kept = Arr.filter(watch.activities, (activity) => !loggedDays.has(activity.day))
+  const keptIds = new Set(Arr.map(kept, (activity) => activity.id))
+  const activities = Arr.map(logged, (session, index) => ({
     id: -(index + 1),
     day: session.day,
     name: session.title,
@@ -195,9 +200,9 @@ export const mergeLogged = <
       Math.round((Date.parse(session.finished) - Date.parse(session.time)) / 600) / 100
     ),
   }))
-  const sets = logged.flatMap((session, index) =>
-    session.sets.map((row) => {
-      const [category = null, exercise_name = null] = loggedKey(row.exercise, exactKeys).split('/')
+  const sets = Arr.flatMap(logged, (session, index) =>
+    Arr.map(session.sets, (row) => {
+      const [category, exercise_name = null] = Str.split(loggedKey(row.exercise, exactKeys), '/')
       return {
         activity_id: -(index + 1),
         idx: row.idx,
@@ -211,7 +216,7 @@ export const mergeLogged = <
   )
   return {
     activities: [...kept, ...activities],
-    watchSets: watch.sets.filter((set) => keptIds.has(set.activity_id)),
+    watchSets: Arr.filter(watch.sets, (set) => keptIds.has(set.activity_id)),
     loggedSets: sets,
   }
 }
@@ -230,14 +235,14 @@ export const doneOf = (
   }>,
   exactKey: string | null
 ) => {
-  const fromLog = logged.flatMap((session) => {
-    const sets = session.sets.filter((row) => row.exercise === exercise)
+  const fromLog = Arr.flatMap(logged, (session) => {
+    const sets = Arr.filter(session.sets, (row) => row.exercise === exercise)
     return sets.length === 0
       ? []
       : [
           {
             day: session.day,
-            sets: sets.map((row) => ({
+            sets: Arr.map(sets, (row) => ({
               reps: row.reps,
               weight_kg: row.weight_kg,
               seconds: row.seconds,
@@ -246,23 +251,26 @@ export const doneOf = (
           },
         ]
   })
-  const days = new Set(fromLog.map((done) => done.day))
+  const days = new Set(Arr.map(fromLog, (done) => done.day))
   const fromWatch =
     exactKey === null
       ? []
-      : [
-          ...Map.groupBy(
-            watch.filter((set) => set.key === exactKey && !days.has(set.day)),
-            (set) => set.day
-          ).entries(),
-        ].map(([day, sets]) => ({
-          day,
-          sets: sets.map((set) => ({
-            reps: set.reps,
-            weight_kg: set.weight_kg,
-            seconds: set.duration_s === null ? null : Math.round(set.duration_s),
-            effort: null,
-          })),
-        }))
-  return [...fromLog, ...fromWatch].toSorted((a, b) => b.day.localeCompare(a.day))
+      : Arr.map(
+          [
+            ...Map.groupBy(
+              Arr.filter(watch, (set) => set.key === exactKey && !days.has(set.day)),
+              (set) => set.day
+            ).entries(),
+          ],
+          ([day, sets]) => ({
+            day,
+            sets: Arr.map(sets, (set) => ({
+              reps: set.reps,
+              weight_kg: set.weight_kg,
+              seconds: set.duration_s === null ? null : Math.round(set.duration_s),
+              effort: null,
+            })),
+          })
+        )
+  return Arr.sortWith([...fromLog, ...fromWatch], (done) => done.day, Order.flip(Order.String))
 }

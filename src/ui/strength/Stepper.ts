@@ -1,3 +1,4 @@
+import { String as Str } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { fmt } from '../../format.ts'
@@ -26,7 +27,7 @@ export const Stepper = <M>(
         .children('−'),
       h.input
         .attrs({ inputmode: 'decimal', 'aria-label': label })
-        .value(value === null ? '' : String(value).replace('.', ','))
+        .value(value === null ? '' : Str.replace(String(value), '.', ','))
         .on('input', ({ value: typed }) => onChange(typedNumber(typed))),
       h.span.class('stepper-unit').children(unit),
       h.button

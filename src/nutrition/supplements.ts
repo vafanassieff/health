@@ -1,4 +1,4 @@
-import { Schema, SchemaTransformation } from 'effect'
+import { Schema, SchemaTransformation, Array as Arr, pipe } from 'effect'
 
 import { addDays, daysBetween } from '../days.ts'
 import { round } from '../numbers.ts'
@@ -9,11 +9,11 @@ import { Between, Day, Text } from './plan.ts'
 // truth, as every file of data/), read on each request like the plan. What to take today and
 // when, and each nutrient's daily average against its upper limit where one exists.
 
-export const MOMENTS = ['breakfast', 'lunch', 'dinner', 'bedtime', 'run'] as const
+const MOMENTS = ['breakfast', 'lunch', 'dinner', 'bedtime', 'run'] as const
 export type Moment = (typeof MOMENTS)[number]
 
-export const UNITS = ['g', 'mg', '\u00B5g'] as const
-export type Unit = (typeof UNITS)[number]
+const UNITS = ['g', 'mg', '\u00B5g'] as const
+type Unit = (typeof UNITS)[number]
 
 // MCP clients NFKC-normalise the tool descriptions, which turns the file's micro sign (U+00B5)
 // into a Greek mu (U+03BC): the model sends that spelling back. Escapes: the glyphs look the same
@@ -50,7 +50,7 @@ const Content = Schema.Struct({
   form: Schema.optionalKey(Text(60)),
 })
 
-export const SupplementJson = Schema.Struct({
+const SupplementJson = Schema.Struct({
   name: Text(120),
   brand: Text(80),
   unit_name: Text(30).annotate({ description: 'What one unit is: gélule, comprimé, dose' }),
@@ -59,7 +59,7 @@ export const SupplementJson = Schema.Struct({
     .check(
       Schema.makeFilter(
         (intakes) =>
-          new Set(intakes.map((intake) => intake.moment)).size === intakes.length ||
+          new Set(Arr.map(intakes, (intake) => intake.moment)).size === intakes.length ||
           'intakes : chaque moment une seule fois'
       )
     )
@@ -151,8 +151,12 @@ export const scheduleOn = (
   day: string
 ): Schedule => {
   const { start, stop, every_days: every } = supplement
-  if (stop !== undefined && day > stop) return { kind: 'stopped' }
-  if (day < start) return { kind: 'upcoming', next: start }
+  if (stop !== undefined && day > stop) {
+    return { kind: 'stopped' }
+  }
+  if (day < start) {
+    return { kind: 'upcoming', next: start }
+  }
   const since = daysBetween(start, day) % every
   const next = addDays(day, every - since)
   return {
@@ -184,17 +188,20 @@ export type NutrientTotal = {
 // shortcut: a `run` intake counts as daily here and is listed on every dose day by
 // supplementsOn, run or not; upgrade both when one is entered (none today)
 export const nutrientTotals = (supplements: ReadonlyArray<Supplement>): Array<NutrientTotal> => {
-  const doses = supplements.flatMap((supplement) => {
-    const units = supplement.intakes.reduce((sum, intake) => sum + intake.units, 0)
+  const doses = Arr.flatMap(supplements, (supplement) => {
+    const units = Arr.reduce(supplement.intakes, 0, (sum, intake) => sum + intake.units)
     const share = units / supplement.serving_units / supplement.every_days
-    return supplement.contents.map((content) => ({ ...content, amount: content.amount * share }))
+    return Arr.map(supplement.contents, (content) => ({
+      ...content,
+      amount: content.amount * share,
+    }))
   })
-  return [...Map.groupBy(doses, (dose) => dose.nutrient)].map(([nutrient, same]) => {
+  return Arr.map([...Map.groupBy(doses, (dose) => dose.nutrient)], ([nutrient, same]) => {
     const limit = UPPER_LIMITS[nutrient] ?? null
     const unit = limit?.unit ?? same[0]?.unit ?? 'mg'
     const perDay =
       round(
-        same.reduce((sum, dose) => sum + inUnit(dose.amount, dose.unit, unit), 0),
+        Arr.reduce(same, 0, (sum, dose) => sum + inUnit(dose.amount, dose.unit, unit)),
         2
       ) ?? 0
     const caution = CAUTIONS[nutrient] ?? null
@@ -241,26 +248,31 @@ export const supplementsOn = (
   supplements: ReadonlyArray<Supplement>,
   today: string
 ): SupplementDay => {
-  const current = supplements.flatMap((supplement) => {
+  const current = Arr.flatMap(supplements, (supplement) => {
     const schedule = scheduleOn(supplement, today)
     return schedule.kind === 'stopped' ? [] : [{ supplement, schedule }]
   })
-  const dosed = current.filter(({ schedule }) => schedule.kind === 'dose')
-  const from = current.reduce(
-    (latest, { supplement }) => (supplement.start > latest ? supplement.start : latest),
-    today
+  const dosed = Arr.filter(current, ({ schedule }) => schedule.kind === 'dose')
+  const from = Arr.reduce(current, today, (latest, { supplement }) =>
+    supplement.start > latest ? supplement.start : latest
   )
   return {
     today,
-    moments: MOMENTS.map((moment) => ({
-      moment,
-      take: dosed.flatMap(({ supplement: { name, brand, unit_name, intakes } }) =>
-        intakes
-          .filter((intake) => intake.moment === moment)
-          .map((intake) => ({ name, brand, units: intake.units, unit_name }))
-      ),
-    })).filter((moment) => moment.take.length > 0),
-    items: current.map(({ supplement: { name, brand, every_days }, schedule }) => ({
+    moments: pipe(
+      MOMENTS,
+      Arr.map((moment) => ({
+        moment,
+        take: Arr.flatMap(dosed, ({ supplement: { name, brand, unit_name, intakes } }) =>
+          pipe(
+            intakes,
+            Arr.filter((intake) => intake.moment === moment),
+            Arr.map((intake) => ({ name, brand, units: intake.units, unit_name }))
+          )
+        ),
+      })),
+      Arr.filter((moment) => moment.take.length > 0)
+    ),
+    items: Arr.map(current, ({ supplement: { name, brand, every_days }, schedule }) => ({
       name,
       brand,
       every_days,
@@ -269,7 +281,7 @@ export const supplementsOn = (
     totals: {
       from,
       nutrients: nutrientTotals(
-        supplements.filter((supplement) => {
+        Arr.filter(supplements, (supplement) => {
           const { kind } = scheduleOn(supplement, from)
           return kind === 'dose' || kind === 'off'
         })

@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, pipe, String as Str, Array as Arr } from 'effect'
 
 // The app's look and its optional parts, as the settings hold them (see settings.ts) and as the
 // pages and the API read them. Everything beyond the Garmin core (activities, runs, sleep, the
@@ -7,6 +7,7 @@ import { Schema } from 'effect'
 // The looks: `classic` (the app's own: light and dark, the system's typeface) and `paper` (ink on
 // paper: a serif for headings, hairlines, square corners)
 export const THEMES = ['classic', 'paper'] as const
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const Theme = Schema.Literals(THEMES)
 export type Theme = typeof Theme.Type
 export const DEFAULT_THEME: Theme = 'classic'
@@ -30,9 +31,11 @@ export const FEATURES = [
   'nutrition',
   'strength',
 ] as const
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
 
+// oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const SettingsJson = Schema.Struct({
   theme: Theme,
   features: Schema.Array(Feature),
@@ -41,9 +44,13 @@ export type SettingsJson = typeof SettingsJson.Type
 
 // HEALTH_FEATURES: `all`, or the features' names separated by commas
 export const parseFeatures = (text: string): ReadonlyArray<Feature> => {
-  const asked = text
-    .split(',')
-    .map((part) => part.trim().toLowerCase())
-    .filter((part) => part !== '')
-  return asked.includes('all') ? FEATURES : FEATURES.filter((feature) => asked.includes(feature))
+  const asked = new Set(
+    pipe(
+      text,
+      Str.split(','),
+      Arr.map((part) => pipe(part, Str.trim, Str.toLowerCase)),
+      Arr.filter((part) => part !== '')
+    )
+  )
+  return asked.has('all') ? FEATURES : Arr.filter(FEATURES, (feature) => asked.has(feature))
 }

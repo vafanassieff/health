@@ -1,3 +1,5 @@
+import { Array as Arr, pipe } from 'effect'
+
 import { EQUIPMENT_LABEL, kgLabel } from '../../strength/loads.ts'
 import type { Step } from '../../strength/steps.ts'
 import type { RunExercise } from '../../strength/strength.ts'
@@ -8,7 +10,11 @@ const SIDE = { left: 'côté gauche', right: 'côté droit' } as const
 const BLOCK = { warmup: 'Échauffement', main: 'Séance', cooldown: 'Étirements' } as const
 
 const joined = (parts: ReadonlyArray<string | null>) =>
-  parts.filter((part) => part !== null).join(' · ')
+  pipe(
+    parts,
+    Arr.filter((part) => part !== null),
+    Arr.join(' · ')
+  )
 
 // "Série 2 sur 3 · côté gauche", a circuit's "Tour 2 sur 3"; a drill's block
 export const setLabel = (step: Step) =>

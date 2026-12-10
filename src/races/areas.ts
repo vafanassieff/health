@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import {
   Cause,
   Clock,
@@ -11,11 +9,15 @@ import {
   FileSystem,
   Layer,
   Option,
+  Path,
   Ref,
   Schedule,
   Schema,
   Semaphore,
+  Array as Arr,
+  String as Str,
 } from 'effect'
+import { Digest } from 'effect/crypto'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 
 import { body } from '../http-body.ts'
@@ -24,7 +26,6 @@ import {
   areaBox,
   areaJson,
   awsUrl,
-  type Budget,
   bilMetres,
   DEM_ATTRIBUTION,
   DEM_BUDGET,
@@ -34,14 +35,15 @@ import {
   isJpeg,
   PHOTO_ATTRIBUTION,
   PHOTO_BUDGET,
-  type Plan,
   planFor,
-  type Tile,
+  raceArea,
   terrariumOf,
   tilesOf,
 } from './area.ts'
+import type { Budget, Plan, Tile } from './area.ts'
 import { Terrain } from './terrain.ts'
-import { AWS, type Bounds, decodePng, demFor, encodePng, orthoFor } from './terrarium.ts'
+import { AWS, decodePng, demFor, encodePng, orthoFor } from './terrarium.ts'
+import type { Bounds } from './terrarium.ts'
 
 // The map areas the server downloads itself: around a race's course or a past run's track, IGN's
 // relief (RGE ALTI, terrarium PNGs in data/terrain/<area>) and aerial photos (BD ORTHO, JPEGs in
@@ -50,7 +52,7 @@ import { AWS, type Bounds, decodePng, demFor, encodePng, orthoFor } from './terr
 // never served: terrarium.ts's guard has no dot) with its tiles.json last, then renamed into place:
 // a half-built area is never seen, and a failed one is removed.
 
-export class AreaError extends Schema.TaggedError<AreaError>()('AreaError', {
+class AreaError extends Schema.TaggedError<AreaError>()('AreaError', {
   message: Schema.String,
   // Worth asking again: a timeout, a 429, a 5xx, the network
   retryable: Schema.Boolean,
@@ -91,10 +93,33 @@ const RETRY = Schedule.exponential('1 second')
 // An area being written, or the last one being replaced
 const LEFTOVER = /^[a-z0-9-]{1,32}\.(?:part|old)$/u
 
+// tiles.json's text, indented
+const encodeTiles = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
+
+// Whose tiles a part's are: IGN's, and AWS's too where it filled the relief
+const attributionOf = (folder: 'terrain' | 'ortho', filled: boolean) => {
+  if (folder === 'ortho') {
+    return PHOTO_ATTRIBUTION
+  }
+  return filled ? `${DEM_ATTRIBUTION} · ${AWS.attribution}` : DEM_ATTRIBUTION
+}
+
+// What a build's log says of its photos
+const photosLogged = (photos: Plan | null, photographed: boolean) => {
+  if (photos === null) {
+    return 'kept'
+  }
+  return photographed
+    ? `z${photos.minzoom}-${photos.maxzoom}, ${photos.count} tiles asked`
+    : 'none at IGN'
+}
+
 export const makeAreas = (options: AreaOptions) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
     const http = yield* HttpClient.HttpClient
+    const digest = yield* Digest.Digest
     const terrain = yield* Terrain
     const dataDir = yield* Config.String('DATA_DIR')
     const progress = yield* Ref.make(new Map<string, AreaProgress>())
@@ -103,16 +128,16 @@ export const makeAreas = (options: AreaOptions) =>
     // When the next request may start (ms)
     const next = yield* Ref.make(0)
     const gap = Duration.toMillis(options.gap)
-    const remove = (path: string) => fs.remove(path, { recursive: true, force: true })
+    const remove = (target: string) => fs.remove(target, { recursive: true, force: true })
 
     // What a build cut short left behind (the server stopped mid-way): removed, as none runs yet.
     // Only the server builds areas (the single writer, see deploy/README.md).
     yield* Effect.forEach(['terrain', 'ortho'], (folder) =>
-      fs.readDirectory(join(dataDir, folder)).pipe(
+      fs.readDirectory(path.join(dataDir, folder)).pipe(
         Effect.flatMap((names) =>
           Effect.forEach(
-            names.filter((name) => LEFTOVER.test(name)),
-            (name) => remove(join(dataDir, folder, name))
+            Arr.filter(names, (name) => LEFTOVER.test(name)),
+            (name) => remove(path.join(dataDir, folder, name))
           )
         ),
         Effect.ignore
@@ -136,7 +161,9 @@ export const makeAreas = (options: AreaOptions) =>
         const start = Math.max(now, at)
         return [start - now, start + gap] as const
       })
-      if (wait > 0) yield* Effect.sleep(Duration.millis(wait))
+      if (wait > 0) {
+        yield* Effect.sleep(Duration.millis(wait))
+      }
     })
 
     // A GET's status and body (capped), asked again on a transient failure
@@ -168,8 +195,8 @@ export const makeAreas = (options: AreaOptions) =>
 
     const write = (dir: string, { z, x, y }: Tile, extension: string, bytes: Uint8Array) =>
       Effect.gen(function* () {
-        yield* fs.makeDirectory(join(dir, String(z), String(x)), { recursive: true })
-        yield* fs.writeFile(join(dir, String(z), String(x), `${y}.${extension}`), bytes)
+        yield* fs.makeDirectory(path.join(dir, String(z), String(x)), { recursive: true })
+        yield* fs.writeFile(path.join(dir, String(z), String(x), `${y}.${extension}`), bytes)
       })
 
     // A relief tile: IGN's altitudes, AWS's where IGN has none; whether AWS filled any
@@ -177,9 +204,13 @@ export const makeAreas = (options: AreaOptions) =>
       Effect.gen(function* () {
         const at = `${tile.z}/${tile.x}/${tile.y}`
         const ign = yield* get(`IGN relief ${at}`, ignElevationUrl(tile), BIL_CAP)
-        if (ign.status !== 200) return yield* refused(`IGN relief ${at}: HTTP ${ign.status}`)
+        if (ign.status !== 200) {
+          return yield* refused(`IGN relief ${at}: HTTP ${ign.status}`)
+        }
         const metres = bilMetres(ign.bytes)
-        if (metres === null) return yield* refused(`IGN relief ${at}: not a 256 px BIL`)
+        if (metres === null) {
+          return yield* refused(`IGN relief ${at}: not a 256 px BIL`)
+        }
         const fallback =
           gapsIn(metres) === 0
             ? null
@@ -192,7 +223,9 @@ export const makeAreas = (options: AreaOptions) =>
                 })
               )
         const raster = terrariumOf(metres, fallback)
-        if (raster === null) return yield* refused(`relief ${at}: a pixel without altitude`)
+        if (raster === null) {
+          return yield* refused(`relief ${at}: a pixel without altitude`)
+        }
         yield* write(dir, tile, 'png', encodePng(raster))
         return fallback !== null
       })
@@ -202,7 +235,9 @@ export const makeAreas = (options: AreaOptions) =>
       Effect.gen(function* () {
         const at = `${tile.z}/${tile.x}/${tile.y}`
         const { status, bytes } = yield* get(`IGN photo ${at}`, ignPhotoUrl(tile), PHOTO_CAP)
-        if (status === 404) return false
+        if (status === 404) {
+          return false
+        }
         if (status !== 200 || !isJpeg(bytes)) {
           return yield* refused(`IGN photo ${at}: HTTP ${status}, not a JPEG`)
         }
@@ -220,7 +255,7 @@ export const makeAreas = (options: AreaOptions) =>
       fetch: (dir: string, tile: Tile) => Effect.Effect<boolean, E>
     ) =>
       Effect.gen(function* () {
-        const dir = join(dataDir, folder, `${area}.part`)
+        const dir = path.join(dataDir, folder, `${area}.part`)
         yield* remove(dir)
         yield* fs.makeDirectory(dir, { recursive: true })
         const flags = yield* Effect.forEach(
@@ -232,23 +267,21 @@ export const makeAreas = (options: AreaOptions) =>
           yield* remove(dir)
           return false
         }
-        const attribution =
-          folder === 'ortho'
-            ? PHOTO_ATTRIBUTION
-            : flags.includes(true)
-              ? `${DEM_ATTRIBUTION} · ${AWS.attribution}`
-              : DEM_ATTRIBUTION
-        const json = areaJson(folder, area, plan, box, attribution)
-        yield* fs.writeFileString(join(dir, 'tiles.json'), `${JSON.stringify(json, null, 2)}\n`)
+        const json = yield* encodeTiles(
+          areaJson(folder, area, plan, box, attributionOf(folder, flags.includes(true)))
+        )
+        yield* fs.writeFileString(path.join(dir, 'tiles.json'), `${json}\n`)
         return true
       })
 
     // A part built, renamed into place over the area's last one
     const publish = (folder: 'terrain' | 'ortho', area: string) =>
       Effect.gen(function* () {
-        const live = join(dataDir, folder, area)
+        const live = path.join(dataDir, folder, area)
         yield* remove(`${live}.old`)
-        if (yield* fs.exists(live)) yield* fs.rename(live, `${live}.old`)
+        if (yield* fs.exists(live)) {
+          yield* fs.rename(live, `${live}.old`)
+        }
         yield* fs.rename(`${live}.part`, live)
         yield* remove(`${live}.old`)
       })
@@ -276,26 +309,24 @@ export const makeAreas = (options: AreaOptions) =>
           yield* set(area, { phase: 'photos', done: dem?.count ?? 0, total, error: null })
           photographed = yield* part('ortho', area, box, photos, photoTile)
         }
-        if (dem !== null) yield* publish('terrain', area)
-        if (photographed) yield* publish('ortho', area)
+        if (dem !== null) {
+          yield* publish('terrain', area)
+        }
+        if (photographed) {
+          yield* publish('ortho', area)
+        }
         yield* set(area, { phase: 'done', done: total, total, error: null })
         const seconds = Math.round(((yield* Clock.currentTimeMillis) - started) / 1000)
         const relief = dem === null ? 'kept' : `z${dem.minzoom}-${dem.maxzoom}, ${dem.count} tiles`
-        const photo =
-          photos === null
-            ? 'kept'
-            : photographed
-              ? `z${photos.minzoom}-${photos.maxzoom}, ${photos.count} tiles asked`
-              : 'none at IGN'
         yield* Effect.logInfo(
-          `areas: ${area} built in ${seconds} s, relief ${relief}, photos ${photo}`
+          `areas: ${area} built in ${seconds} s, relief ${relief}, photos ${photosLogged(photos, photographed)}`
         )
       }).pipe(
         one.withPermits(1),
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
-            yield* remove(join(dataDir, 'terrain', `${area}.part`)).pipe(Effect.ignore)
-            yield* remove(join(dataDir, 'ortho', `${area}.part`)).pipe(Effect.ignore)
+            yield* remove(path.join(dataDir, 'terrain', `${area}.part`)).pipe(Effect.ignore)
+            yield* remove(path.join(dataDir, 'ortho', `${area}.part`)).pipe(Effect.ignore)
             const failure = Option.getOrUndefined(Cause.findErrorOption(cause))
             const message = failure === undefined ? Cause.pretty(cause) : failure.message
             yield* Ref.update(progress, (all) => {
@@ -305,7 +336,7 @@ export const makeAreas = (options: AreaOptions) =>
                 phase: 'failed',
                 done: current?.done ?? 0,
                 total: current?.total ?? 0,
-                error: message.slice(0, 300),
+                error: Str.slice(message, 0, 300),
               })
             })
             yield* Effect.logError(`areas: ${area} failed`, cause)
@@ -315,7 +346,9 @@ export const makeAreas = (options: AreaOptions) =>
 
     const build = Effect.fn('Areas.build')(function* (area: string, bbox: Bounds) {
       const current = (yield* Ref.get(progress)).get(area)
-      if (current !== undefined && building(current.phase)) return current
+      if (current !== undefined && building(current.phase)) {
+        return current
+      }
       // What no local area holds yet: the relief, the photos, or both
       const dem = demFor(yield* terrain.areas, bbox).area === null
       const photos = orthoFor(yield* terrain.photos, bbox) === null
@@ -337,12 +370,18 @@ export const makeAreas = (options: AreaOptions) =>
 
     const read = (area: string) => Effect.map(Ref.get(progress), (all) => all.get(area) ?? null)
 
-    return Areas.of({ build, progress: read })
+    return Areas.of({
+      raceArea: (slug) => Effect.provideService(raceArea(slug), Digest.Digest, digest),
+      build,
+      progress: read,
+    })
   })
 
 export class Areas extends Context.Service<
   Areas,
   {
+    // The name of the area around a race's course
+    readonly raceArea: (slug: string) => Effect.Effect<string>
     // Starts downloading the area around a box (a course's, a run's), in the background: the
     // relief and the photos no local area holds yet, nothing when every one is there (done at
     // once) or when that area is being built already (its progress then)
@@ -351,5 +390,7 @@ export class Areas extends Context.Service<
     readonly progress: (area: string) => Effect.Effect<AreaProgress | null>
   }
 >()('health/Areas') {
-  static readonly layer = Layer.effect(Areas, makeAreas(DEFAULTS))
+  static readonly layer = Layer.effect(Areas, makeAreas(DEFAULTS)).pipe(
+    Layer.provide(Digest.layerWebCrypto)
+  )
 }

@@ -1,3 +1,4 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer takes Node's server factory
 import { createServer } from 'node:http'
 
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer'

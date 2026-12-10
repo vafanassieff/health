@@ -1,4 +1,4 @@
-import { assert, describe, it } from '@effect/vitest'
+import { assert, describe, test } from '@effect/vitest'
 
 import { arrowKey, formatValue, keptOnTouch, labelEvery, niceMax, shortDay } from './shared.ts'
 
@@ -14,14 +14,14 @@ const key = (
 })
 
 describe('formatValue', () => {
-  it('writes a number with its decimals and its unit', () => {
+  test('writes a number with its decimals and its unit', () => {
     assert.strictEqual(formatValue({ kind: 'number' }, 54.6), '55')
     assert.strictEqual(formatValue({ kind: 'number', digits: 1 }, 71.25), '71,3')
     assert.strictEqual(formatValue({ kind: 'number', unit: 'mg' }, 1250), '1\u202F250 mg')
     assert.strictEqual(formatValue({ kind: 'number', digits: 1, unit: 'kg' }, 70), '70 kg')
   })
 
-  it('writes paces, durations and times of day', () => {
+  test('writes paces, durations and times of day', () => {
     assert.strictEqual(formatValue({ kind: 'pace' }, 312), '5:12')
     assert.strictEqual(formatValue({ kind: 'pace' }, 0), '–')
     assert.strictEqual(formatValue({ kind: 'hours' }, 7500), '2 h 05')
@@ -33,13 +33,13 @@ describe('formatValue', () => {
 })
 
 describe('shortDay', () => {
-  it('writes a day without its year', () => {
+  test('writes a day without its year', () => {
     assert.strictEqual(shortDay('2026-11-03'), '3 nov.')
   })
 })
 
 describe('niceMax', () => {
-  it('rounds up to a number whose half is round too', () => {
+  test('rounds up to a number whose half is round too', () => {
     assert.strictEqual(niceMax(0), 1)
     assert.strictEqual(niceMax(-3), 1)
     assert.strictEqual(niceMax(7), 8)
@@ -50,7 +50,7 @@ describe('niceMax', () => {
 })
 
 describe('labelEvery', () => {
-  it('thins the labels down to the room there is', () => {
+  test('thins the labels down to the room there is', () => {
     assert.strictEqual(labelEvery(5, 8), 1)
     assert.strictEqual(labelEvery(30, 8), 4)
     assert.strictEqual(labelEvery(0, 8), 1)
@@ -58,14 +58,14 @@ describe('labelEvery', () => {
 })
 
 describe('arrowKey', () => {
-  it('lands on the latest mark first, then steps', () => {
+  test('lands on the latest mark first, then steps', () => {
     assert.strictEqual(arrowKey(key('ArrowLeft'), 5, null, 3), 3)
     assert.strictEqual(arrowKey(key('ArrowRight'), 5, null, 3), 3)
     assert.strictEqual(arrowKey(key('ArrowLeft'), 5, 3, 3), 2)
     assert.strictEqual(arrowKey(key('ArrowRight'), 5, 3, 3), 4)
   })
 
-  it('stops at both ends, and jumps to them', () => {
+  test('stops at both ends, and jumps to them', () => {
     assert.strictEqual(arrowKey(key('ArrowLeft'), 5, 0, 4), 0)
     assert.strictEqual(arrowKey(key('ArrowRight'), 5, 4, 4), 4)
     assert.strictEqual(arrowKey(key('Home'), 5, 3, 4), 0)
@@ -74,7 +74,7 @@ describe('arrowKey', () => {
     assert.strictEqual(arrowKey(key('ArrowLeft'), 5, null, -1), 0)
   })
 
-  it('leaves the other keys, the modified ones and an empty chart alone', () => {
+  test('leaves the other keys, the modified ones and an empty chart alone', () => {
     assert.isUndefined(arrowKey(key('Tab'), 5, 2, 4))
     assert.isUndefined(arrowKey(key('ArrowLeft', { alt: true }), 5, 2, 4))
     assert.isUndefined(arrowKey(key('ArrowRight', { shift: true }), 5, 2, 4))
@@ -83,7 +83,7 @@ describe('arrowKey', () => {
 })
 
 describe('keptOnTouch', () => {
-  it('keeps the readout when a finger lifts, clears it when a mouse leaves', () => {
+  test('keeps the readout when a finger lifts, clears it when a mouse leaves', () => {
     const left = keptOnTouch('left')
     assert.isUndefined(left({ pointerType: 'touch' }))
     assert.strictEqual(left({ pointerType: 'mouse' }), 'left')

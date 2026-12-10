@@ -1,14 +1,14 @@
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Schema, Stream, Record as Rec } from 'effect'
 
 import type { Step } from '../../strength/steps.ts'
 import type { RunExercise, SessionRun } from '../../strength/strength.ts'
 
-import { Device } from './Device.ts'
+import { Device } from './device.ts'
 
 // For the strength pages' tests: a device that keeps in memory what a browser would, with what
 // was asked of it, and a made-up session short enough to be run whole
 
-export interface TestDevice {
+interface TestDevice {
   readonly store: Map<string, string>
   readonly beeps: Array<number>
   readonly buzzes: Array<ReadonlyArray<number>>
@@ -26,7 +26,7 @@ export const deviceOf = (
   } = {}
 ) => {
   const device: TestDevice = {
-    store: new Map(Object.entries(options.store ?? {})),
+    store: new Map(Rec.toEntries(options.store ?? {})),
     beeps: [],
     buzzes: [],
     questions: [],
@@ -37,8 +37,11 @@ export const deviceOf = (
     read: (key) => Effect.sync(() => device.store.get(key) ?? null),
     write: (key, value) =>
       Effect.sync(() => {
-        if (value === null) device.store.delete(key)
-        else device.store.set(key, value)
+        if (value === null) {
+          device.store.delete(key)
+        } else {
+          device.store.set(key, value)
+        }
       }),
     unlockSound: Effect.sync(() => {
       device.unlocked += 1
@@ -70,6 +73,11 @@ export const deviceOf = (
   })
   return { device, layer }
 }
+
+const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
+
+// What a browser's storage holds of a value: its JSON
+export const jsonOf = (value: unknown) => Option.getOrThrow(encodeJson(value))
 
 export const stepOf = (step: Pick<Step, 'key' | 'exercise' | 'name'> & Partial<Step>): Step => ({
   block: 'main',

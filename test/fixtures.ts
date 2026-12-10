@@ -1,10 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { Encoder, Profile } from '@garmin/fitsdk'
-import { ConfigProvider, Effect, Layer } from 'effect'
+import {
+  ConfigProvider,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Array as Arr,
+} from 'effect'
 import { HttpClient } from 'effect/http'
 
 import { Database } from '../src/db.ts'
@@ -14,26 +19,24 @@ import type { Platform } from '../src/main.ts'
 
 // A fresh data/ and SQLite file, removed with the layer; the directory is in DATA_DIR
 const testConfig = Layer.unwrap(
-  Effect.acquireRelease(
-    Effect.sync(() => mkdtempSync(join(tmpdir(), 'garmin-'))),
-    (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
-  ).pipe(
-    Effect.map((directory) =>
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          DATA_DIR: join(directory, 'data'),
-          DATABASE_PATH: join(directory, 'garmin.db'),
-          GARMIN_SESSION_PATH: join(directory, 'session', 'garmin.json'),
-          WITHINGS_SESSION_PATH: join(directory, 'session', 'withings.json'),
-          WITHINGS_CLIENT_ID: 'client',
-          WITHINGS_CLIENT_SECRET: 'secret',
-          PASSWORD_PATH: join(directory, 'session', 'password'),
-          AUTH_DATABASE_PATH: join(directory, 'session', 'auth.db'),
-        })
-      )
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* Effect.orDie(fs.makeTempDirectoryScoped({ prefix: 'garmin-' }))
+    return ConfigProvider.layer(
+      ConfigProvider.fromUnknown({
+        DATA_DIR: path.join(directory, 'data'),
+        DATABASE_PATH: path.join(directory, 'garmin.db'),
+        GARMIN_SESSION_PATH: path.join(directory, 'session', 'garmin.json'),
+        WITHINGS_SESSION_PATH: path.join(directory, 'session', 'withings.json'),
+        WITHINGS_CLIENT_ID: 'client',
+        WITHINGS_CLIENT_SECRET: 'secret',
+        PASSWORD_PATH: path.join(directory, 'session', 'password'),
+        AUTH_DATABASE_PATH: path.join(directory, 'session', 'auth.db'),
+      })
     )
-  )
-)
+  })
+).pipe(Layer.provide(NodeServices.layer))
 
 // No HTTP unless a test fakes it (test/garmin.ts's fakeGarmin)
 const noHttp = Layer.succeed(
@@ -47,19 +50,30 @@ export const testLayer = <ROut, E>(
   http: Layer.Layer<HttpClient.HttpClient> = noHttp
 ) => part.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, http)), Layer.provide(testConfig))
 
-export const dataDir = Effect.map(Database, ({ path }) => join(dirname(path), 'data'))
+export const dataDir = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const database = yield* Database
+  return path.join(path.dirname(database.path), 'data')
+})
 
-export const put = (path: string, content: Uint8Array | string | object) =>
-  Effect.map(dataDir, (root) => {
-    const target = join(root, path)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(
-      target,
-      typeof content === 'string' || content instanceof Uint8Array
-        ? content
-        : JSON.stringify(content)
-    )
-  })
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+export const put = Effect.fnUntraced(function* (
+  path: string,
+  content: Uint8Array | string | object
+) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const target = paths.join(yield* dataDir, path)
+  yield* fs.makeDirectory(paths.dirname(target), { recursive: true })
+  if (content instanceof Uint8Array) {
+    return yield* fs.writeFile(target, content)
+  }
+  yield* fs.writeFileString(
+    target,
+    typeof content === 'string' ? content : yield* encodeJson(content)
+  )
+}, Effect.orDie)
 
 // A statement and its parameters, as a test writes it: rows(sql`SELECT … WHERE id = ${id}`)
 export interface Query {
@@ -67,7 +81,7 @@ export interface Query {
   readonly params: ReadonlyArray<unknown>
 }
 export const sql = (strings: TemplateStringsArray, ...params: ReadonlyArray<unknown>): Query => ({
-  text: strings.join('?'),
+  text: Arr.join(strings, '?'),
   params,
 })
 export const rows = <A extends object = Record<string, unknown>>(query: Query) =>
@@ -76,7 +90,9 @@ export const rows = <A extends object = Record<string, unknown>>(query: Query) =
 // A message's number in the FIT profile
 const mesgNum = (name: string) => {
   const value = Profile.MesgNum[name]
-  if (value === undefined) throw new Error(`No FIT message ${name}`)
+  if (value === undefined) {
+    throw new Error(`No FIT message ${name}`)
+  }
   return value
 }
 
@@ -93,7 +109,7 @@ export interface FitSet {
 
 // A run: one record a second at `speed` m/s, HR climbing from 130, laps of `lapSeconds`
 export const fitRun = ({
-  start = new Date('2026-10-31T06:12:40Z'),
+  start = '2026-10-31T06:12:40Z',
   seconds = 1200,
   speed = 3,
   sport = 'running',
@@ -102,7 +118,7 @@ export const fitRun = ({
   type = 'activity',
   sets = [],
 }: {
-  readonly start?: Date
+  readonly start?: Date | DateTime.DateTime | string
   readonly seconds?: number
   readonly speed?: number
   readonly sport?: string
@@ -116,13 +132,15 @@ export const fitRun = ({
   const encoder = new Encoder()
   // The profile's fields by name, strings for its enums (the decoder's own options)
   const write = (name: string, fields: object) => encoder.onMesg(mesgNum(name), fields)
-  const at = (s: number) => new Date(start.getTime() + s * 1000)
+  const startMillis = DateTime.toEpochMillis(DateTime.makeUnsafe(start))
+  // The encoder takes its timestamps as Dates
+  const at = (s: number) => DateTime.toDateUtc(DateTime.makeUnsafe(startMillis + s * 1000))
   write('FILE_ID', {
     type,
     manufacturer: 'garmin',
     product: 2157,
     garminProduct: 'fr230',
-    timeCreated: start,
+    timeCreated: at(0),
     serialNumber: 1,
   })
   write('WORKOUT', { wktName: 'Easy 20', sport })
@@ -159,7 +177,7 @@ export const fitRun = ({
     })
   }
   let clock = 60
-  sets.forEach((set, index) => {
+  for (const [index, set] of sets.entries()) {
     write('SET', {
       timestamp: at(clock + set.duration),
       startTime: at(clock),
@@ -180,10 +198,10 @@ export const fitRun = ({
       messageIndex: index * 2 + 1,
     })
     clock += 90
-  })
+  }
   write('SESSION', {
     timestamp: at(seconds),
-    startTime: start,
+    startTime: at(0),
     sport,
     subSport: 'generic',
     totalElapsedTime: seconds,

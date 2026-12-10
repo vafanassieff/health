@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import { buildWorkout, type WorkoutInput } from '../garmin/workout-builder.ts'
+import { buildWorkout } from '../garmin/workout-builder.ts'
+import type { WorkoutInput } from '../garmin/workout-builder.ts'
 
-import { type DoneSession, dayType, type PlannedSession, readSteps } from './day-type.ts'
+import { dayType, readSteps } from './day-type.ts'
+import type { DoneSession, PlannedSession } from './day-type.ts'
 
 // describeStep's lines as the builder writes them: the reader must give each step back
 const stepsOf = (input: WorkoutInput) => {
   const built = buildWorkout(input)
-  if (!built.ok) throw new Error(built.errors.join('; '))
-  return built.steps.join('\n')
+  if (!built.ok) {
+    throw new Error(Arr.join(built.errors, '; '))
+  }
+  return Arr.join(built.steps, '\n')
 }
 
 const planned = (session: Partial<PlannedSession>): PlannedSession => ({
@@ -30,7 +35,7 @@ const done = (session: Partial<DoneSession>): DoneSession => ({
 })
 
 describe('readSteps', () => {
-  it('reads back every step the builder writes, a repeat group’s flattened', () => {
+  test('reads back every step the builder writes, a repeat group’s flattened', () => {
     const run = stepsOf({
       name: 'Test',
       sport: 'running',
@@ -55,7 +60,7 @@ describe('readSteps', () => {
         },
       ],
     })
-    expect(readSteps(run)).toEqual([
+    expect(readSteps(run)).toStrictEqual([
       {
         kind: 'warmup',
         seconds: 600,
@@ -82,12 +87,12 @@ describe('readSteps', () => {
       sport: 'strength_training',
       steps: [{ category: 'PLANK', exercise_name: 'SIDE_PLANK', duration: '1:00' }],
     })
-    expect(readSteps(strength)).toEqual([
+    expect(readSteps(strength)).toStrictEqual([
       { kind: 'interval', seconds: 60, metres: null, target: null, repeated: false },
     ])
   })
 
-  it('reads the lines Garmin Connect alone writes, and leaves out what it cannot read', () => {
+  test('reads the lines Garmin Connect alone writes, and leaves out what it cannot read', () => {
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<object>]> = [
       ['interval 10:00 HR zone 4', [{ seconds: 600, target: { kind: 'hr-zone', zone: 4 } }]],
       ['interval 10:00 HR zone ?', [{ seconds: 600, target: null }]],
@@ -110,7 +115,9 @@ describe('readSteps', () => {
     for (const [steps, expected] of cases) {
       const read = readSteps(steps)
       expect(read, steps).toHaveLength(expected.length)
-      expected.forEach((step, index) => expect(read[index], steps).toMatchObject(step))
+      for (const [index, step] of expected.entries()) {
+        expect(read[index], steps).toMatchObject(step)
+      }
     }
   })
 })
@@ -120,15 +127,15 @@ describe('dayType', () => {
   const plannedDay = (session: Partial<PlannedSession>, floor: number | null = FLOOR) =>
     dayType([], [planned(session)], floor).type
 
-  it('rests on a day with nothing planned or done', () => {
-    expect(dayType([], [], FLOOR)).toEqual({
+  test('rests on a day with nothing planned or done', () => {
+    expect(dayType([], [], FLOOR)).toStrictEqual({
       type: 'rest',
       from: 'nothing',
       reason: 'rien de prévu ni de fait',
     })
   })
 
-  it('reads quality in a planned session’s HR targets against the zone-4 floor, every step', () => {
+  test('reads quality in a planned session’s HR targets against the zone-4 floor, every step', () => {
     const cases: ReadonlyArray<readonly [string, number | null, string]> = [
       // The step type `interval` is every main step's: no quality by itself
       ['interval 25:00 HR 125-150', FLOOR, 'easy'],
@@ -139,10 +146,12 @@ describe('dayType', () => {
       ['interval 10:00 HR zone 4', FLOOR, 'quality'],
       ['interval 10:00 HR zone 3', FLOOR, 'easy'],
     ]
-    for (const [steps, floor, type] of cases) expect(plannedDay({ steps }, floor), steps).toBe(type)
+    for (const [steps, floor, type] of cases) {
+      expect(plannedDay({ steps }, floor), steps).toBe(type)
+    }
   })
 
-  it('reads quality in repetitions, never in strides nor in a repeated easy HR target', () => {
+  test('reads quality in repetitions, never in strides nor in a repeated easy HR target', () => {
     const strides = stepsOf({
       name: "Test - Easy 40' + 3 strides",
       sport: 'running',
@@ -177,10 +186,12 @@ describe('dayType', () => {
       ['5× [interval 6:00 HR 125-150, recovery 1:00]', 'easy'],
       ['5× [interval 3:00 HR 165-172, recovery 2:00]', 'quality'],
     ]
-    for (const [steps, type] of cases) expect(plannedDay({ steps }), steps).toBe(type)
+    for (const [steps, type] of cases) {
+      expect(plannedDay({ steps }), steps).toBe(type)
+    }
   })
 
-  it('reads quality words in the name or the description, never a strength circuit’s steps', () => {
+  test('reads quality words in the name or the description, never a strength circuit’s steps', () => {
     expect(plannedDay({ name: "Seuil 3×10'" })).toBe('quality')
     expect(plannedDay({ description: 'Fractionné court sur piste' })).toBe('quality')
     expect(
@@ -188,7 +199,7 @@ describe('dayType', () => {
     ).toBe('easy')
   })
 
-  it('makes a long day of 75 minutes or 15 km of running, planned or done', () => {
+  test('makes a long day of 75 minutes or 15 km of running, planned or done', () => {
     expect(plannedDay({ minutes: 84 })).toBe('long')
     expect(plannedDay({ minutes: 75 })).toBe('long')
     expect(plannedDay({ minutes: 74 })).toBe('easy')
@@ -200,7 +211,7 @@ describe('dayType', () => {
       'long'
     )
     // An unknown duration or distance is not named
-    expect(dayType([], [planned({ minutes: 90 })], FLOOR)).toEqual({
+    expect(dayType([], [planned({ minutes: 90 })], FLOOR)).toStrictEqual({
       type: 'long',
       from: 'planned',
       reason: '90 min de course prévus',
@@ -209,14 +220,14 @@ describe('dayType', () => {
       '16 km de course prévus'
     )
     expect(dayType([done({ minutes: 80, km: null })], [], FLOOR).reason).toBe('80 min de course')
-    expect(dayType([done({ minutes: 122, km: 21.4, z45_minutes: 114 })], [], FLOOR)).toEqual({
+    expect(dayType([done({ minutes: 122, km: 21.4, z45_minutes: 114 })], [], FLOOR)).toStrictEqual({
       type: 'long',
       from: 'done',
       reason: '122 min et 21,4 km de course',
     })
   })
 
-  it('judges a done day by its time in zones 4–5, any sport, and replaces the plan with it', () => {
+  test('judges a done day by its time in zones 4–5, any sport, and replaces the plan with it', () => {
     const cases: ReadonlyArray<readonly [DoneSession, string]> = [
       [done({ sport: 'treadmill_running', minutes: 35, km: 5.5, z45_minutes: 22 }), 'quality'],
       [done({ minutes: 31, km: 5.4, z45_minutes: 14 }), 'easy'],
@@ -225,7 +236,9 @@ describe('dayType', () => {
       [done({ sport: 'cycling', minutes: 60, km: 25, z45_minutes: 22 }), 'quality'],
       [done({ sport: 'cycling', minutes: 120, km: 50, z45_minutes: 5 }), 'easy'],
     ]
-    for (const [session, type] of cases) expect(dayType([session], [], FLOOR).type).toBe(type)
+    for (const [session, type] of cases) {
+      expect(dayType([session], [], FLOOR).type).toBe(type)
+    }
     const plannedLong = planned({ minutes: 90 })
     expect(dayType([done({ minutes: 30 })], [plannedLong], FLOOR)).toMatchObject({
       type: 'easy',
@@ -233,16 +246,16 @@ describe('dayType', () => {
     })
   })
 
-  it('keeps what is still planned when another sport was done first, the harder of both', () => {
+  test('keeps what is still planned when another sport was done first, the harder of both', () => {
     const plannedLong = planned({ minutes: 90 })
     // A morning walk or strength session never hides the afternoon's long run
-    expect(dayType([done({ sport: 'walking', minutes: 40, km: 3 })], [plannedLong], FLOOR)).toEqual(
-      {
-        type: 'long',
-        from: 'planned',
-        reason: '90 min de course prévus',
-      }
-    )
+    expect(
+      dayType([done({ sport: 'walking', minutes: 40, km: 3 })], [plannedLong], FLOOR)
+    ).toStrictEqual({
+      type: 'long',
+      from: 'planned',
+      reason: '90 min de course prévus',
+    })
     expect(
       dayType([done({ sport: 'strength_training', km: null })], [plannedLong], FLOOR)
     ).toMatchObject({ type: 'long', from: 'planned' })

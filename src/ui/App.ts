@@ -1,38 +1,40 @@
-import { Schema } from 'effect'
+import { Schema, Array as Arr } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html, HtmlHead } from 'effect/ui/html'
 
-import { DEFAULT_THEME, type Feature } from '../features.ts'
+import { DEFAULT_THEME } from '../features.ts'
+import type { Feature } from '../features.ts'
 
-import { isActive, type Page, pagesOf, tabsOf } from './nav.ts'
-import { AccessPage } from './pages/AccessPage.ts'
-import { ActivitiesPage } from './pages/ActivitiesPage.ts'
-import { ActivityPage } from './pages/ActivityPage.ts'
-import { BodyPage } from './pages/BodyPage.ts'
-import { CaffeinePage } from './pages/CaffeinePage.ts'
-import { GarminPage } from './pages/GarminPage.ts'
-import { HomePage } from './pages/HomePage.ts'
-import { LoginPage } from './pages/LoginPage.ts'
-import { NutritionPage } from './pages/NutritionPage.ts'
-import { PasswordPage } from './pages/PasswordPage.ts'
-import { RacePage } from './pages/RacePage.ts'
-import { RacesPage } from './pages/RacesPage.ts'
-import { RunsPage } from './pages/RunsPage.ts'
-import { SettingsPage } from './pages/SettingsPage.ts'
-import { SetupPage } from './pages/SetupPage.ts'
-import { SleepPage } from './pages/SleepPage.ts'
-import { StrengthExercisesPage } from './pages/StrengthExercisesPage.ts'
-import { StrengthPage } from './pages/StrengthPage.ts'
-import { StrengthSessionPage } from './pages/StrengthSessionPage.ts'
-import { GetSettings } from './queries/GetSettings.ts'
+import { isActive, pagesOf, tabsOf } from './nav.ts'
+import type { Page } from './nav.ts'
+import { AccessPage } from './pages/access-page.ts'
+import { ActivitiesPage } from './pages/activities-page.ts'
+import { ActivityPage } from './pages/activity-page.ts'
+import { BodyPage } from './pages/body-page.ts'
+import { CaffeinePage } from './pages/caffeine-page.ts'
+import { GarminPage } from './pages/garmin-page.ts'
+import { HomePage } from './pages/home-page.ts'
+import { LoginPage } from './pages/login-page.ts'
+import { NutritionPage } from './pages/nutrition-page.ts'
+import { PasswordPage } from './pages/password-page.ts'
+import { RacePage } from './pages/race-page.ts'
+import { RacesPage } from './pages/races-page.ts'
+import { RunsPage } from './pages/runs-page.ts'
+import { SettingsPage } from './pages/settings-page.ts'
+import { SetupPage } from './pages/setup-page.ts'
+import { SleepPage } from './pages/sleep-page.ts'
+import { StrengthExercisesPage } from './pages/strength-exercises-page.ts'
+import { StrengthPage } from './pages/strength-page.ts'
+import { StrengthSessionPage } from './pages/strength-session-page.ts'
+import { GetSettings } from './queries/get-settings.ts'
 import { AppRoute, BARE, FEATURE_OF } from './routes.ts'
 
 // The app's root: the route, the chrome around the page (the header's nav; on a phone a tab bar
 // and its Plus sheet) and the page itself. The settings choose the stylesheet and which optional
 // pages exist.
 
-export const AppMessage = UiSchema.TaggedEnum({
+const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
 })
 
@@ -58,7 +60,7 @@ const NotFound = <M>(h: Html.H<M>) =>
     h.p(h.a.attr('href', AppRoute.Home.href()).children('Retour aux stats'))
   )
 
-export const AppNoDeps = Html.component({
+const AppNoDeps = Html.component({
   name: 'App',
   props: Schema.Struct({ route: AppRoute }),
   model: Schema.Struct({ route: AppRoute }),
@@ -117,7 +119,9 @@ export const AppNoDeps = Html.component({
             Setup: (route) => SetupPage(h, { key, props: { route } }),
             NotFound: () => NotFound(h),
           })
-    if (BARE.has(route._tag)) return page
+    if (BARE.has(route._tag)) {
+      return page
+    }
     const pages = pagesOf(features)
     const { more, tabs } = tabsOf(pages)
     return h.div.class('shell').children(
@@ -125,7 +129,7 @@ export const AppNoDeps = Html.component({
         .class('top')
         .children(
           h.a.class('brand').attr('href', AppRoute.Home.href()).children('Health'),
-          h.nav(pages.map((page) => PageLink(h, page, key))),
+          h.nav(Arr.map(pages, (page) => PageLink(h, page, key))),
           LogoutForm(h)
         ),
       page,
@@ -135,10 +139,13 @@ export const AppNoDeps = Html.component({
         .class('tabs')
         .attr('aria-label', 'Navigation')
         .children(
-          tabs.map((page) => PageLink(h, page, key)),
+          Arr.map(tabs, (page) => PageLink(h, page, key)),
           h.button
             .attrs({ type: 'button', popovertarget: 'more' })
-            .attr('data-status', more.some((page) => isActive(page, key)) ? 'active' : undefined)
+            .attr(
+              'data-status',
+              Arr.some(more, (page) => isActive(page, key)) ? 'active' : undefined
+            )
             .children('Plus')
         ),
       h.nav
@@ -146,7 +153,7 @@ export const AppNoDeps = Html.component({
         .attrs({ id: 'more', popover: 'auto', 'aria-label': 'Plus de pages' })
         .class('sheet')
         .children(
-          more.map((page) => PageLink(h, page, key)),
+          Arr.map(more, (page) => PageLink(h, page, key)),
           LogoutForm(h)
         )
     )

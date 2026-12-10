@@ -1,11 +1,7 @@
 import { fmt } from '../../format.ts'
 import type { NutritionPlan, DayType } from '../../nutrition/plan.ts'
-import {
-  MIN_SLOPE_SPAN_DAYS,
-  MIN_SLOPE_WEIGH_INS,
-  type Status,
-  type Trend,
-} from '../../nutrition/trend.ts'
+import { MIN_SLOPE_SPAN_DAYS, MIN_SLOPE_WEIGH_INS } from '../../nutrition/trend.ts'
+import type { Status, Trend } from '../../nutrition/trend.ts'
 
 // The words the nutrition page's cards share: a weight, a day's type, the status of the trend
 

@@ -1,8 +1,9 @@
-import { Schema } from 'effect'
+import { Schema, Array as Arr, Option, pipe, String as Str } from 'effect'
 
 import { EXERCISES } from '../garmin/workout-builder.ts'
 
-import { EQUIPMENT, type Equipment, equipmentOf } from './loads.ts'
+import { EQUIPMENT, equipmentOf } from './loads.ts'
+import type { Equipment } from './loads.ts'
 import { MODEL_MUSCLES_AND_TENDONS } from './structures.ts'
 
 // The strength programme agreed with the coach, without I/O: data/strength/program.json (the
@@ -31,21 +32,20 @@ const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,40}$/u))
 export const PROGRAM_PATH = 'strength/program.json'
 
 // The programme's phases, tied to the races' dates
-export const PHASE_KINDS = ['base', 'build', 'taper', 'mont-blanc'] as const
-export type PhaseKind = (typeof PHASE_KINDS)[number]
+const PHASE_KINDS = ['base', 'build', 'taper', 'mont-blanc'] as const
 // The phases an exercise has a dose of its own for (a taper takes another phase's, halved)
-export const DOSED_PHASES = ['build', 'mont-blanc'] as const
+const DOSED_PHASES = ['build', 'mont-blanc'] as const
 
 export type StructureId = (typeof MODEL_MUSCLES_AND_TENDONS)[number]
 const MODEL_IDS: ReadonlySet<string> = new Set(MODEL_MUSCLES_AND_TENDONS)
-export const StructureIdJson = Schema.String.check(
+const StructureIdJson = Schema.String.check(
   Schema.makeFilter(
     (id) => MODEL_IDS.has(id) || `${id} : pas un muscle ni un tendon du modèle anatomique`
   )
 )
 
 const CATALOG_KEYS: ReadonlySet<string> = new Set(
-  EXERCISES.map((entry) => `${entry.category}/${entry.exercise}`)
+  Arr.map(EXERCISES, (entry) => `${entry.category}/${entry.exercise}`)
 )
 
 // Garmin's catalog entry the watch shows: the exercise itself (exact), or the closest one when the
@@ -79,7 +79,7 @@ const DoseJson = Schema.Struct({
       'dose : exactement un de reps ou seconds'
   )
 )
-export type Dose = typeof DoseJson.Type
+type Dose = typeof DoseJson.Type
 
 const ExerciseJson = Schema.Struct({
   id: Slug,
@@ -156,8 +156,8 @@ const PhaseJson = Schema.Struct({
 export type Phase = typeof PhaseJson.Type
 
 // Where a session is best done: at the gym (its loads matter), either, or at home
-export const PLACES = ['gym', 'either', 'home'] as const
-export type PlaceKind = (typeof PLACES)[number]
+const PLACES = ['gym', 'either', 'home'] as const
+type PlaceKind = (typeof PLACES)[number]
 
 const SessionJson = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[A-Z]$/u)),
@@ -196,19 +196,29 @@ function programMismatch(program: {
   readonly sessions: ReadonlyArray<Pick<Session, 'id' | 'exercises'>>
   readonly exercises: ReadonlyArray<Pick<Exercise, 'id'>>
 }): true | string {
-  if (!program.phases.every((phase, index) => (program.phases[index - 1]?.to ?? '') < phase.from)) {
+  if (
+    !Arr.every(program.phases, (phase, index) => (program.phases[index - 1]?.to ?? '') < phase.from)
+  ) {
     return 'phases : dans l’ordre des dates, sans chevauchement'
   }
-  const ids = program.exercises.map((exercise) => exercise.id)
-  const twice = ids.find((id, index) => ids.indexOf(id) !== index)
-  if (twice !== undefined) return `exercises : ${twice} deux fois`
-  const sessionIds = program.sessions.map((session) => session.id)
-  if (new Set(sessionIds).size !== sessionIds.length) return 'sessions : un id deux fois'
+  const ids = Arr.map(program.exercises, (exercise) => exercise.id)
+  const twice = Option.getOrUndefined(Arr.findFirst(ids, (id, index) => ids.indexOf(id) !== index))
+  if (twice !== undefined) {
+    return `exercises : ${twice} deux fois`
+  }
+  const sessionIds = Arr.map(program.sessions, (session) => session.id)
+  if (new Set(sessionIds).size !== sessionIds.length) {
+    return 'sessions : un id deux fois'
+  }
   const known = new Set(ids)
-  const missing = program.sessions.flatMap((session) =>
-    session.exercises.filter((id) => !known.has(id)).map((id) => `${session.id} → ${id}`)
+  const missing = Arr.flatMap(program.sessions, (session) =>
+    pipe(
+      session.exercises,
+      Arr.filter((id) => !known.has(id)),
+      Arr.map((id) => `${session.id} → ${id}`)
+    )
   )
-  return missing.length === 0 || `sessions : exercices inconnus (${missing.join(', ')})`
+  return missing.length === 0 || `sessions : exercices inconnus (${Arr.join(missing, ', ')})`
 }
 
 // --- The default programme, 2026-11-24
@@ -218,10 +228,10 @@ type Bilateral = {
   readonly [Id in StructureId]: Id extends `${infer Name}_l` ? Name : never
 }[StructureId]
 
-// A muscle or tendon of both legs (or both sides of the trunk): its two ids, the name checked by
-// the type (the right one by the schema, the model being symmetric)
+// A muscle or tendon of both legs (or both sides of the trunk): its two ids, checked by the type
+// (the model being symmetric, the right one is a structure as the left)
 export const both = (...names: ReadonlyArray<Bilateral>): Array<StructureId> =>
-  names.flatMap((name): Array<StructureId> => [`${name}_l`, `${name}_r` as StructureId])
+  Arr.flatMap(names, (name): Array<StructureId> => [`${name}_l`, `${name}_r`])
 
 const QUADS = both('vastus_medialis', 'vastus_lateralis', 'vastus_intermedius', 'rectus_femoris')
 const HAMSTRINGS = both(
@@ -235,7 +245,7 @@ const OBLIQUES = both('external_abdominal_oblique', 'internal_abdominal_oblique'
 const ADDUCTORS = both('adductor_longus', 'adductor_brevis', 'adductor_magnus', 'gracilis')
 
 const garmin = (key: string, match: GarminKey['match'] = 'exact'): GarminKey => {
-  const [category = '', exercise_name = ''] = key.split('/')
+  const [category, exercise_name = ''] = Str.split(key, '/')
   return { category, exercise_name, match }
 }
 
@@ -628,7 +638,8 @@ export const DEFAULT_PROGRAM: StrengthProgram = {
 
 // The phase `day` falls in, null outside every phase (a recovery week)
 export const phaseOn = (phases: ReadonlyArray<Phase>, day: string): Phase | null =>
-  phases.find((phase) => phase.from <= day && day <= phase.to) ?? null
+  Option.getOrUndefined(Arr.findFirst(phases, (phase) => phase.from <= day && day <= phase.to)) ??
+  null
 
 export type Variant = 'gym' | 'maison'
 
@@ -709,12 +720,22 @@ export const sessionPlan = (
   variant: Variant
 ): SessionPlan | null => {
   const phase = phaseOn(program.phases, day)
-  const session = program.sessions.find((candidate) => candidate.id === id)
-  if (phase === null || session === undefined) return null
-  const exercises = session.exercises.flatMap((exerciseId) => {
-    const exercise = program.exercises.find((candidate) => candidate.id === exerciseId)
-    if (exercise === undefined) return []
-    if (exercise.phases !== undefined && !exercise.phases.includes(phase.kind)) return []
+  const session = Option.getOrUndefined(
+    Arr.findFirst(program.sessions, (candidate) => candidate.id === id)
+  )
+  if (phase === null || session === undefined) {
+    return null
+  }
+  const exercises = Arr.flatMap(session.exercises, (exerciseId) => {
+    const exercise = Option.getOrUndefined(
+      Arr.findFirst(program.exercises, (candidate) => candidate.id === exerciseId)
+    )
+    if (exercise === undefined) {
+      return []
+    }
+    if (exercise.phases !== undefined && !exercise.phases.includes(phase.kind)) {
+      return []
+    }
     return [prescribe(exercise, phase, variant)]
   })
   return { session, phase, variant, exercises }
@@ -738,18 +759,28 @@ export const placeOf = (
   gym: SessionPlan | null,
   home: SessionPlan | null
 ): Place => {
-  if (session.place !== undefined) return session.place
-  const lost = (gym?.exercises ?? []).filter(
-    (exercise) =>
-      LOADED.has(exercise.equipment) &&
-      !LOADED.has(
-        home?.exercises.find((other) => other.id === exercise.id)?.equipment ?? 'bodyweight'
-      )
+  if (session.place !== undefined) {
+    return session.place
+  }
+  // An exercise's equipment at home: the body weight when the home session does not have it
+  const atHome = (id: string): Equipment =>
+    pipe(
+      home?.exercises ?? [],
+      Arr.findFirst((other) => other.id === id),
+      Option.match({ onNone: () => 'bodyweight', onSome: (other) => other.equipment })
+    )
+  const lost = Arr.filter(
+    gym?.exercises ?? [],
+    (exercise) => LOADED.has(exercise.equipment) && !LOADED.has(atHome(exercise.id))
   )
   if (gym !== null && lost.length > 0 && lost.length * 3 >= gym.exercises.length) {
     return {
       best: 'gym',
-      why: `Sans charge à la maison : ${lost.map((exercise) => exercise.name).join(', ')}.`,
+      why: `Sans charge à la maison : ${pipe(
+        lost,
+        Arr.map((exercise) => exercise.name),
+        Arr.join(', ')
+      )}.`,
     }
   }
   return {
@@ -760,7 +791,7 @@ export const placeOf = (
 
 // The session after `last` in the programme's order (the first after none): A, B, A…
 export const nextSession = (program: StrengthProgram, last: string | null): string => {
-  const ids = program.sessions.map((session) => session.id)
+  const ids = Arr.map(program.sessions, (session) => session.id)
   const at = last === null ? -1 : ids.indexOf(last)
   return ids[(at + 1) % ids.length] ?? ids[0] ?? 'A'
 }

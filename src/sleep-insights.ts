@@ -1,3 +1,5 @@
+import { Array as Arr, DateTime, Number as Num, Option, Order, pipe } from 'effect'
+
 import { MIN_NIGHTS, TAG_BEFORE_DAYS } from './api/periods.ts'
 import type { Instant } from './caffeine/intake.ts'
 import { addDays, earlierDay } from './days.ts'
@@ -208,7 +210,7 @@ export interface Regularity {
   readonly weekdays: ReadonlyArray<WeekdayRow>
 }
 
-export type Tag = 'supplements' | 'alcohol'
+type Tag = 'supplements' | 'alcohol'
 
 // A supplement of data/nutrition/supplements.json, as the tags read it: its name and first day
 export type Started = Pick<Supplement, 'name' | 'start'>
@@ -231,14 +233,14 @@ export type TaggedNight = {
   | { readonly source: 'supplements' }
 )
 
-export interface Side {
+interface Side {
   readonly nights: number
   readonly score: Measured
   readonly hrv: Measured
   readonly resting_hr: Measured
 }
 
-export type Since =
+type Since =
   | {
       readonly kind: 'too-few'
       readonly first_night: string
@@ -298,9 +300,9 @@ export interface SleepInsights {
 // 23:30, 00:30, 01:30 and 02:30 on the noon axis
 const BEDTIME_EDGES = [690, 750, 810, 870]
 // 6 h to 8 h by half-hours
-const DURATION_EDGES = [6, 6.5, 7, 7.5, 8].map((h) => h * 3600)
+const DURATION_EDGES = Arr.map([6, 6.5, 7, 7.5, 8], (h) => h * 3600)
 // From dinner to sleep: 2 h and 3 h
-const DINNER_GAP_EDGES = [2, 3].map((h) => h * 3600)
+const DINNER_GAP_EDGES = Arr.map([2, 3], (h) => h * 3600)
 const EVENINGS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche']
 // Student's t for a two-sided 95 % interval, 1 to 30 degrees of freedom; 1.96 past them
 const T95 = [
@@ -316,7 +318,7 @@ const NO_ALCOHOL =
   /sans (?:boire d['’])?alcool|pas (?:bu |pris )?d['’]alcool|z[ée]ro alcool|aucun alcool/iu
 
 // To one decimal
-const tenth = (value: number) => Math.round(value * 10) / 10
+const tenth = (value: number) => Num.round(value, 1)
 // A count of tenths, for comparisons without float error
 const inTenths = (value: number) => Math.round(value * 10)
 // Down to 5 minutes
@@ -328,16 +330,18 @@ const roundTo5 = (minutes: number) => Math.round(minutes / 5) * 5
 export const sleptOnly = <N extends { readonly sleep_s: number | null }>(
   nights: ReadonlyArray<N>
 ): Array<N & { readonly sleep_s: number }> =>
-  nights.filter((night): night is N & { readonly sleep_s: number } => night.sleep_s !== null)
+  Arr.filter(nights, (night): night is N & { readonly sleep_s: number } => night.sleep_s !== null)
 
 // The mean of the values there, its n and its 95 % half-width t(n−1)·s/√n (s the sample SD), both
 // to one decimal; too few under MIN_NIGHTS values
 export const measure = (values: ReadonlyArray<number | null>): Measured => {
   const known = present(values)
   const average = mean(known)
-  if (average === null || known.length < MIN_NIGHTS) return { kind: 'few', n: known.length }
+  if (average === null || known.length < MIN_NIGHTS) {
+    return { kind: 'few', n: known.length }
+  }
   const sd = Math.sqrt(
-    known.reduce((sum, value) => sum + (value - average) ** 2, 0) / (known.length - 1)
+    Arr.reduce(known, 0, (sum, value) => sum + (value - average) ** 2) / (known.length - 1)
   )
   const t = T95[known.length - 2] ?? 1.96
   return {
@@ -350,11 +354,11 @@ export const measure = (values: ReadonlyArray<number | null>): Measured => {
 
 // The recovery measures of a set of nights
 const recoveryOf = (nights: ReadonlyArray<SleptNight>): Recovery => ({
-  score: measure(nights.map((night) => night.sleep_score)),
-  hrv: measure(nights.map((night) => night.hrv)),
-  resting_hr: measure(nights.map((night) => night.resting_hr)),
-  body_battery: measure(nights.map((night) => night.body_battery_wake)),
-  readiness: measure(nights.map((night) => night.readiness)),
+  score: measure(Arr.map(nights, (night) => night.sleep_score)),
+  hrv: measure(Arr.map(nights, (night) => night.hrv)),
+  resting_hr: measure(Arr.map(nights, (night) => night.resting_hr)),
+  body_battery: measure(Arr.map(nights, (night) => night.body_battery_wake)),
+  readiness: measure(Arr.map(nights, (night) => night.readiness)),
 })
 
 // The nights split by consecutive edges, [from, to), open below the first and above the last; a
@@ -364,12 +368,12 @@ const bucketsOf = (
   edges: ReadonlyArray<number>,
   value: (night: SleptNight) => number | null
 ) =>
-  [null, ...edges].map((from, index) => {
+  Arr.map([null, ...edges], (from, index) => {
     const to = edges[index] ?? null
     return {
       from,
       to,
-      nights: nights.filter((night) => {
+      nights: Arr.filter(nights, (night) => {
         const at = value(night)
         return at !== null && (from === null || at >= from) && (to === null || at < to)
       }),
@@ -380,57 +384,87 @@ const bucketsOf = (
 const bucketOf = (label: string, nights: ReadonlyArray<SleptNight>): Bucket => ({
   label,
   nights: nights.length,
-  median_s: median(nights.map((night) => night.sleep_s)),
+  median_s: median(Arr.map(nights, (night) => night.sleep_s)),
   recovery: recoveryOf(nights),
 })
 
 // "avant 23:30", "23:30–00:30", "après 02:30"
 const clockSpan = (from: number | null, to: number | null) => {
-  if (from === null) return `avant ${clock(to ?? 0)}`
-  if (to === null) return `après ${clock(from)}`
+  if (from === null) {
+    return `avant ${clock(to ?? 0)}`
+  }
+  if (to === null) {
+    return `après ${clock(from)}`
+  }
   return `${clock(from)}–${clock(to)}`
 }
 
 // "moins de 6 h 00", "6 h 00 – 6 h 30", "8 h 00 et plus"
 const hoursSpan = (from: number | null, to: number | null) => {
-  if (from === null) return `moins de ${hours(to ?? 0)}`
-  if (to === null) return `${hours(from)} et plus`
+  if (from === null) {
+    return `moins de ${hours(to ?? 0)}`
+  }
+  if (to === null) {
+    return `${hours(from)} et plus`
+  }
   return `${hours(from)} – ${hours(to)}`
 }
 
 // Nights by the time they fell asleep: before 23:30, hour by hour to 02:30, then after
 export const bedtimeBuckets = (nights: ReadonlyArray<SleptNight>): Array<BedtimeBucket> =>
-  bucketsOf(nights, BEDTIME_EDGES, (night) => night.bed_min).map(({ from, to, nights: part }) => ({
-    ...bucketOf(clockSpan(from, to), part),
-    from_min: from,
-    to_min: to,
-  }))
+  Arr.map(
+    bucketsOf(nights, BEDTIME_EDGES, (night) => night.bed_min),
+    ({ from, to, nights: part }) => ({
+      ...bucketOf(clockSpan(from, to), part),
+      from_min: from,
+      to_min: to,
+    })
+  )
 
 // Nights by the sleep they had: under 6 h, half-hour by half-hour to 8 h, then 8 h and more
 export const durationBuckets = (nights: ReadonlyArray<SleptNight>): Array<DurationBucket> =>
-  bucketsOf(nights, DURATION_EDGES, (night) => night.sleep_s).map(({ from, to, nights: part }) => ({
-    ...bucketOf(hoursSpan(from, to), part),
-    from_s: from,
-    to_s: to,
-  }))
+  Arr.map(
+    bucketsOf(nights, DURATION_EDGES, (night) => night.sleep_s),
+    ({ from, to, nights: part }) => ({
+      ...bucketOf(hoursSpan(from, to), part),
+      from_s: from,
+      to_s: to,
+    })
+  )
 
 // Where more sleep stops helping: the shortest measured duration bucket at or before the best one
 // from which every measured bucket up to the best stays within PLATEAU_POINTS of it, on the
 // one-decimal means shown (compared in tenths, exactly); null when none is measured
 export const plateauOf = (buckets: ReadonlyArray<DurationBucket>): Plateau | null => {
-  const measured = buckets.flatMap((bucket) =>
+  const measured = Arr.flatMap(buckets, (bucket) =>
     bucket.recovery.score.kind === 'measured' && bucket.median_s !== null
       ? [{ bucket, score: bucket.recovery.score.mean, sleep_s: bucket.median_s }]
       : []
   )
-  const top = Math.max(...measured.map((m) => m.score))
+  if (!Arr.isArrayNonEmpty(measured)) {
+    return null
+  }
+  const top = Arr.max(
+    Arr.map(measured, (m) => m.score),
+    Order.Number
+  )
   // The best bucket, the earlier on a tie
-  const best = measured.findIndex((m) => m.score === top)
+  const best = Option.getOrElse(
+    Arr.findFirstIndex(measured, (m) => m.score === top),
+    () => -1
+  )
   const close = (m: { readonly score: number }) =>
     inTenths(top) - inTenths(m.score) <= PLATEAU_POINTS * 10
-  const start = measured.findIndex((_, at) => measured.slice(at, best + 1).every((m) => close(m)))
+  const start = Option.getOrElse(
+    Arr.findFirstIndex(measured, (_, at) =>
+      Arr.every(measured.slice(at, best + 1), (m) => close(m))
+    ),
+    () => -1
+  )
   const found = measured[start]
-  if (found === undefined) return null
+  if (found === undefined) {
+    return null
+  }
   return {
     label: found.bucket.label,
     sleep_s: found.sleep_s,
@@ -443,9 +477,11 @@ export const plateauOf = (buckets: ReadonlyArray<DurationBucket>): Plateau | nul
 // The bedtime bucket with the best mean score shown (one decimal, 5 nights or more), the earlier
 // one on a tie
 export const bestOf = (buckets: ReadonlyArray<BedtimeBucket>): Best | null =>
-  buckets.reduce<Best | null>((best, bucket) => {
+  Arr.reduce<BedtimeBucket, Best | null>(buckets, null, (best, bucket) => {
     const score = bucket.recovery.score
-    if (score.kind !== 'measured' || (best !== null && score.mean <= best.score)) return best
+    if (score.kind !== 'measured' || (best !== null && score.mean <= best.score)) {
+      return best
+    }
     return {
       label: bucket.label,
       from_min: bucket.from_min,
@@ -453,17 +489,25 @@ export const bestOf = (buckets: ReadonlyArray<BedtimeBucket>): Best | null =>
       score: score.mean,
       nights: bucket.nights,
     }
-  }, null)
+  })
 
 // The weekday of a night's evening, 0 Monday … 6 Sunday: its day is the morning after
-export const eveningOf = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 5) % 7
+export const eveningOf = (day: string) =>
+  (DateTime.getPartUtc(DateTime.makeUnsafe(`${day}T00:00:00Z`), 'weekDay') + 5) % 7
 
 // Friday's and Saturday's nights
-const weekendNight = (night: SleptNight) => eveningOf(night.day) >= 4 && eveningOf(night.day) <= 5
+const weekendNight = (night: SleptNight) =>
+  Num.between(eveningOf(night.day), { minimum: 4, maximum: 5 })
 
 // The median wake time of the weekday mornings (Monday to Friday), from 5 mornings
 export const weekdayWake = (nights: ReadonlyArray<SleptNight>): Anchor => {
-  const wakes = present(nights.filter((night) => !weekendNight(night)).map((n) => n.wake_min))
+  const wakes = present(
+    pipe(
+      nights,
+      Arr.filter((night) => !weekendNight(night)),
+      Arr.map((n) => n.wake_min)
+    )
+  )
   const wake = median(wakes)
   return wake === null || wakes.length < MIN_NIGHTS
     ? { kind: 'few', mornings: wakes.length }
@@ -554,11 +598,11 @@ export const debtOf = (
   today: string,
   target_s: number
 ): Debt => {
-  const week = nights.filter((night) => night.day > addDays(today, -7) && night.day <= today)
+  const week = Arr.filter(nights, (night) => night.day > addDays(today, -7) && night.day <= today)
   return {
     target_s,
     nights: week.length,
-    debt_s: Math.round(week.reduce((sum, night) => sum + target_s - night.sleep_s, 0)),
+    debt_s: Math.round(Arr.reduce(week, 0, (sum, night) => sum + target_s - night.sleep_s)),
   }
 }
 
@@ -595,7 +639,7 @@ export const tonightOf = ({
     sentence:
       earlier_min === 0
         ? `Ce soir, endormi à ${clock(bed)} pour un lever à ${clock(window.wake_min)} : dette sous ${hours(DEBT_LIMIT_S)}, ${last_s === null ? 'nuit dernière pas encore synchronisée' : 'nuit dernière pas courte'}, pas de grosse séance demain.`
-        : `Ce soir, endormi à ${clock(bed)}, ${EARLIER_MIN} min plus tôt, pour un lever à ${clock(window.wake_min)} : ${reasons.join(' ; ')}. Pas plus tôt : bien avant son heure, on s'endort rarement plus vite.`,
+        : `Ce soir, endormi à ${clock(bed)}, ${EARLIER_MIN} min plus tôt, pour un lever à ${clock(window.wake_min)} : ${Arr.join(reasons, ' ; ')}. Pas plus tôt : bien avant son heure, on s'endort rarement plus vite.`,
   }
 }
 
@@ -620,13 +664,16 @@ export const mealAdviceOf = ({
 
 // Why the window can't be computed, in French
 const tooFewReason = (plateau: Plateau | null, anchor: Anchor, awake_s: number | null) =>
-  `Pas assez de nuits : ${present([
-    plateau === null ? `aucune tranche de durée n'a ${MIN_NIGHTS} nuits avec un score` : null,
-    anchor.kind === 'few'
-      ? `${anchor.mornings} réveil${anchor.mornings > 1 ? 's' : ''} en semaine sur les ${MIN_NIGHTS} qu'il faut`
-      : null,
-    awake_s === null ? "pas de temps d'éveil mesuré" : null,
-  ]).join(', ')}.`
+  `Pas assez de nuits : ${Arr.join(
+    present([
+      plateau === null ? `aucune tranche de durée n'a ${MIN_NIGHTS} nuits avec un score` : null,
+      anchor.kind === 'few'
+        ? `${anchor.mornings} réveil${anchor.mornings > 1 ? 's' : ''} en semaine sur les ${MIN_NIGHTS} qu'il faut`
+        : null,
+      awake_s === null ? "pas de temps d'éveil mesuré" : null,
+    ]),
+    ', '
+  )}.`
 
 // The window, the debt and tonight's advice, or what is missing for them
 const planOf = ({
@@ -660,7 +707,11 @@ const planOf = ({
   }
   const window = windowOf({ anchor, plateau, awake_s, best })
   const debt = debtOf(nights, today, window.sleep_s)
-  const last_s = nights.find((night) => night.day === today)?.sleep_s ?? null
+  const last_s = pipe(
+    Arr.findFirst(nights, (night) => night.day === today),
+    Option.map((night) => night.sleep_s),
+    Option.getOrNull
+  )
   const tonight = tonightOf({ window, debt, last_s, tomorrow })
   return { kind: 'plan', window, debt, tonight, meal_timing: mealAdviceOf(tonight) }
 }
@@ -676,14 +727,14 @@ const spreadOf = (minutes: ReadonlyArray<number | null>): Spread => {
 
 // The mid-sleeps, on the noon axis, of the nights that have both times
 const midSleeps = (nights: ReadonlyArray<SleptNight>) =>
-  nights.flatMap((night) =>
+  Arr.flatMap(nights, (night) =>
     night.bed_min === null || night.wake_min === null ? [] : [(night.bed_min + night.wake_min) / 2]
   )
 
 // The weekend's mean mid-sleep against the weekdays', in whole minutes, from MIN_NIGHTS each
 const jetlagOf = (nights: ReadonlyArray<SleptNight>): Jetlag => {
-  const weekend = midSleeps(nights.filter((night) => weekendNight(night)))
-  const weekday = midSleeps(nights.filter((night) => !weekendNight(night)))
+  const weekend = midSleeps(Arr.filter(nights, (night) => weekendNight(night)))
+  const weekday = midSleeps(Arr.filter(nights, (night) => !weekendNight(night)))
   const late = mean(weekend)
   const usual = mean(weekday)
   const shift =
@@ -701,23 +752,23 @@ const weekdayRow = (
   evening: number,
   label: string
 ): WeekdayRow => {
-  const those = nights.filter((night) => eveningOf(night.day) === evening)
+  const those = Arr.filter(nights, (night) => eveningOf(night.day) === evening)
   return {
     evening,
     label,
     nights: those.length,
-    bed_min: round(median(present(those.map((night) => night.bed_min)))),
-    score: measure(those.map((night) => night.sleep_score)),
+    bed_min: round(median(present(Arr.map(those, (night) => night.bed_min)))),
+    score: measure(Arr.map(those, (night) => night.sleep_score)),
   }
 }
 
 // How regular the nights are: the spread of bedtimes and wake times, the weekend's shift (social
 // jetlag) and each evening of the week
 export const regularityOf = (nights: ReadonlyArray<SleptNight>): Regularity => ({
-  bed_sd: spreadOf(nights.map((night) => night.bed_min)),
-  wake_sd: spreadOf(nights.map((night) => night.wake_min)),
+  bed_sd: spreadOf(Arr.map(nights, (night) => night.bed_min)),
+  wake_sd: spreadOf(Arr.map(nights, (night) => night.wake_min)),
   social_jetlag: jetlagOf(nights),
-  weekdays: EVENINGS.map((label, evening) => weekdayRow(nights, evening, label)),
+  weekdays: Arr.map(EVENINGS, (label, evening) => weekdayRow(nights, evening, label)),
 })
 
 // A meal with its instant (epoch ms), parsed once and shared by every night
@@ -727,17 +778,23 @@ type TimedMeal = MealTime & { readonly at: number }
 // sleep_start, the last meal before falling asleep and the first in the 12 h after sleep_end. Null
 // without sleep_start or such a dinner; a meal between falling asleep and waking counts for neither.
 const dinnerNight = (night: SleptNight, meals: ReadonlyArray<TimedMeal>): DinnerNight | null => {
-  if (night.sleep_start === null) return null
+  if (night.sleep_start === null) {
+    return null
+  }
   const onset = Date.parse(night.sleep_start)
-  const before = meals.filter((meal) => meal.at <= onset && meal.at > onset - MEAL_WINDOW_MS)
-  const dinner = before.findLast((meal) => meal.kind === 'dinner')
+  const before = Arr.filter(meals, (meal) => meal.at <= onset && meal.at > onset - MEAL_WINDOW_MS)
+  const dinner = Option.getOrUndefined(Arr.findLast(before, (meal) => meal.kind === 'dinner'))
   const last = before.at(-1)
-  if (dinner === undefined || last === undefined) return null
+  if (dinner === undefined || last === undefined) {
+    return null
+  }
   const wake = night.sleep_end === null ? null : Date.parse(night.sleep_end)
   const first =
     wake === null
       ? undefined
-      : meals.find((meal) => meal.at >= wake && meal.at < wake + MEAL_WINDOW_MS)
+      : Option.getOrUndefined(
+          Arr.findFirst(meals, (meal) => meal.at >= wake && meal.at < wake + MEAL_WINDOW_MS)
+        )
   return {
     night: night.day,
     dinner: dinner.time,
@@ -754,8 +811,8 @@ export const dinnerNights = (
   nights: ReadonlyArray<SleptNight>,
   meals: ReadonlyArray<MealTime>
 ): Array<DinnerNight> => {
-  const timed = meals.map((meal) => ({ ...meal, at: Date.parse(meal.time) }))
-  return present(nights.map((night) => dinnerNight(night, timed)))
+  const timed = Arr.map(meals, (meal) => ({ ...meal, at: Date.parse(meal.time) }))
+  return present(Arr.map(nights, (night) => dinnerNight(night, timed)))
 }
 
 // The nights by the gap from their dinner to sleep: under 2 h, 2 h to 3 h, 3 h and more
@@ -763,8 +820,9 @@ export const dinnerGapBuckets = (
   nights: ReadonlyArray<SleptNight>,
   dinners: ReadonlyArray<DinnerNight>
 ): Array<DurationBucket> => {
-  const gaps = new Map(dinners.map((dinner) => [dinner.night, dinner.gap_s]))
-  return bucketsOf(nights, DINNER_GAP_EDGES, (night) => gaps.get(night.day) ?? null).map(
+  const gaps = new Map(Arr.map(dinners, (dinner) => [dinner.night, dinner.gap_s]))
+  return Arr.map(
+    bucketsOf(nights, DINNER_GAP_EDGES, (night) => gaps.get(night.day) ?? null),
     ({ from, to, nights: part }) => ({
       ...bucketOf(hoursSpan(from, to), part),
       from_s: from,
@@ -782,21 +840,28 @@ const tagsIn = (text: string): Array<Tag> =>
 
 // The starts the tags read: begun by `today`, named as a sleep supplement, as the notes are
 export const startedBy = (supplements: ReadonlyArray<Started>, today: string): Array<Started> =>
-  supplements.filter((supplement) => supplement.start <= today && SUPPLEMENTS.test(supplement.name))
+  Arr.filter(
+    supplements,
+    (supplement) => supplement.start <= today && SUPPLEMENTS.test(supplement.name)
+  )
 
 // The notes naming a supplement
 const supplementNotes = (notes: ReadonlyArray<Note>) =>
-  notes.filter((note) => SUPPLEMENTS.test(note.text))
+  Arr.filter(notes, (note) => SUPPLEMENTS.test(note.text))
 
 // The earliest of the first note naming a supplement and the first start, whatever their order
 export const supplementsSince = (
   notes: ReadonlyArray<Note>,
   started: ReadonlyArray<Started>
 ): string | null =>
-  [
-    ...supplementNotes(notes).map((note) => note.day),
-    ...started.map((supplement) => supplement.start),
-  ].reduce<string | null>((first, day) => (first === null ? day : earlierDay(first, day)), null)
+  Arr.reduce<string, string | null>(
+    [
+      ...Arr.map(supplementNotes(notes), (note) => note.day),
+      ...Arr.map(started, (supplement) => supplement.start),
+    ],
+    null,
+    (first, day) => (first === null ? day : earlierDay(first, day))
+  )
 
 // The first night of the before side, for supplements first taken on `since`
 const beforeFrom = (since: string) => addDays(since, 1 - TAG_BEFORE_DAYS)
@@ -809,17 +874,20 @@ export const firstDayRead = (from: string, since: string | null) =>
 // A side of a "since" comparison
 const sideOf = (nights: ReadonlyArray<SleptNight>): Side => ({
   nights: nights.length,
-  score: measure(nights.map((night) => night.sleep_score)),
-  hrv: measure(nights.map((night) => night.hrv)),
-  resting_hr: measure(nights.map((night) => night.resting_hr)),
+  score: measure(Arr.map(nights, (night) => night.sleep_score)),
+  hrv: measure(Arr.map(nights, (night) => night.hrv)),
+  resting_hr: measure(Arr.map(nights, (night) => night.resting_hr)),
 })
 
 // The nights since the supplements' first day (a note's or a start's) against the 28 days before,
 // from 14 nights each
 const sinceOf = (since: string, nights: ReadonlyArray<SleptNight>): Since => {
   const first_night = addDays(since, 1)
-  const before = nights.filter((night) => night.day >= beforeFrom(since) && night.day < first_night)
-  const after = nights.filter((night) => night.day >= first_night)
+  const before = Arr.filter(
+    nights,
+    (night) => night.day >= beforeFrom(since) && night.day < first_night
+  )
+  const after = Arr.filter(nights, (night) => night.day >= first_night)
   return before.length < TAG_MIN_NIGHTS || after.length < TAG_MIN_NIGHTS
     ? {
         kind: 'too-few',
@@ -836,21 +904,21 @@ const startsByDay = (started: ReadonlyArray<Started>) =>
   new Map(
     Array.from(
       Map.groupBy(started, (supplement) => supplement.start),
-      ([day, begun]) => [day, begun.map((supplement) => supplement.name)]
+      ([day, begun]) => [day, Arr.map(begun, (supplement) => supplement.name)]
     )
   )
 
 // By day, the time of its earliest note naming a supplement: the one that carries its starts
-const firstSupplementNotes = (notes: ReadonlyArray<Note>) =>
-  new Map(
-    Array.from(
-      Map.groupBy(supplementNotes(notes), (note) => note.day),
-      ([day, ofDay]) => [
-        day,
-        ofDay.reduce((first, note) => (note.time < first.time ? note : first)).time,
-      ]
-    )
-  )
+const firstSupplementNotes = (notes: ReadonlyArray<Note>) => {
+  const firsts = new Map<string, string>()
+  for (const note of supplementNotes(notes)) {
+    const first = firsts.get(note.day)
+    if (first === undefined || note.time < first) {
+      firsts.set(note.day, note.time)
+    }
+  }
+  return firsts
+}
 
 // The night after `day` and its numbers, from the nights by day
 const nightAfter = (day: string, byDay: ReadonlyMap<string, SleptNight>) => {
@@ -883,13 +951,15 @@ export const tagsOf = ({
   readonly span: ReadonlyArray<SleptNight>
   readonly history: ReadonlyArray<SleptNight>
 }): Tags => {
-  const byDay = new Map(span.map((night) => [night.day, night]))
+  const byDay = new Map(Arr.map(span, (night) => [night.day, night]))
   const starts = startsByDay(started)
   const carriers = firstSupplementNotes(notes)
   const since = supplementsSince(notes, started)
-  const journal = notes.flatMap((note): Array<TaggedNight> => {
+  const journal = Arr.flatMap(notes, (note): Array<TaggedNight> => {
     const tags = tagsIn(note.text)
-    if (tags.length === 0) return []
+    if (tags.length === 0) {
+      return []
+    }
     const begun = carriers.get(note.day) === note.time ? (starts.get(note.day) ?? []) : []
     return [
       {
@@ -903,19 +973,23 @@ export const tagsOf = ({
       },
     ]
   })
-  const unnoted = Array.from(starts)
-    .filter(([day]) => !carriers.has(day))
-    .map(([day, begun]): TaggedNight => ({
+  const unnoted = pipe(
+    [...starts],
+    Arr.filter(([day]) => !carriers.has(day)),
+    Arr.map(([day, begun]): TaggedNight => ({
       source: 'supplements',
       tags: ['supplements'],
       day,
       started: begun,
       ...nightAfter(day, byDay),
     }))
+  )
   return {
-    nights: [...journal, ...unnoted]
-      .filter((tagged) => tagged.night >= from)
-      .toSorted((a, b) => orderOf(a).localeCompare(orderOf(b))),
+    nights: pipe(
+      [...journal, ...unnoted],
+      Arr.filter((tagged) => tagged.night >= from),
+      Arr.sortWith(orderOf, Order.String)
+    ),
     supplements: since === null ? null : sinceOf(since, [...history, ...span]),
   }
 }
@@ -954,7 +1028,7 @@ export const insightsOf = ({
     plan: planOf({
       plateau: plateauOf(duration),
       anchor: weekdayWake(span),
-      awake_s: median(present(span.map((night) => night.awake_s))),
+      awake_s: median(present(Arr.map(span, (night) => night.awake_s))),
       best: bestOf(bedtime),
       nights: span,
       today,

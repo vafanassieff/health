@@ -8,6 +8,7 @@
 // prescription's reps change (a new phase), the load is carried by Epley's estimated 1RM, the reps
 // in reserve of the cue (RPE 8: 2) counted as reps. A first time starts from the cue's own kg, else
 // from a share of the body weight, else from a test set.
+import { Array as Arr, Number as Num, Option, Order, String as Str, pipe } from 'effect'
 
 export const EQUIPMENT = [
   'barbell',
@@ -49,7 +50,7 @@ export const STEP_KG: Record<Equipment, number | null> = {
 }
 
 // The kg typed for dumbbells is each hand's
-export const perHand = (equipment: Equipment) => equipment === 'dumbbell'
+const perHand = (equipment: Equipment) => equipment === 'dumbbell'
 
 // The load cue's words, each with the equipment it names
 const CUE_WORDS: ReadonlyArray<readonly [RegExp, Equipment]> = [
@@ -77,8 +78,10 @@ const KEY_WORDS: ReadonlyArray<readonly [RegExp, Equipment]> = [
 const firstNamed = (text: string, words: ReadonlyArray<readonly [RegExp, Equipment]>) => {
   let best: { readonly at: number; readonly equipment: Equipment } | null = null
   for (const [pattern, equipment] of words) {
-    const at = text.search(pattern)
-    if (at !== -1 && (best === null || at < best.at)) best = { at, equipment }
+    const at = Option.getOrElse(Str.search(text, pattern), () => -1)
+    if (at !== -1 && (best === null || at < best.at)) {
+      best = { at, equipment }
+    }
   }
   return best?.equipment ?? null
 }
@@ -95,7 +98,7 @@ export const equipmentOf = (exercise: {
   (exercise.garmin === null ? null : firstNamed(exercise.garmin.exercise_name, KEY_WORDS)) ??
   'bodyweight'
 
-const number = (text: string) => Number(text.replace(',', '.'))
+const number = (text: string) => Number(Str.replace(text, ',', '.'))
 
 // The kg a cue starts from: the low end of "8–12 kg", each hand's in "2×6–8 kg", "12 kg"
 export const cueKg = (load: string): number | null => {
@@ -107,9 +110,13 @@ export const cueKg = (load: string): number | null => {
 // nothing
 export const reserveOf = (load: string): number => {
   const reserve = /(\d+)\s*(?:répétitions?\s*)?en réserve/u.exec(load)
-  if (reserve?.[1] !== undefined) return Number(reserve[1])
+  if (reserve?.[1] !== undefined) {
+    return Number(reserve[1])
+  }
   const rpe = /RPE\s*(\d+(?:[.,]\d)?)/u.exec(load)
-  if (rpe?.[1] !== undefined) return Math.max(0, Math.round(10 - number(rpe[1])))
+  if (rpe?.[1] !== undefined) {
+    return Math.max(0, Math.round(10 - number(rpe[1])))
+  }
   return 2
 }
 
@@ -135,7 +142,7 @@ export interface DoneExercise {
   readonly sets: ReadonlyArray<DoneSet>
 }
 
-export type LoadBasis = 'up' | 'hold' | 'down' | 'convert' | 'cue' | 'start' | 'test' | 'bodyweight'
+type LoadBasis = 'up' | 'hold' | 'down' | 'convert' | 'cue' | 'start' | 'test' | 'bodyweight'
 
 export interface LoadAdvice {
   readonly equipment: Equipment
@@ -153,12 +160,10 @@ export interface LoadAdvice {
 }
 
 // "22,5 kg", "8 kg"
-export const kgLabel = (kg: number) =>
-  `${(Math.round(kg * 100) / 100).toString().replace('.', ',')} kg`
+export const kgLabel = (kg: number) => `${Str.replace(Num.round(kg, 2).toString(), '.', ',')} kg`
 
-const roundTo = (kg: number, step: number) => Math.round(Math.round(kg / step) * step * 100) / 100
-const floorTo = (kg: number, step: number) =>
-  Math.round(Math.floor(kg / step + 1e-9) * step * 100) / 100
+const roundTo = (kg: number, step: number) => Num.round(Math.round(kg / step) * step, 2)
+const floorTo = (kg: number, step: number) => Num.round(Math.floor(kg / step + 1e-9) * step, 2)
 
 const epley = (kg: number, reps: number) => kg * (1 + reps / 30)
 
@@ -172,21 +177,26 @@ export const setsSummary = (sets: ReadonlyArray<DoneSet>, perSide: boolean): str
         ? `${set.seconds ?? 0} s`
         : `${set.reps}${set.weight_kg !== null && set.weight_kg > 0 ? ` à ${kgLabel(set.weight_kg)}` : ''}`
     const current = groups.at(-1)
-    if (current?.what === what) current.count += 1
-    else groups.push({ what, count: 1 })
+    if (current?.what === what) {
+      current.count += 1
+    } else {
+      groups.push({ what, count: 1 })
+    }
   }
-  const halve = perSide && groups.every((group) => group.count % 2 === 0)
-  const text = groups
-    .map(({ what, count }) => {
+  const halve = perSide && Arr.every(groups, (group) => group.count % 2 === 0)
+  const text = pipe(
+    groups,
+    Arr.map(({ what, count }) => {
       const n = halve ? count / 2 : count
       return n === 1 ? what : `${n} × ${what}`
-    })
-    .join(', ')
+    }),
+    Arr.join(', ')
+  )
   return halve ? `${text} par côté` : text
 }
 
 const median = (values: ReadonlyArray<number>) => {
-  const sorted = values.toSorted((a, b) => a - b)
+  const sorted = Arr.sort(values, Order.Number)
   return sorted[Math.floor((sorted.length - 1) / 2)] ?? 0
 }
 
@@ -214,9 +224,9 @@ const bodyweightAdvice = (input: LoadInput, base: Omit<LoadAdvice, 'basis' | 'wh
   if (last === undefined || last.sets.length === 0) {
     return { ...base, basis: 'bodyweight' as const, why: input.load }
   }
-  const easy = last.sets.every((set) => set.effort === 'easy')
+  const easy = Arr.every(last.sets, (set) => set.effort === 'easy')
   if (input.reps !== null) {
-    const hit = last.sets.every((set) => (set.reps ?? 0) >= (input.reps ?? 0))
+    const hit = Arr.every(last.sets, (set) => (set.reps ?? 0) >= (input.reps ?? 0))
     if (hit && easy && !input.painful) {
       return {
         ...base,
@@ -232,7 +242,7 @@ const bodyweightAdvice = (input: LoadInput, base: Omit<LoadAdvice, 'basis' | 'wh
     }
   }
   const target = input.seconds ?? 0
-  const held = last.sets.every((set) => (set.seconds ?? 0) >= target)
+  const held = Arr.every(last.sets, (set) => (set.seconds ?? 0) >= target)
   if (held && easy && !input.painful) {
     return {
       ...base,
@@ -247,7 +257,11 @@ const bodyweightAdvice = (input: LoadInput, base: Omit<LoadAdvice, 'basis' | 'wh
 // The next load: see the module's comment
 export const adviseLoad = (input: LoadInput): LoadAdvice => {
   const step = input.step_kg
-  const last = input.history.find((session) => session.sets.some((set) => (set.weight_kg ?? 0) > 0))
+  // The sets with a load of the last session that has any
+  const lastLoaded = Arr.findFirst(input.history, (session) => {
+    const sets = Arr.filter(session.sets, (set) => (set.weight_kg ?? 0) > 0)
+    return Arr.isArrayNonEmpty(sets) ? Option.some(sets) : Option.none()
+  })
   const base = {
     equipment: input.equipment,
     per_hand: perHand(input.equipment),
@@ -263,11 +277,13 @@ export const adviseLoad = (input: LoadInput): LoadAdvice => {
             summary: setsSummary(input.history[0].sets, input.per_side),
           },
   }
-  if (step === null) return bodyweightAdvice(input, base)
+  if (step === null) {
+    return bodyweightAdvice(input, base)
+  }
   const reserve = reserveOf(input.load)
   const target = input.reps
 
-  if (last === undefined) {
+  if (Option.isNone(lastLoaded)) {
     const fromCue = cueKg(input.load)
     if (fromCue !== null) {
       return {
@@ -296,18 +312,24 @@ export const adviseLoad = (input: LoadInput): LoadAdvice => {
     }
   }
 
-  const loaded = last.sets.filter((set) => (set.weight_kg ?? 0) > 0)
-  const top = Math.max(...loaded.map((set) => set.weight_kg ?? 0))
-  const atTop = loaded.filter((set) => set.weight_kg === top)
+  const loaded = lastLoaded.value
+  const top = pipe(
+    loaded,
+    Arr.map((set) => set.weight_kg ?? 0),
+    Arr.max(Order.Number)
+  )
+  const atTop = Arr.filter(loaded, (set) => set.weight_kg === top)
   if (target === null) {
     return { ...base, kg: top, basis: 'hold', why: `Garde ${kgLabel(top)}.` }
   }
-  const usual = median(atTop.map((set) => set.reps ?? 0))
+  const usual = median(Arr.map(atTop, (set) => set.reps ?? 0))
   if (Math.abs(usual - target) >= 3) {
-    const best = Math.max(
-      ...loaded.map((set) =>
+    const best = pipe(
+      loaded,
+      Arr.map((set) =>
         set.reps === null || set.reps < 1 || set.reps > 12 ? 0 : epley(set.weight_kg ?? 0, set.reps)
-      )
+      ),
+      Arr.max(Order.Number)
     )
     if (best > 0) {
       const kg = Math.max(step, floorTo(best / (1 + (target + reserve) / 30), step))
@@ -315,13 +337,13 @@ export const adviseLoad = (input: LoadInput): LoadAdvice => {
         ...base,
         kg,
         basis: 'convert',
-        why: `Nouvelle dose (${target} répétitions) : ${kgLabel(kg)}, d’après ton 1RM estimé de ${kgLabel(Math.round(best * 10) / 10)}.`,
+        why: `Nouvelle dose (${target} répétitions) : ${kgLabel(kg)}, d’après ton 1RM estimé de ${kgLabel(Num.round(best, 1))}.`,
       }
     }
   }
-  const hit = atTop.every((set) => (set.reps ?? 0) >= target)
-  const hard = atTop.some((set) => set.effort === 'hard')
-  const short = atTop.some((set) => (set.reps ?? 0) <= target - 2)
+  const hit = Arr.every(atTop, (set) => (set.reps ?? 0) >= target)
+  const hard = Arr.some(atTop, (set) => set.effort === 'hard')
+  const short = Arr.some(atTop, (set) => (set.reps ?? 0) <= target - 2)
   if (hit && !hard) {
     if (input.painful) {
       return {
@@ -364,9 +386,13 @@ export const nextSetKg = (
   target: number | null,
   step: number | null
 ): number => {
-  if (step === null || target === null) return kg
+  if (step === null || target === null) {
+    return kg
+  }
   const reps = done.reps ?? 0
-  if (done.effort === 'easy' && reps >= target) return roundTo(kg + step, step)
+  if (done.effort === 'easy' && reps >= target) {
+    return roundTo(kg + step, step)
+  }
   if ((done.effort === 'hard' && reps < target) || reps <= target - 2) {
     return Math.max(step, roundTo(kg - step, step))
   }

@@ -1,3 +1,5 @@
+import { Array as Arr, DateTime, Option, String as Str, pipe } from 'effect'
+
 import type { StepInput, TopStepInput, WorkoutInput } from '../garmin/workout-builder.ts'
 
 import type { Prescribed, SessionPlan } from './program.ts'
@@ -11,25 +13,30 @@ const WEEKDAYS = ['dim', 'lun', 'mar', 'mer', 'jeu', 'ven', 'sam'] as const
 
 // "Renfo A - lun 30/11 - Lourd et lent", as the run plans are named
 export const workoutName = (plan: Pick<SessionPlan, 'session' | 'variant'>, day: string) => {
-  const weekday = WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? ''
-  const date = `${day.slice(8, 10)}/${day.slice(5, 7)}`
+  const weekday = Option.match(DateTime.make(`${day}T00:00:00Z`), {
+    onNone: () => '',
+    onSome: (date) => WEEKDAYS[DateTime.getPartUtc(date, 'weekDay')] ?? '',
+  })
+  const date = `${Str.slice(day, 8, 10)}/${Str.slice(day, 5, 7)}`
   const home = plan.variant === 'maison' ? ' (maison)' : ''
   return `Renfo ${plan.session.id} - ${weekday} ${date} - ${plan.session.name}${home}`
 }
 
 const noteOf = (exercise: Prescribed, side: string | null) =>
-  [
-    exercise.garmin.match === 'closest' ? exercise.name : null,
-    side,
-    exercise.tempo === null ? null : `tempo ${exercise.tempo}`,
-    exercise.load,
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
+  pipe(
+    [
+      exercise.garmin.match === 'closest' ? exercise.name : null,
+      side,
+      exercise.tempo === null ? null : `tempo ${exercise.tempo}`,
+      exercise.load,
+    ],
+    Arr.filter((part) => part !== null),
+    Arr.join(' · ')
+  )
 
 const stepsOf = (exercise: Prescribed): TopStepInput => {
   const sides = exercise.per_side ? ['gauche', 'droite'] : [null]
-  const work = sides.map((side): StepInput => ({
+  const work = Arr.map(sides, (side): StepInput => ({
     category: exercise.garmin.category,
     exercise_name: exercise.garmin.exercise_name,
     ...(exercise.reps === null ? { duration: exercise.seconds ?? 30 } : { reps: exercise.reps }),
@@ -48,12 +55,14 @@ export const strengthWorkout = (
 ): WorkoutInput => ({
   name: workoutName(plan, day),
   sport: 'strength_training',
-  description: [
-    `${plan.phase.label}. ${plan.session.focus}.`,
-    'Échauffement 5–10 min (vélo, rameur) avant ; douleur ≤ 3/10 pendant et le lendemain.',
-    ...painNotes,
-  ]
-    .join(' ')
-    .slice(0, 1000),
-  steps: plan.exercises.map(stepsOf),
+  description: pipe(
+    [
+      `${plan.phase.label}. ${plan.session.focus}.`,
+      'Échauffement 5–10 min (vélo, rameur) avant ; douleur ≤ 3/10 pendant et le lendemain.',
+      ...painNotes,
+    ],
+    Arr.join(' '),
+    Str.slice(0, 1000)
+  ),
+  steps: Arr.map(plan.exercises, stepsOf),
 })

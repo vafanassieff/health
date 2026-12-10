@@ -1,6 +1,5 @@
-import { join } from 'node:path'
-
 import {
+  Array as Arr,
   Config,
   Context,
   Deferred,
@@ -8,15 +7,19 @@ import {
   FileSystem,
   Layer,
   Option,
+  Path,
   Schema,
   Semaphore,
+  String as Str,
+  pipe,
 } from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 
 import { writeAtomic } from '../files.ts'
 import { body } from '../http-body.ts'
 
-import { type AnimatedKey, CLIPS, isAnimated } from './demos.ts'
+import { CLIPS, isAnimated } from './demos.ts'
+import type { AnimatedKey } from './demos.ts'
 
 // The exercises' animations (demos.ts), fetched from Garmin's public catalog the first time one is
 // asked, then kept in data/demos/<CATEGORY>/<EXERCISE>/ and served from there: its clip list
@@ -30,7 +33,7 @@ const MEDIA_BYTES = 24 * 1024 * 1024
 // A generic client name: no contact details in the requests
 const AGENT = 'Health/1.0'
 
-export class DemoError extends Schema.TaggedError<DemoError>()('DemoError', {
+class DemoError extends Schema.TaggedError<DemoError>()('DemoError', {
   message: Schema.String,
 }) {}
 
@@ -46,20 +49,31 @@ const decodeDetail = Schema.decodeUnknownEffect(Schema.fromJsonString(Detail))
 export type Clip = (typeof Detail.Type)['videos'][number]
 
 // The clips in the order served: the side view (its file's letter C) first, then the others
-export const orderClips = (clips: ReadonlyArray<Clip>): Array<Clip> => {
-  const side = clips.findIndex((clip) => /-C\d\.mp4$/u.test(clip.video))
-  return side <= 0 ? [...clips] : [clips[side] as Clip, ...clips.filter((_, i) => i !== side)]
-}
+export const orderClips = (clips: ReadonlyArray<Clip>): Array<Clip> =>
+  pipe(
+    clips,
+    Arr.findFirstWithIndex((clip) => /-C\d\.mp4$/u.test(clip.video)),
+    Option.match({
+      onNone: () => [...clips],
+      onSome: ([side, at]) => [side, ...Arr.filter(clips, (_, i) => i !== at)],
+    })
+  )
+
+const isKind = Schema.is(Schema.Literals(['mp4', 'jpg']))
 
 // A path under /demo: <CATEGORY>/<EXERCISE>/<clip>.<mp4|jpg> of an animated exercise, else null
 export const demoFile = (splat: string) => {
   const match = /^([A-Z0-9_]{1,40})\/([A-Z0-9_]{1,80})\/([0-9])\.(mp4|jpg)$/u.exec(splat)
-  if (match === null) return null
+  if (match === null) {
+    return null
+  }
   const [, category = '', exercise = '', clip = '0', kind = 'mp4'] = match
   const key = `${category}/${exercise}`
   const index = Number(clip)
-  if (!isAnimated(key) || index >= CLIPS) return null
-  return { key, clip: index, kind: kind as 'mp4' | 'jpg' }
+  if (!isAnimated(key) || index >= CLIPS || !isKind(kind)) {
+    return null
+  }
+  return { key, clip: index, kind }
 }
 
 export interface DemoBytes {
@@ -69,10 +83,14 @@ export interface DemoBytes {
 
 // A byte range asked (RFC 9110 §14.1.2): one range, its first and last byte; null for the whole
 export const rangeOf = (header: string | null, size: number) => {
-  const match = header === null ? null : /^bytes=(\d*)-(\d*)$/u.exec(header.trim())
-  if (match === null) return null
+  const match = header === null ? null : /^bytes=(\d*)-(\d*)$/u.exec(Str.trim(header))
+  if (match === null) {
+    return null
+  }
   const [, from = '', to = ''] = match
-  if (from === '' && to === '') return null
+  if (from === '' && to === '') {
+    return null
+  }
   const start = from === '' ? Math.max(0, size - Number(to)) : Number(from)
   const end = from === '' || to === '' ? size - 1 : Math.min(size - 1, Number(to))
   return start > end || start >= size ? 'unsatisfiable' : { start, end }
@@ -94,8 +112,11 @@ export class DemoMedia extends Context.Service<
     DemoMedia,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const http = yield* HttpClient.HttpClient
-      const root = join(yield* Config.String('DATA_DIR'), 'demos')
+      const root = path.join(yield* Config.String('DATA_DIR'), 'demos')
+      // An exercise's file under data/demos/
+      const local = (key: AnimatedKey, name: string) => path.join(root, key, name)
       const scope = yield* Effect.scope
       // Two downloads at a time
       const downloads = yield* Semaphore.make(2)
@@ -128,7 +149,9 @@ export class DemoMedia extends Context.Service<
       const downloaded = (path: string, url: string, max: number) =>
         Effect.suspend(() => {
           const flying = flights.get(path)
-          if (flying !== undefined) return Deferred.await(flying)
+          if (flying !== undefined) {
+            return Deferred.await(flying)
+          }
           const flight = Deferred.makeUnsafe<Uint8Array, DemoError>()
           flights.set(path, flight)
           return downloads
@@ -163,11 +186,7 @@ export class DemoMedia extends Context.Service<
       // The exercise's clips in the order served, from its kept list, else its detail page
       const clips = (key: AnimatedKey) =>
         Effect.gen(function* () {
-          const text = yield* kept(
-            join(root, key, 'detail.json'),
-            `${DETAIL}/${key}.json`,
-            DETAIL_BYTES
-          )
+          const text = yield* kept(local(key, 'detail.json'), `${DETAIL}/${key}.json`, DETAIL_BYTES)
           const detail = yield* decodeDetail(new TextDecoder().decode(text)).pipe(
             Effect.mapError((error) => new DemoError({ message: `${key}: ${error.message}` }))
           )
@@ -182,9 +201,11 @@ export class DemoMedia extends Context.Service<
         return yield* clips(key).pipe(
           Effect.flatMap((list) => {
             const chosen = list[clip]
-            if (chosen === undefined) return Effect.succeedNone
-            const path = kind === 'mp4' ? chosen.video : chosen.thumbnail
-            return kept(join(root, key, `${clip}.${kind}`), `${MEDIA}${path}`, MEDIA_BYTES).pipe(
+            if (chosen === undefined) {
+              return Effect.succeedNone
+            }
+            const media = kind === 'mp4' ? chosen.video : chosen.thumbnail
+            return kept(local(key, `${clip}.${kind}`), `${MEDIA}${media}`, MEDIA_BYTES).pipe(
               Effect.map((bytes) =>
                 Option.some<DemoBytes>({
                   bytes,

@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { crc32, deflateSync } from 'node:zlib'
+
+import { Number as Num } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { terrariumPng } from '../../test/races.ts'
 
 import {
   AWS,
+  boundsOf,
   decodePng,
   demFor,
-  type Dem,
   encodePng,
-  type Ortho,
   orthoFile,
   orthoFor,
   putTerrarium,
@@ -16,19 +18,76 @@ import {
   terrariumAt,
   tileOf,
 } from './terrarium.ts'
+import type { Dem, Ortho } from './terrarium.ts'
+
+// A 256 × 256 PNG of unfiltered rows, byte i of them worth i % 251, under this header (bit depth,
+// colour type, compression, filter, interlace) with `channels` bytes a pixel
+const pngOf = (header: ReadonlyArray<number>, channels: number) => {
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length)
+    const view = new DataView(out.buffer)
+    view.setUint32(0, data.length)
+    out.set(new TextEncoder().encode(type), 4)
+    out.set(data, 8)
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)))
+    return out
+  }
+  const row = 1 + 256 * channels
+  const raw = Uint8Array.from({ length: 256 * row }, (_, i) => (i % row === 0 ? 0 : i % 251))
+  const ihdr = new Uint8Array(13)
+  const view = new DataView(ihdr.buffer)
+  view.setUint32(0, 256)
+  view.setUint32(4, 256)
+  ihdr.set(header, 8)
+  return new Uint8Array(
+    Buffer.concat([
+      Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', deflateSync(raw)),
+      chunk('IEND', new Uint8Array()),
+    ])
+  )
+}
 
 describe('terrarium tiles', () => {
-  it('decodes every PNG filter to the altitudes encoded', () => {
+  test('decodes every PNG filter to the altitudes encoded', () => {
     const png = terrariumPng((x, y) => 1000 + x + y / 8, { filter: (y) => y % 5 })
     const raster = decodePng(png)
-    if (raster === null) throw new Error('not decoded')
+    if (raster === null) {
+      throw new Error('not decoded')
+    }
     // At a pixel's centre, its own altitude
     expect(terrariumAt(raster, 10.5, 20.5)).toBeCloseTo(1012.5, 6)
     // Between four pixels, bilinear
     expect(terrariumAt(raster, 11, 21)).toBeCloseTo(1000 + 10.5 + 20.5 / 8, 6)
+    // Past the tile's edge, the edge's own pixels
+    expect(terrariumAt(raster, -5, 10.5)).toBe(1001.25)
+    expect(terrariumAt(raster, 300, 10.5)).toBe(1256.25)
+    expect(terrariumAt(raster, 10.5, 300)).toBe(1041.875)
+    // Nowhere, no altitude
+    expect(terrariumAt(raster, Number.NaN, 10.5)).toBeNull()
+    expect(terrariumAt(raster, 10.5, Number.NaN)).toBeNull()
   })
 
-  it('writes a PNG that reads back byte for byte', () => {
+  test('reads RGBA as RGB, and refuses other colour types, depths and an interlaced one', () => {
+    const rgba = decodePng(pngOf([8, 6, 0, 0, 0], 4))
+    // The first two pixels: their alpha (the row's bytes 4 and 8) dropped
+    expect(rgba?.rgb.subarray(0, 6)).toStrictEqual(Uint8Array.from([1, 2, 3, 5, 6, 7]))
+    expect(decodePng(pngOf([8, 2, 0, 0, 0], 3))?.rgb.subarray(0, 6)).toStrictEqual(
+      Uint8Array.from([1, 2, 3, 4, 5, 6])
+    )
+    for (const [header, channels] of [
+      [[8, 0, 0, 0, 0], 1],
+      [[8, 3, 0, 0, 0], 1],
+      [[8, 4, 0, 0, 0], 2],
+      [[16, 2, 0, 0, 0], 3],
+      [[8, 2, 0, 0, 1], 3],
+    ] as const) {
+      expect([header, decodePng(pngOf(header, channels))]).toStrictEqual([header, null])
+    }
+  })
+
+  test('writes a PNG that reads back byte for byte', () => {
     // A ramp, a ridge, noise and a no-data hole: every filter gets its rows
     const rgb = new Uint8Array(256 * 256 * 3)
     for (let p = 0; p < 256 * 256; p += 1) {
@@ -38,12 +97,14 @@ describe('terrarium tiles', () => {
         x > 200 && y > 200
           ? -32768
           : 900 + 2 * x - Math.abs(y - 128) + ((x * 7919 + y * 104729) % 13) / 10
-      putTerrarium(rgb, p, Math.round(metres * 10) / 10)
+      putTerrarium(rgb, p, Num.round(metres, 1))
     }
     const png = encodePng({ width: 256, height: 256, rgb })
     const raster = decodePng(png)
-    expect(raster?.rgb).toEqual(rgb)
-    if (raster === null) throw new Error('not decoded')
+    expect(raster?.rgb).toStrictEqual(rgb)
+    if (raster === null) {
+      throw new Error('not decoded')
+    }
     expect(terrariumAt(raster, 10.5, 128.5)).toBeCloseTo(
       900 + 20 + ((10 * 7919 + 128 * 104729) % 13) / 10,
       2
@@ -53,28 +114,56 @@ describe('terrarium tiles', () => {
     expect(png.length).toBeLessThan(120_000)
   })
 
-  it('refuses another size, or what is not a PNG', () => {
+  test('refuses another size, or what is not a PNG', () => {
     expect(decodePng(terrariumPng(() => 0, { size: 512 }))).toBeNull()
     expect(decodePng(new TextEncoder().encode('<html>Access Denied</html>'))).toBeNull()
     const png = terrariumPng(() => 0)
     expect(decodePng(png.subarray(0, 60))).toBeNull()
   })
 
-  it('reads no altitude next to a no-data pixel', () => {
+  test('reads no altitude next to a no-data pixel', () => {
     const raster = decodePng(terrariumPng((x, y) => (x === 100 && y === 100 ? -32768 : 300)))
-    if (raster === null) throw new Error('not decoded')
+    if (raster === null) {
+      throw new Error('not decoded')
+    }
     expect(terrariumAt(raster, 99.6, 100.4)).toBeNull()
     expect(terrariumAt(raster, 50, 50)).toBe(300)
   })
 
-  it('finds the tile and pixel under a point', () => {
-    expect(tileOf({ lat: 0, lon: 0 }, 1)).toEqual({ x: 1, y: 1, px: 0, py: 0 })
+  test('finds the tile and pixel under a point', () => {
+    expect(tileOf({ lat: 0, lon: 0 }, 1)).toStrictEqual({ x: 1, y: 1, px: 0, py: 0 })
     // Chamonix at zoom 13
     const tile = tileOf({ lat: 45.9237, lon: 6.8694 }, 13)
-    expect([tile.x, tile.y]).toEqual([4252, 2916])
+    expect([tile.x, tile.y]).toStrictEqual([4252, 2916])
+    // Past Web Mercator's last parallel, the tile at it
+    expect(tileOf({ lat: 90, lon: 0 }, 1)).toStrictEqual(tileOf({ lat: 85.0511, lon: 0 }, 1))
+    expect(tileOf({ lat: -90, lon: 0 }, 1)).toStrictEqual(tileOf({ lat: -85.0511, lon: 0 }, 1))
+    expect([tileOf({ lat: 90, lon: 0 }, 1).y, tileOf({ lat: -90, lon: 0 }, 1).y]).toStrictEqual([
+      0, 1,
+    ])
+    // A point that is none has no row
+    expect(tileOf({ lat: Number.NaN, lon: 0 }, 13)).toStrictEqual({
+      x: 4096,
+      y: Number.NaN,
+      px: 0,
+      py: Number.NaN,
+    })
   })
 
-  it('prefers a local area that holds the whole race', () => {
+  test('boxes points west, south, east, north', () => {
+    expect(
+      boundsOf([
+        { lat: 45, lon: 6 },
+        { lat: -3, lon: 170 },
+        { lat: 60, lon: -20 },
+      ])
+    ).toStrictEqual([-20, -3, 170, 60])
+    expect(boundsOf([{ lat: 45, lon: 6 }])).toStrictEqual([6, 45, 6, 45])
+    // No point: the box that holds none
+    expect(boundsOf([])).toStrictEqual([180, 90, -180, -90])
+  })
+
+  test('prefers a local area that holds the whole race', () => {
     const tar: Dem = {
       area: 'tar',
       tiles: '/terrain/tar/{z}/{x}/{y}.png',
@@ -88,7 +177,7 @@ describe('terrarium tiles', () => {
     expect(demFor([], [6.8, 45.9, 6.95, 46])).toBe(AWS)
   })
 
-  it('drapes the photos of an area holding the whole race, else none', () => {
+  test('drapes the photos of an area holding the whole race, else none', () => {
     const paris: Ortho = {
       area: 'paris',
       tiles: '/ortho/paris/{z}/{x}/{y}.jpg',
@@ -129,12 +218,12 @@ describe('terrarium tiles', () => {
     '',
   ]
 
-  it('serves only tiles.json and z/x/y.png of an area', () => {
-    expect(terrainFile('paris/tiles.json')).toEqual({
+  test('serves only tiles.json and z/x/y.png of an area', () => {
+    expect(terrainFile('paris/tiles.json')).toStrictEqual({
       path: 'paris/tiles.json',
       type: 'application/json',
     })
-    expect(terrainFile('tar/14/8504/5829.png')).toEqual({
+    expect(terrainFile('tar/14/8504/5829.png')).toStrictEqual({
       path: 'tar/14/8504/5829.png',
       type: 'image/png',
     })
@@ -143,16 +232,16 @@ describe('terrarium tiles', () => {
       // Photos are not elevation
       'paris/12/1/1.jpg',
     ]) {
-      expect([bad, terrainFile(bad)]).toEqual([bad, null])
+      expect([bad, terrainFile(bad)]).toStrictEqual([bad, null])
     }
   })
 
-  it('serves only tiles.json and z/x/y.jpg of an area of photos', () => {
-    expect(orthoFile('paris/tiles.json')).toEqual({
+  test('serves only tiles.json and z/x/y.jpg of an area of photos', () => {
+    expect(orthoFile('paris/tiles.json')).toStrictEqual({
       path: 'paris/tiles.json',
       type: 'application/json',
     })
-    expect(orthoFile('tar/17/68018/46654.jpg')).toEqual({
+    expect(orthoFile('tar/17/68018/46654.jpg')).toStrictEqual({
       path: 'tar/17/68018/46654.jpg',
       type: 'image/jpeg',
     })
@@ -164,7 +253,7 @@ describe('terrarium tiles', () => {
       'paris/12/1/1.JPG',
       'paris/12/1/1.jpg.part',
     ]) {
-      expect([bad, orthoFile(bad)]).toEqual([bad, null])
+      expect([bad, orthoFile(bad)]).toStrictEqual([bad, null])
     }
   })
 })

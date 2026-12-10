@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import type { Catalog, ScenePalette } from '../../anatomy/catalog.ts'
 
-import { clickOf, type Hit, hoverOf, lookKey, lookOf, PIN, pointOf, screenOf } from './look.ts'
+import { clickOf, hoverOf, lookKey, lookOf, PIN, pointOf, screenOf } from './look.ts'
+import type { Hit } from './look.ts'
 
 // What the body map's scene decides without three.js, over a made-up catalog and palette
 
@@ -40,9 +42,9 @@ const state = { catalog, selected: null, hovered: null, heat: {}, palette }
 const hit = (name: string, z = 0): Hit => ({ name, point: [0, 1, z] })
 
 describe('a structure’s look', () => {
-  it('draws a structure with nothing on it in ink, at its tissue’s strength', () => {
-    expect(lookOf('femur_r', state)).toEqual({ color: '#111111', opacity: 0.6, fill: 0.04 })
-    expect(lookOf('vastus_lateralis_r', state)).toEqual({
+  test('draws a structure with nothing on it in ink, at its tissue’s strength', () => {
+    expect(lookOf('femur_r', state)).toStrictEqual({ color: '#111111', opacity: 0.6, fill: 0.04 })
+    expect(lookOf('vastus_lateralis_r', state)).toStrictEqual({
       color: '#111111',
       opacity: 0.4,
       fill: 0.04,
@@ -51,9 +53,9 @@ describe('a structure’s look', () => {
     expect(lookOf('unknown', state).opacity).toBe(0.4)
   })
 
-  it('colours a pain by its level: 0–3, 4–6, 7–10', () => {
+  test('colours a pain by its level: 0–3, 4–6, 7–10', () => {
     const look = (pain: number) => lookOf('femur_r', { ...state, heat: { femur_r: pain } }).color
-    expect([0, 3, 4, 6, 7, 10].map((pain) => look(pain))).toEqual([
+    expect(Arr.map([0, 3, 4, 6, 7, 10], (pain) => look(pain))).toStrictEqual([
       '#00aa00',
       '#00aa00',
       '#aaaa00',
@@ -67,14 +69,14 @@ describe('a structure’s look', () => {
     })
   })
 
-  it('shows what a session works under the pains, the primary muscles stronger', () => {
+  test('shows what a session works under the pains, the primary muscles stronger', () => {
     const worked = { femur_r: 'primary', vastus_lateralis_r: 'secondary' } as const
-    expect(lookOf('femur_r', { ...state, worked })).toEqual({
+    expect(lookOf('femur_r', { ...state, worked })).toStrictEqual({
       color: '#0000aa',
       opacity: 0.85,
       fill: 0.12,
     })
-    expect(lookOf('vastus_lateralis_r', { ...state, worked })).toEqual({
+    expect(lookOf('vastus_lateralis_r', { ...state, worked })).toStrictEqual({
       color: '#6666aa',
       opacity: 0.55,
       fill: 0.12,
@@ -82,40 +84,46 @@ describe('a structure’s look', () => {
     expect(lookOf('femur_r', { ...state, worked, heat: { femur_r: 8 } }).color).toBe('#aa0000')
   })
 
-  it('highlights what is hovered or selected over everything else', () => {
+  test('highlights what is hovered or selected over everything else', () => {
     const highlight = { color: '#008080', opacity: 1, fill: 0.3 }
     const busy = { ...state, heat: { femur_r: 8 }, worked: { femur_r: 'primary' } as const }
-    expect(lookOf('femur_r', { ...busy, hovered: 'femur_r' })).toEqual(highlight)
-    expect(lookOf('femur_r', { ...busy, selected: 'femur_r' })).toEqual(highlight)
+    expect(lookOf('femur_r', { ...busy, hovered: 'femur_r' })).toStrictEqual(highlight)
+    expect(lookOf('femur_r', { ...busy, selected: 'femur_r' })).toStrictEqual(highlight)
   })
 
-  it('never reads an inherited key as a pain or a role', () => {
-    expect(lookOf('constructor', state)).toEqual({ color: '#111111', opacity: 0.4, fill: 0.04 })
+  test('never reads an inherited key as a pain or a role', () => {
+    expect(lookOf('constructor', state)).toStrictEqual({
+      color: '#111111',
+      opacity: 0.4,
+      fill: 0.04,
+    })
   })
 
-  it('keys a material by its whole look', () => {
+  test('keys a material by its whole look', () => {
     expect(lookKey({ color: '#111111', opacity: 0.6, fill: 0.04 })).toBe('#111111|0.6|0.04')
     expect(lookKey(lookOf('femur_r', state))).not.toBe(lookKey(lookOf('vastus_lateralis_r', state)))
   })
 })
 
 describe('a pointer on the model', () => {
-  it('rounds a hit point to the millimetre', () => {
-    expect(pointOf({ x: 0.123_456, y: 1.000_49, z: -0.0996 })).toEqual([0.123, 1, -0.1])
+  test('rounds a hit point to the millimetre', () => {
+    expect(pointOf({ x: 0.123_456, y: 1.000_49, z: -0.0996 })).toStrictEqual([0.123, 1, -0.1])
   })
 
-  it('hovers the nearest structure, a pin in front or not', () => {
+  test('hovers the nearest structure, a pin in front or not', () => {
     expect(hoverOf([])).toBeNull()
-    expect(hoverOf([hit(`${PIN}t1`), hit('femur_r', 0.1), hit('vastus_lateralis_r')])).toEqual({
+    expect(
+      hoverOf([hit(`${PIN}t1`), hit('femur_r', 0.1), hit('vastus_lateralis_r')])
+    ).toStrictEqual({
       id: 'femur_r',
       point: [0, 1, 0.1],
     })
     expect(hoverOf([hit(`${PIN}t1`)])).toBeNull()
   })
 
-  it('picks the nearest structure of a click that did not drag', () => {
+  test('picks the nearest structure of a click that did not drag', () => {
     const hits = [hit('vastus_lateralis_r', 0.1), hit('femur_r')]
-    expect(clickOf(hits, hits, 0)).toEqual({
+    expect(clickOf(hits, hits, 0)).toStrictEqual({
       tag: 'pick',
       id: 'vastus_lateralis_r',
       point: [0, 1, 0.1],
@@ -127,28 +135,28 @@ describe('a pointer on the model', () => {
     expect(clickOf(hits, [], 0)).toBeNull()
   })
 
-  it('gives the click to a pin, even with a structure in front', () => {
+  test('gives the click to a pin, even with a structure in front', () => {
     const hits = [hit('femur_r'), hit(`${PIN}2026-12-01T08:00:00.000Z`)]
-    expect(clickOf(hits, hits, 0)).toEqual({ tag: 'pin', time: '2026-12-01T08:00:00.000Z' })
+    expect(clickOf(hits, hits, 0)).toStrictEqual({ tag: 'pin', time: '2026-12-01T08:00:00.000Z' })
     // A pin's click has no drag limit
-    expect(clickOf(hits, hits, 40)).toEqual({ tag: 'pin', time: '2026-12-01T08:00:00.000Z' })
+    expect(clickOf(hits, hits, 40)).toStrictEqual({ tag: 'pin', time: '2026-12-01T08:00:00.000Z' })
     // Only a pin that was pressed is clicked, and it still keeps the structure from being picked
     expect(clickOf(hits, [hit('femur_r')], 0)).toBeNull()
     // Of two pins, the nearest pressed one
     const two = [hit(`${PIN}a`), hit(`${PIN}b`)]
-    expect(clickOf(two, [hit(`${PIN}b`)], 0)).toEqual({ tag: 'pin', time: 'b' })
+    expect(clickOf(two, [hit(`${PIN}b`)], 0)).toStrictEqual({ tag: 'pin', time: 'b' })
   })
 
-  it('reads a still click on nothing as a miss', () => {
-    expect(clickOf([], [], 0)).toEqual({ tag: 'missed' })
-    expect(clickOf([], [hit('femur_r')], 2)).toEqual({ tag: 'missed' })
+  test('reads a still click on nothing as a miss', () => {
+    expect(clickOf([], [], 0)).toStrictEqual({ tag: 'missed' })
+    expect(clickOf([], [hit('femur_r')], 2)).toStrictEqual({ tag: 'missed' })
     expect(clickOf([], [], 3)).toBeNull()
   })
 
-  it('places a label from normalized device coordinates', () => {
+  test('places a label from normalized device coordinates', () => {
     const size = { width: 400, height: 200 }
-    expect(screenOf({ x: 0, y: 0 }, size)).toEqual([200, 100])
-    expect(screenOf({ x: -1, y: 1 }, size)).toEqual([0, 0])
-    expect(screenOf({ x: 1, y: -1 }, size)).toEqual([400, 200])
+    expect(screenOf({ x: 0, y: 0 }, size)).toStrictEqual([200, 100])
+    expect(screenOf({ x: -1, y: 1 }, size)).toStrictEqual([0, 0])
+    expect(screenOf({ x: 1, y: -1 }, size)).toStrictEqual([400, 200])
   })
 })

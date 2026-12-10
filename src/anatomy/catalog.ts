@@ -1,4 +1,16 @@
-import { type Side, SIDE_LABEL } from '../journal/body-terms.ts'
+import {
+  Array as Arr,
+  Number as Num,
+  Option,
+  Order,
+  Record as Rec,
+  Schema,
+  String as Str,
+  pipe,
+} from 'effect'
+
+import { SIDE_LABEL } from '../journal/body-terms.ts'
+import type { Side } from '../journal/body-terms.ts'
 import type { NoteBody } from '../journal/note.ts'
 
 // The anatomy model's catalog (data/anatomy/structures.json, see its README.md), without I/O and
@@ -35,11 +47,11 @@ export type BodyPoint = NonNullable<NoteBody['point']>
 
 // The catalog's own entry for an id (never an inherited key like `constructor`)
 export const structureOf = (catalog: Catalog | null, id: string): Structure | undefined =>
-  catalog !== null && Object.hasOwn(catalog, id) ? catalog[id] : undefined
+  catalog !== null && Rec.has(catalog, id) ? catalog[id] : undefined
 
 // The model's bounding box (VERIFY.txt: x ±0.161, y 0.006…1.270, z −0.112…0.137, the toes in
 // front) and 5 cm around it: a point outside was not clicked on the model
-export const MODEL_BOUNDS = { min: [-0.21, -0.05, -0.17], max: [0.21, 1.32, 0.19] } as const
+const MODEL_BOUNDS = { min: [-0.21, -0.05, -0.17], max: [0.21, 1.32, 0.19] } as const
 
 // What the map peels, from the surface in: the IT band, the gluteus maximus, the thoracolumbar
 // fascia and the abdominal wall cover the deeper targets
@@ -67,20 +79,25 @@ export const isShown = (
   layers: ReadonlySet<Layer>,
   side: SideFilter
 ) =>
-  LAYERS.some((layer) => layers.has(layer.id) && layer.kinds.includes(structure.kind)) &&
+  Arr.some(LAYERS, (layer) => layers.has(layer.id) && layer.kinds.includes(structure.kind)) &&
   (side === 'both' || structure.side === 'midline' || structure.side === side)
 
 // Lowercase, without accents: 'Vaste latéral' → 'vaste lateral'
-const fold = (text: string) => text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase()
+const fold = (text: string) =>
+  pipe(text, Str.normalize('NFD'), Str.replaceAll(/\p{M}/gu, ''), Str.toLowerCase)
 
-const words = (text: string) =>
-  fold(text)
-    .split(/[^a-z0-9]+/u)
-    .filter(Boolean)
+const words = (text: string) => pipe(fold(text), Str.split(/[^a-z0-9]+/u), Arr.filter(Boolean))
 
 // What a structure is found by: its id (underscores as spaces) and its names
 const haystack = (id: string, names: Pick<Structure, 'french' | 'french_alt' | 'english'>) =>
-  fold([id.replaceAll('_', ' '), names.french, names.french_alt ?? '', names.english].join(' | '))
+  fold(
+    Arr.join(
+      [Str.replaceAll(id, '_', ' '), names.french, names.french_alt ?? '', names.english],
+      ' | '
+    )
+  )
+
+const inFrench: Order.Order<string> = (a, b) => Str.localeCompare(a, b, ['fr'])
 
 // The shown structures with every word of the query, by French name
 export const searchStructures = (
@@ -89,41 +106,67 @@ export const searchStructures = (
   shown: (id: string) => boolean
 ): Array<[string, Structure]> => {
   const wanted = words(query)
-  return Object.entries(catalog)
-    .filter(([id, structure]) => {
+  return pipe(
+    Rec.toEntries(catalog),
+    Arr.filter(([id, structure]) => {
       const text = haystack(id, structure)
-      return shown(id) && wanted.every((word) => text.includes(word))
-    })
-    .toSorted(([, a], [, b]) => a.french.localeCompare(b.french, 'fr'))
+      return shown(id) && Arr.every(wanted, (word) => Str.includes(text, word))
+    }),
+    Arr.sortWith(([, structure]) => structure.french, inFrench)
+  )
 }
 
 const SIDE_WORDS = new Set(['l', 'r', 'left', 'right', 'gauche', 'droit', 'droite'])
 
+interface Candidate {
+  readonly key: string
+  readonly matched: number
+  readonly onSide: number
+  readonly unmatched: number
+}
+const nearest = Order.combineAll<Candidate>([
+  Order.mapInput(Order.flip(Order.Number), (entry) => entry.matched),
+  Order.mapInput(Order.Number, (entry) => entry.onSide),
+  Order.mapInput(Order.Number, (entry) => entry.unmatched),
+])
+
 // The ids nearest an unknown one, for its refusal: its words but a side, each entry ranked by how
 // many it holds, then on the asked side first, then by fewer id words the query does not name
 export const closestIds = (catalog: Catalog, id: string, side: Side): ReadonlyArray<string> => {
-  const wanted = words(id.replaceAll('_', ' ')).filter((word) => !SIDE_WORDS.has(word))
-  return Object.entries(catalog)
-    .map(([key, structure]) => {
+  const wanted = Arr.filter(words(Str.replaceAll(id, '_', ' ')), (word) => !SIDE_WORDS.has(word))
+  const candidates = pipe(
+    Rec.toEntries(catalog),
+    Arr.map(([key, structure]): Candidate => {
       const text = haystack(key, structure)
       return {
         key,
-        matched: wanted.filter((word) => text.includes(word)).length,
+        matched: Arr.filter(wanted, (word) => Str.includes(text, word)).length,
         onSide: structure.side === side ? 0 : 1,
-        unmatched: key.split('_').filter((word) => !wanted.includes(word)).length,
+        unmatched: pipe(
+          key,
+          Str.split('_'),
+          Arr.filter((word) => !wanted.includes(word))
+        ).length,
       }
-    })
-    .filter((entry) => entry.matched > 0)
-    .toSorted((a, b) => b.matched - a.matched || a.onSide - b.onSide || a.unmatched - b.unmatched)
-    .slice(0, 3)
-    .map((entry) => entry.key)
+    }),
+    Arr.filter((entry) => entry.matched > 0)
+  )
+  return pipe(
+    Arr.sort(candidates, nearest),
+    Arr.take(3),
+    Arr.map((entry) => entry.key)
+  )
 }
 
 const inside = (point: BodyPoint) =>
-  point.every(
-    (value, axis) =>
-      value >= (MODEL_BOUNDS.min[axis] ?? 0) && value <= (MODEL_BOUNDS.max[axis] ?? 0)
+  Arr.every(point, (value, axis) =>
+    Num.between(value, {
+      minimum: MODEL_BOUNDS.min[axis] ?? 0,
+      maximum: MODEL_BOUNDS.max[axis] ?? 0,
+    })
   )
+
+const pointJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
 
 // Why a pinned pain cannot be written, or null: its point off the model; with the catalog, an
 // unknown structure (with the nearest ids) or a side not the structure's
@@ -132,13 +175,15 @@ export const bodyMismatch = (
   catalog: Catalog | null
 ): string | null => {
   if (body.point !== undefined && !inside(body.point)) {
-    return `The point ${JSON.stringify(body.point)} is outside the anatomy model.`
+    return `The point ${Option.getOrElse(pointJson(body.point), () => '')} is outside the anatomy model.`
   }
-  if (catalog === null) return null
+  if (catalog === null) {
+    return null
+  }
   const structure = structureOf(catalog, body.structure)
   if (structure === undefined) {
     const closest = closestIds(catalog, body.structure, body.side)
-    return `Unknown structure "${body.structure}"${closest.length === 0 ? '' : `; closest: ${closest.join(', ')}`}.`
+    return `Unknown structure "${body.structure}"${closest.length === 0 ? '' : `; closest: ${Arr.join(closest, ', ')}`}.`
   }
   if (structure.side !== 'midline' && structure.side !== body.side) {
     return `${body.structure} is on the ${structure.side} side, not ${body.side}.`
@@ -148,8 +193,12 @@ export const bodyMismatch = (
 
 // A pain's colour and size, on the model and in the lists: 0–3, 4–6, 7–10
 export type PainLevel = 'low' | 'mid' | 'high'
-export const painLevel = (pain: number): PainLevel =>
-  pain <= 3 ? 'low' : pain <= 6 ? 'mid' : 'high'
+export const painLevel = (pain: number): PainLevel => {
+  if (pain <= 3) {
+    return 'low'
+  }
+  return pain <= 6 ? 'mid' : 'high'
+}
 export const PAIN_COLOR_VAR = {
   low: '--good',
   mid: '--warning-ink',
@@ -157,7 +206,7 @@ export const PAIN_COLOR_VAR = {
 } as const satisfies Record<PainLevel, `--${string}`>
 // The muscles a strength session works, apart from the pains' hues, the model's ink and its teal
 // highlight
-export const WORKED_COLOR_VAR = {
+const WORKED_COLOR_VAR = {
   primary: '--series-2',
   secondary: '--series-3',
 } as const satisfies Record<'primary' | 'secondary', `--${string}`>
@@ -178,7 +227,7 @@ export interface ScenePalette {
 }
 
 export const readPalette = (style: Pick<CSSStyleDeclaration, 'getPropertyValue'>): ScenePalette => {
-  const read = (name: string) => style.getPropertyValue(name).trim()
+  const read = (name: string) => Str.trim(style.getPropertyValue(name))
   return {
     stage: read('--page'),
     base: read('--ink'),

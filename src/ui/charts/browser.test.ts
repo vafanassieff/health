@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from '@effect/vitest'
+import { assert, describe, it as test } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { BrowserHost } from 'effect/ui/html'
 import { afterEach, beforeEach, vi } from 'vitest'
 
-import { LineChart } from './LineChart.ts'
-import { StackedColumns } from './StackedColumns.ts'
+import { LineChart } from './line-chart.ts'
+import { StackedColumns } from './stacked-columns.ts'
 
 // The charts on the browser's host, in a real document: a Play runs no mount, so what measures the
 // chart and follows the pointer is only run here
@@ -34,16 +34,20 @@ class FakeResizeObserver {
   }
 
   disconnect() {
-    if (this.entry !== undefined) observed.delete(this.entry)
+    if (this.entry !== undefined) {
+      observed.delete(this.entry)
+    }
   }
 }
 
 const resize = (width: number) => {
-  for (const { report } of observed) report([{ contentRect: { width } }])
+  for (const { report } of observed) {
+    report([{ contentRect: { width } }])
+  }
 }
 
 // The host renders on a microtask and its work runs on the page's own timers
-const settled = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+const settled = Effect.sleep('20 millis')
 
 const mounted = <R>(app: (container: Element) => Layer.Layer<never, never, R>) =>
   Effect.gen(function* () {
@@ -57,7 +61,9 @@ const mounted = <R>(app: (container: Element) => Layer.Layer<never, never, R>) =
 
 const one = (container: Element, selector: string) => {
   const element = container.querySelector(selector)
-  if (element === null) throw new Error(`Nothing matches ${selector}`)
+  if (element === null) {
+    throw new Error(`Nothing matches ${selector}`)
+  }
   return element
 }
 
@@ -78,7 +84,7 @@ afterEach(() => {
 })
 
 describe('the charts in a document', () => {
-  it.live('LineChart draws SVG, measures itself and follows the pointer', () =>
+  test.live('LineChart draws SVG, measures itself and follows the pointer', () =>
     Effect.gen(function* () {
       const container = yield* mounted((element) =>
         BrowserHost.mount(
@@ -132,7 +138,7 @@ describe('the charts in a document', () => {
     })
   )
 
-  it.live('LineChart takes the arrow keys, and leaves the browser its own', () =>
+  test.live('LineChart takes the arrow keys, and leaves the browser its own', () =>
     Effect.gen(function* () {
       const container = yield* mounted((element) =>
         BrowserHost.mount(
@@ -165,7 +171,7 @@ describe('the charts in a document', () => {
     })
   )
 
-  it.live('StackedColumns shows the column the pointer enters', () =>
+  test.live('StackedColumns shows the column the pointer enters', () =>
     Effect.gen(function* () {
       const container = yield* mounted((element) =>
         BrowserHost.mount(

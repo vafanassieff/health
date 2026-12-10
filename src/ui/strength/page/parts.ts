@@ -1,3 +1,4 @@
+import { Array as Arr, String as Str } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { PLACE_LABEL } from '../../../strength/dose.ts'
@@ -10,9 +11,9 @@ export const WATCH_HOW =
   'Ici : « Commencer » guide la séance série après série et note répétitions et charges. Sur la montre : activité Renfo (Musculation), puis Entraînements et la séance du jour ; la montre compte les répétitions, corrige-les après chaque série.'
 
 // The structure's name without its side: the lists name a muscle once for both legs
-const sideless = (label: string) => label.replace(/, côté (?:gauche|droit)$/u, '')
+const sideless = (label: string) => Str.replace(label, /, côté (?:gauche|droit)$/u, '')
 export const muscles = (ids: ReadonlyArray<string>, labels: Readonly<Record<string, string>>) =>
-  [...new Set(ids.map((id) => sideless(labels[id] ?? id)))].join(', ')
+  Arr.join([...new Set(Arr.map(ids, (id) => sideless(labels[id] ?? id)))], ', ')
 
 // The player's link for a programme session or a home one
 export const Start = <M>(
@@ -44,7 +45,7 @@ export const Places = <M>(h: Html.H<M>, id: string, place: Place | undefined) =>
     place !== undefined &&
       h.p.class('note place').children(h.strong(PLACE_LABEL[place.best]), ` · ${place.why}`),
     h.div.class('row starts').children(
-      order.map((variant) =>
+      Arr.map(order, (variant) =>
         Start(h, {
           source: 'program',
           id,

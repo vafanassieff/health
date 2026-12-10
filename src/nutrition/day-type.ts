@@ -1,6 +1,9 @@
+import { Array as Arr, Option, Order, String as Str, pipe } from 'effect'
+
 import { parseDuration } from '../garmin/workout-builder.ts'
 
-import { DAY_TYPES, type DayType } from './plan.ts'
+import { DAY_TYPES } from './plan.ts'
+import type { DayType } from './plan.ts'
 
 // A day's type for the plan's kcal, without I/O: from what was done that day and what its calendar
 // still plans (a planned session no done session of its sport has replaced), the harder of both. Long is a running day (75 min or 15 km of running); quality any sport's (20 min
@@ -59,14 +62,16 @@ const splitTop = (text: string): Array<string> => {
   let start = 0
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index]
-    if (character === '(' || character === '[') depth += 1
-    else if (character === ')' || character === ']') depth -= 1
-    else if (depth === 0 && text.startsWith(', ', index)) {
-      pieces.push(text.slice(start, index))
+    if (character === '(' || character === '[') {
+      depth += 1
+    } else if (character === ')' || character === ']') {
+      depth -= 1
+    } else if (depth === 0 && Str.startsWith(text, ', ', index)) {
+      pieces.push(Str.slice(text, start, index))
       start = index + 2
     }
   }
-  pieces.push(text.slice(start))
+  pieces.push(Str.slice(text, start))
   return pieces
 }
 
@@ -76,7 +81,7 @@ const lengthOf = (end: string): Pick<Step, 'seconds' | 'metres'> => {
   if (distance !== null) {
     return { seconds: null, metres: Number(distance[1]) * (distance[2] === 'k' ? 1000 : 1) }
   }
-  return { seconds: end.includes(':') ? (parseDuration(end) ?? null) : null, metres: null }
+  return { seconds: Str.includes(end, ':') ? (parseDuration(end) ?? null) : null, metres: null }
 }
 
 const targetOf = (
@@ -88,16 +93,22 @@ const targetOf = (
   if (low !== undefined && high !== undefined) {
     return { kind: 'hr', low: Number(low), high: Number(high) }
   }
-  if (zone !== undefined && zone !== '?') return { kind: 'hr-zone', zone: Number(zone) }
+  if (zone !== undefined && zone !== '?') {
+    return { kind: 'hr-zone', zone: Number(zone) }
+  }
   return pace === undefined ? null : { kind: 'pace' }
 }
 
 // One line or one piece of a group: its steps, a group's flattened; none when it cannot be read
 const readPiece = (piece: string, repeated: boolean): Array<Step> => {
   const group = GROUP.exec(piece)
-  if (group !== null) return splitTop(group[1] ?? '').flatMap((inner) => readPiece(inner, true))
+  if (group !== null) {
+    return Arr.flatMap(splitTop(group[1] ?? ''), (inner) => readPiece(inner, true))
+  }
   const step = STEP.exec(piece)
-  if (step === null) return []
+  if (step === null) {
+    return []
+  }
   const [, kind = '', end = '', low, high, zone, pace] = step
   return [{ kind, ...lengthOf(end), target: targetOf(low, high, zone, pace), repeated }]
 }
@@ -105,7 +116,11 @@ const readPiece = (piece: string, repeated: boolean): Array<Step> => {
 // Every step of a workout's steps text, a repeat group's (nested ones too) flattened; a line it
 // cannot read is left out. It reads connect.ts describeStep's lines: change both together
 export const readSteps = (steps: string): Array<Step> =>
-  steps.split('\n').flatMap((line) => readPiece(line.trim(), false))
+  pipe(
+    steps,
+    Str.split('\n'),
+    Arr.flatMap((line) => readPiece(Str.trim(line), false))
+  )
 
 // The classifier's rules (the plan's thresholds are the weight trend's)
 const LONG_MINUTES = 75
@@ -128,15 +143,21 @@ const longRuns = (
     readonly km: number | null
   }>
 ): string | null => {
-  const runs = sessions.filter((session) => isRun(session.sport))
-  const minutes = runs.reduce((sum, run) => sum + (run.minutes ?? 0), 0)
-  const km = runs.reduce((sum, run) => sum + (run.km ?? 0), 0)
-  if (minutes < LONG_MINUTES && km < LONG_KM) return null
+  const runs = Arr.filter(sessions, (session) => isRun(session.sport))
+  const minutes = Arr.reduce(runs, 0, (sum, run) => sum + (run.minutes ?? 0))
+  const km = Arr.reduce(runs, 0, (sum, run) => sum + (run.km ?? 0))
+  if (minutes < LONG_MINUTES && km < LONG_KM) {
+    return null
+  }
   const known = [
     minutes > 0 ? `${Math.round(minutes)} min` : null,
     km > 0 ? `${km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km` : null,
   ]
-  return `${known.filter((part) => part !== null).join(' et ')} de course`
+  return `${pipe(
+    known,
+    Arr.filter((part) => part !== null),
+    Arr.join(' et ')
+  )} de course`
 }
 
 // A step that makes the session a quality one: why, else null. A repeated HR target is judged by
@@ -148,9 +169,15 @@ const stepMarker = (step: Step, z4FloorBpm: number | null): string | null => {
       ? `cible FC ${target.low}-${target.high} au-dessus de ${z4FloorBpm} (zone 4)`
       : null
   }
-  if (target?.kind === 'hr-zone') return target.zone >= 4 ? `cible FC en zone ${target.zone}` : null
-  if (!step.repeated || step.kind !== 'interval') return null
-  if (target?.kind === 'pace') return 'répétitions à une allure cible'
+  if (target?.kind === 'hr-zone') {
+    return target.zone >= 4 ? `cible FC en zone ${target.zone}` : null
+  }
+  if (!step.repeated || step.kind !== 'interval') {
+    return null
+  }
+  if (target?.kind === 'pace') {
+    return 'répétitions à une allure cible'
+  }
   return (step.seconds ?? 0) >= REP_SECONDS || (step.metres ?? 0) >= REP_METRES
     ? 'répétitions'
     : null
@@ -161,19 +188,30 @@ const stepMarker = (step: Step, z4FloorBpm: number | null): string | null => {
 // session's: its exercises are `interval` steps of a minute)
 const qualityMarker = (session: PlannedSession, z4FloorBpm: number | null): string | null => {
   const word = QUALITY_WORDS.exec(`${session.name} ${session.description ?? ''}`)
-  if (word !== null) return `« ${word[0]} » dans la séance`
-  if (isStrength(session.sport)) return null
+  if (word !== null) {
+    return `« ${word[0]} » dans la séance`
+  }
+  if (isStrength(session.sport)) {
+    return null
+  }
   return (
-    readSteps(session.steps ?? '')
-      .map((step) => stepMarker(step, z4FloorBpm))
-      .find((marker) => marker !== null) ?? null
+    pipe(
+      readSteps(session.steps ?? ''),
+      Arr.map((step) => stepMarker(step, z4FloorBpm)),
+      Arr.findFirst((marker) => marker !== null),
+      Option.getOrUndefined
+    ) ?? null
   )
 }
 
 const doneType = (done: ReadonlyArray<DoneSession>): Classified => {
   const long = longRuns(done)
-  if (long !== null) return { type: 'long', from: 'done', reason: long }
-  const hard = done.find((session) => session.z45_minutes >= QUALITY_Z45_MINUTES)
+  if (long !== null) {
+    return { type: 'long', from: 'done', reason: long }
+  }
+  const hard = Option.getOrUndefined(
+    Arr.findFirst(done, (session) => session.z45_minutes >= QUALITY_Z45_MINUTES)
+  )
   if (hard !== undefined) {
     return {
       type: 'quality',
@@ -189,11 +227,18 @@ const plannedType = (
   z4FloorBpm: number | null
 ): Classified => {
   const long = longRuns(planned)
-  if (long !== null) return { type: 'long', from: 'planned', reason: `${long} prévus` }
-  const marker = planned
-    .map((session) => qualityMarker(session, z4FloorBpm))
-    .find((found) => found !== null)
-  if (marker !== undefined) return { type: 'quality', from: 'planned', reason: marker }
+  if (long !== null) {
+    return { type: 'long', from: 'planned', reason: `${long} prévus` }
+  }
+  const marker = pipe(
+    planned,
+    Arr.map((session) => qualityMarker(session, z4FloorBpm)),
+    Arr.findFirst((found) => found !== null),
+    Option.getOrUndefined
+  )
+  if (marker !== undefined) {
+    return { type: 'quality', from: 'planned', reason: marker }
+  }
   return { type: 'easy', from: 'planned', reason: 'séance prévue sans intensité' }
 }
 
@@ -204,11 +249,15 @@ const stillPlanned = (
   planned: ReadonlyArray<PlannedSession>
 ): Array<PlannedSession> => {
   const family = (sport: string) => (isRun(sport) ? 'running' : sport)
-  const doneFamilies = new Set(done.map((session) => family(session.sport)))
-  return planned.filter((session) =>
+  const doneFamilies = new Set(Arr.map(done, (session) => family(session.sport)))
+  return Arr.filter(planned, (session) =>
     session.sport === null ? done.length === 0 : !doneFamilies.has(family(session.sport))
   )
 }
+
+const byHardness = Order.mapInput(Order.Number, (classified: Classified) =>
+  DAY_TYPES.indexOf(classified.type)
+)
 
 // The day's type: the harder of what was done and what is still planned, the done one on a tie (a
 // morning walk never hides the afternoon's long run; a run done replaces the run planned).
@@ -223,11 +272,8 @@ export const dayType = (
     ...(done.length > 0 ? [doneType(done)] : []),
     ...(pending.length > 0 ? [plannedType(pending, z4FloorBpm)] : []),
   ]
-  const rank = (classified: Classified) => DAY_TYPES.indexOf(classified.type)
-  return (
-    candidates.reduce<Classified | undefined>(
-      (best, next) => (best === undefined || rank(next) > rank(best) ? next : best),
-      undefined
-    ) ?? { type: 'rest', from: 'nothing', reason: 'rien de prévu ni de fait' }
-  )
+  // Arr.max keeps the first of two equals
+  return Arr.isArrayNonEmpty(candidates)
+    ? Arr.max(candidates, byHardness)
+    : { type: 'rest', from: 'nothing', reason: 'rien de prévu ni de fait' }
 }

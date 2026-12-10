@@ -1,47 +1,35 @@
 import 'maplibre-gl/dist/maplibre-gl.css'
 
+import { Array as Arr, String as Str } from 'effect'
 import {
   FullscreenControl,
-  type GeoJSONSource,
   MapLibreMap,
-  type MapMovementEvent,
-  type MapTouchEvent,
-  type MapWheelEvent,
   Marker,
   NavigationControl,
   setWorkerUrl,
-  type Subscription,
   TerrainControl,
+} from 'maplibre-gl'
+import type {
+  GeoJSONSource,
+  MapMovementEvent,
+  MapTouchEvent,
+  MapWheelEvent,
+  Subscription,
 } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 
 import type { Bounds } from '../../races/terrarium.ts'
 
-import {
-  followCamera,
-  middle,
-  type Mode,
-  type Motion,
-  orbitCamera,
-  touchMovesMap,
-  wheelMovesMap,
-} from './race-scene.ts'
-import type { MapScene } from './RaceMap.ts'
+import type { MapScene } from './race-map.ts'
+import { followCamera, middle, orbitCamera, touchMovesMap, wheelMovesMap } from './race-scene.ts'
+import type { Mode, Motion } from './race-scene.ts'
 import { EXAGGERATION, paletteOf, PHOTO_LAYERS, styleOf, tintOf, visibility } from './style.ts'
-import {
-  flightMs,
-  type MapMark,
-  nearest,
-  pointAt,
-  pointsOf,
-  routeOf,
-  sameTrack,
-  type TrackPoint,
-} from './track.ts'
+import { flightMs, nearest, pointAt, pointsOf, routeOf, sameTrack } from './track.ts'
+import type { MapMark, TrackPoint } from './track.ts'
 
 // The race map itself (MapLibre GL): a course in 3D on its elevation tiles, its marks, a cursor,
 // a flight along it, an orbit around it and turns. In the browser only, and in a chunk of its
-// own with MapLibre and its stylesheet: RaceMap.ts loads this module once its element nears the
+// own with MapLibre and its stylesheet: race-map.ts loads this module once its element nears the
 // screen, the server never does. The map is made once and follows its scene from there: each
 // update changes what differs, nothing is rebuilt.
 
@@ -75,8 +63,10 @@ export interface RaceMapView {
 }
 
 // A CSS token's value on the page
-const token = (element: Element, name: string, fallback: string) =>
-  getComputedStyle(element).getPropertyValue(name).trim() || fallback
+const token = (element: Element, name: string, fallback: string) => {
+  const value = Str.trim(getComputedStyle(element).getPropertyValue(name))
+  return value === '' ? fallback : value
+}
 
 const boxOf = (bounds: Bounds): [[number, number], [number, number]] => [
   [bounds[0], bounds[1]],
@@ -86,7 +76,7 @@ const boxOf = (bounds: Bounds): [[number, number], [number, number]] => [
 const same = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>, equal: (x: A, y: A) => boolean) =>
   a === b ||
   (a.length === b.length &&
-    a.every((x, i) => {
+    Arr.every(a, (x, i) => {
       const y = b[i]
       return y !== undefined && equal(x, y)
     }))
@@ -131,10 +121,14 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
   }
 
   const place = (track: ReadonlyArray<TrackPoint>, marks: ReadonlyArray<MapMark>) => {
-    for (const marker of markers) marker.remove()
-    markers = marks.flatMap((mark) => {
+    for (const marker of markers) {
+      marker.remove()
+    }
+    markers = Arr.flatMap(marks, (mark) => {
       const point = track[pointAt(track, mark.km)]
-      if (point === undefined) return []
+      if (point === undefined) {
+        return []
+      }
       const label = document.createElement('div')
       label.className = `race-marker ${mark.kind}`
       label.textContent = mark.label
@@ -147,7 +141,9 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
   // Point i of the course on the map: the camera there, the page's cursor on it
   const follow = (track: ReadonlyArray<TrackPoint>, i: number) => {
     const camera = followCamera(track, i)
-    if (camera === null) return
+    if (camera === null) {
+      return
+    }
     map.jumpTo(camera)
     events.hovered(i)
   }
@@ -180,7 +176,9 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
     let listeners: ReadonlyArray<Subscription> = []
     const end = () => {
       cancelAnimationFrame(frame)
-      for (const listener of listeners) listener.unsubscribe()
+      for (const listener of listeners) {
+        listener.unsubscribe()
+      }
       stop = undefined
     }
     const halt = () => {
@@ -191,22 +189,31 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
     let started: number | undefined
     const tick = (now: number) => {
       started ??= now
-      if (advance(now - started)) halt()
-      else frame = requestAnimationFrame(tick)
+      if (advance(now - started)) {
+        halt()
+      } else {
+        frame = requestAnimationFrame(tick)
+      }
     }
     // A click, or a gesture MapLibre acts on, stops the flight or the orbit; a one-finger scroll
     // (or a plain wheel) under cooperative gestures does not
     const cooperative = () => map.cooperativeGestures.isEnabled()
     const grab = (event: MapTouchEvent) => {
-      if (touchMovesMap(cooperative(), event.originalEvent.touches.length)) halt()
+      if (touchMovesMap(cooperative(), event.originalEvent.touches.length)) {
+        halt()
+      }
     }
     const spin = ({ originalEvent: wheel }: MapWheelEvent) => {
       const bypassed = map.cooperativeGestures.isBypassed(wheel)
-      if (wheelMovesMap(cooperative(), wheel.ctrlKey, bypassed)) halt()
+      if (wheelMovesMap(cooperative(), wheel.ctrlKey, bypassed)) {
+        halt()
+      }
     }
     // Keys, the compass and the zoom buttons move the map with their event; our own frames without
     const interrupt = (event: MapMovementEvent) => {
-      if (event.originalEvent !== undefined) halt()
+      if (event.originalEvent !== undefined) {
+        halt()
+      }
     }
     listeners = [
       map.on('mousedown', halt),
@@ -220,12 +227,16 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
 
   const move = (motion: Motion, of: MapScene) => {
     stop?.()
-    if (motion !== 'still') start(motion, of)
+    if (motion !== 'still') {
+      start(motion, of)
+    }
   }
 
   // The map brought from what it draws to what it is asked: only what differs is touched
   const sync = () => {
-    if (!loaded) return
+    if (!loaded) {
+      return
+    }
     const from = shown
     const to = wanted
     shown = to
@@ -235,8 +246,12 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
       setData('route', routeOf(to.track))
       map.setPaintProperty('tint', 'color-relief-color', tintOf(to.track, palette))
     }
-    if (cut) setData('cuts', pointsOf(to.track, to.cuts))
-    if (moved || !same(from.marks, to.marks, sameMark)) place(to.track, to.marks)
+    if (cut) {
+      setData('cuts', pointsOf(to.track, to.cuts))
+    }
+    if (moved || !same(from.marks, to.marks, sameMark)) {
+      place(to.track, to.marks)
+    }
     if (!same(from.bounds, to.bounds, sameNumber)) {
       map.fitBounds(boxOf(to.bounds), { padding: PADDING })
     }
@@ -250,7 +265,9 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
     if (moved || from.hover !== to.hover) {
       setData('cursor', pointsOf(to.track, to.hover === null ? [] : [to.hover]))
     }
-    if (from.motion !== to.motion) move(to.motion, to)
+    if (from.motion !== to.motion) {
+      move(to.motion, to)
+    }
     // The presses the map has not done yet: a turn, and under reduced motion the flight's next
     // segment cut or the orbit's next 45°
     if (to.turned !== from.turned) {
@@ -291,7 +308,9 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
     },
     remove: () => {
       stop?.()
-      for (const marker of markers) marker.remove()
+      for (const marker of markers) {
+        marker.remove()
+      }
       map.remove()
     },
   }

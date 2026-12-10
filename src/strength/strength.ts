@@ -1,71 +1,79 @@
-import { join } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Schema, Semaphore } from 'effect'
+import {
+  Array as Arr,
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Order,
+  Path,
+  Record as Rec,
+  Schema,
+  Semaphore,
+  String as Str,
+  pipe,
+} from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { Anatomy, readableCatalog } from '../anatomy/anatomy.ts'
-import { type Catalog, closestIds, structureLabel, structureOf } from '../anatomy/catalog.ts'
+import { closestIds, structureLabel, structureOf } from '../anatomy/catalog.ts'
+import type { Catalog } from '../anatomy/catalog.ts'
 import { addDays, mondayOf, parisToday } from '../days.ts'
 import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
-import { EXERCISES, type WorkoutInput } from '../garmin/workout-builder.ts'
-import { type BodyNote, type BodyPin, bodyHistory } from '../journal/history.ts'
-import type { NoteBody } from '../journal/note.ts'
-import { dayType, type DoneSession, type PlannedSession } from '../nutrition/day-type.ts'
+import { EXERCISES } from '../garmin/workout-builder.ts'
+import type { WorkoutInput } from '../garmin/workout-builder.ts'
+import { bodyHistory } from '../journal/history.ts'
+import type { BodyNote, BodyPin } from '../journal/history.ts'
+import { NoteBodyJson } from '../journal/note.ts'
+import { dayType } from '../nutrition/day-type.ts'
+import type { DoneSession, PlannedSession } from '../nutrition/day-type.ts'
 import { sessionsOn, z4Floor } from '../nutrition/nutrition.ts'
 
-import { type Demo, demoOf, drillDemo } from './demos.ts'
+import { demoOf, drillDemo } from './demos.ts'
+import type { Demo } from './demos.ts'
 import { doseLabel, runId } from './dose.ts'
-import {
-  type LastSession,
-  lastSession,
-  type Progression,
-  progressions,
-  sessionIdOf,
-  type SetRow,
-  type StrengthActivity,
-  type WeekCount,
-  weeklyCounts,
-} from './history.ts'
-import { HOME_EQUIPMENT_NOTE, HOME_SESSIONS, type HomeExercise, homeSession } from './home.ts'
-import { adviseLoad, type DoneExercise, type LoadAdvice, setsSummary, STEP_KG } from './loads.ts'
-import {
-  doneOf,
-  loggedKey,
-  type LoggedSession,
-  type LogRow,
-  type LogSource,
-  type Machine,
-  type Machines,
-  mergeLogged,
-  sessionsOf,
-} from './log.ts'
+import { lastSession, progressions, sessionIdOf, weeklyCounts } from './history.ts'
+import type { LastSession, Progression, SetRow, StrengthActivity, WeekCount } from './history.ts'
+import { HOME_EQUIPMENT_NOTE, HOME_SESSIONS, homeSession } from './home.ts'
+import type { HomeExercise } from './home.ts'
+import { adviseLoad, setsSummary, STEP_KG } from './loads.ts'
+import type { DoneExercise, LoadAdvice } from './loads.ts'
+import { doneOf, loggedKey, mergeLogged, sessionsOf } from './log.ts'
+import type { LoggedSession, LogRow, LogSource, Machine, Machines } from './log.ts'
 import { Logbook } from './logbook.ts'
-import { type PainFlag, painFlags, type RecentPain, worstPains, workedStructures } from './pain.ts'
+import { painFlags, worstPains, workedStructures } from './pain.ts'
+import type { PainFlag, RecentPain } from './pain.ts'
 import {
   DEFAULT_PROGRAM,
   nextSession,
-  type Phase,
   phaseOn,
-  type Place,
   placeOf,
-  type Prescribed,
   PROGRAM_PATH,
-  type SessionPlan,
   sessionPlan,
-  type StrengthProgram,
   StrengthProgramJson,
-  type Variant,
 } from './program.ts'
-import { placeSessions, type WeekDay, type WeekPlacement } from './schedule.ts'
-import { GYM_WARMUP, homeSteps, programSteps, sessionMinutes, type Step } from './steps.ts'
+import type {
+  GarminKey,
+  Phase,
+  Place,
+  Prescribed,
+  SessionPlan,
+  StrengthProgram,
+  Variant,
+} from './program.ts'
+import { placeSessions } from './schedule.ts'
+import type { WeekDay, WeekPlacement } from './schedule.ts'
+import { GYM_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
+import type { Step } from './steps.ts'
 import { strengthWorkout } from './workout.ts'
 
 // The Renfo page's and the coach's answer: the programme (its file in data/, read on each request,
 // never in SQLite), the week's sessions placed around the runs of the calendar and the runs done,
 // the sessions done (strength_sets), the pains of the journal against what the week loads.
 
-export const HISTORY_WEEKS = 12
+const HISTORY_WEEKS = 12
 
 export interface ProposedSession {
   readonly day: string
@@ -110,7 +118,7 @@ export interface NextSession {
   readonly session: string | null
 }
 
-export interface PainView {
+interface PainView {
   readonly structure: string
   readonly label: string
   readonly pain: number
@@ -164,15 +172,18 @@ export interface LibraryEntry {
 
 // Every exercise the app runs, each once: the programme's at the gym and at home, the home
 // sessions', the warm-ups' and stretches'
-export const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> => {
+const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> => {
   const entries = new Map<
     string,
     { name: string; cue: string; where: Array<string>; demo: Demo | null }
   >()
   const add = (id: string, name: string, cue: string, where: string, demo: Demo | null) => {
     const known = entries.get(id)
-    if (known === undefined) entries.set(id, { name, cue, where: [where], demo })
-    else if (!known.where.includes(where)) known.where.push(where)
+    if (known === undefined) {
+      entries.set(id, { name, cue, where: [where], demo })
+    } else if (!known.where.includes(where)) {
+      known.where.push(where)
+    }
   }
   for (const variant of ['gym', 'maison'] as const) {
     for (const session of program.sessions) {
@@ -204,15 +215,16 @@ export const libraryOf = (program: StrengthProgram, day: string): Array<LibraryE
   }
   for (const [where, drills] of [
     ['Échauffement à la salle', GYM_WARMUP],
-    ...HOME_SESSIONS.flatMap((session) => [
+    ...Arr.flatMap(HOME_SESSIONS, (session) => [
       [`Échauffement · ${session.name}`, session.warmup] as const,
       [`Étirements · ${session.name}`, session.cooldown] as const,
     ]),
   ] as const) {
-    for (const drill of drills)
+    for (const drill of drills) {
       add(`drill:${drill.name}`, drill.name, drill.cue, where, drillDemo(drill.name))
+    }
   }
-  return [...entries].map(([id, entry]) => ({ id, ...entry }))
+  return Arr.map([...entries], ([id, entry]) => ({ id, ...entry }))
 }
 
 // A home session as the Renfo page lists it
@@ -293,9 +305,13 @@ export interface StrengthToday {
 }
 
 // The day whose phase the page shows: today, or in a recovery week the next phase's first day
-export const shownDayOf = (program: StrengthProgram, today: string) =>
+const shownDayOf = (program: StrengthProgram, today: string) =>
   phaseOn(program.phases, today) === null
-    ? (program.phases.find((phase) => phase.from > today)?.from ?? today)
+    ? pipe(
+        program.phases,
+        Arr.findFirst((phase) => phase.from > today),
+        Option.match({ onNone: () => today, onSome: (phase) => phase.from })
+      )
     : today
 
 // The home sessions as the Renfo page lists them, the pain rule against each
@@ -303,14 +319,14 @@ export const homeViews = (
   pains: ReadonlyArray<RecentPain>,
   threshold: number
 ): Array<HomeSessionView> =>
-  HOME_SESSIONS.map((session) => ({
+  Arr.map(HOME_SESSIONS, (session) => ({
     id: session.id,
     name: session.name,
     focus: session.focus,
     minutes: sessionMinutes(homeSteps(session)),
     format: session.format,
     rounds: session.rounds,
-    exercises: session.exercises.map((exercise) => ({
+    exercises: Arr.map(session.exercises, (exercise) => ({
       id: exercise.id,
       name: exercise.name,
       dose: doseLabel({
@@ -323,35 +339,30 @@ export const homeViews = (
     flags: painFlags(session.exercises, pains, threshold),
   }))
 
+// A logbook id with its Garmin key, when the key is the exercise itself
+const exactKey = (id: string, garmin: GarminKey): Array<[string, string]> =>
+  garmin.match === 'exact' ? [[id, `${garmin.category}/${garmin.exercise_name}`]] : []
+
 // Each exercise's exact Garmin key by its logbook id: the watch's sets of it then follow on its line
-export const exactKeysOf = (program: StrengthProgram): ReadonlyMap<string, string> =>
+const exactKeysOf = (program: StrengthProgram): ReadonlyMap<string, string> =>
   new Map(
-    program.exercises.flatMap((exercise): Array<[string, string]> => [
-      ...(exercise.garmin.match === 'exact'
-        ? [
-            [exercise.id, `${exercise.garmin.category}/${exercise.garmin.exercise_name}`] as [
-              string,
-              string,
-            ],
-          ]
-        : []),
-      ...(exercise.maison?.garmin.match === 'exact'
-        ? [
-            [
-              `${exercise.id}_maison`,
-              `${exercise.maison.garmin.category}/${exercise.maison.garmin.exercise_name}`,
-            ] as [string, string],
-          ]
-        : []),
+    Arr.flatMap(program.exercises, (exercise) => [
+      ...exactKey(exercise.id, exercise.garmin),
+      ...(exercise.maison === null
+        ? []
+        : exactKey(`${exercise.id}_maison`, exercise.maison.garmin)),
     ])
   )
 
 // The muscles in words: the structures' French names without their side, once each
-export const musclesOf = (ids: ReadonlyArray<string>, labelOf: (id: string) => string) =>
-  [...new Set(ids.map((id) => labelOf(id).replace(/, côté (?:gauche|droit)$/u, '')))].join(', ')
+const musclesOf = (ids: ReadonlyArray<string>, labelOf: (id: string) => string) =>
+  Arr.join(
+    [...new Set(Arr.map(ids, (id) => Str.replace(labelOf(id), /, côté (?:gauche|droit)$/u, '')))],
+    ', '
+  )
 
 // The player's view of a programme exercise as prescribed that day
-export const programExercise = (
+const programExercise = (
   exercise: Prescribed,
   context: {
     readonly done: ReadonlyArray<DoneExercise>
@@ -390,7 +401,7 @@ export const programExercise = (
 })
 
 // The player's view of a home exercise
-export const homeExercise = (
+const homeExercise = (
   exercise: HomeExercise,
   context: {
     readonly done: ReadonlyArray<DoneExercise>
@@ -422,12 +433,15 @@ export const homeExercise = (
 })
 
 // A logged session in a line per exercise: "Fente bulgare : 3 × 10 à 12 kg par côté"
-export const loggedView = (session: LoggedSession): LoggedView => {
+const loggedView = (session: LoggedSession): LoggedView => {
   const exercises: Array<{ name: string; sets: Array<LogRow> }> = []
   for (const row of session.sets) {
     const current = exercises.at(-1)
-    if (current?.sets[0]?.exercise === row.exercise) current.sets.push(row)
-    else exercises.push({ name: row.name, sets: [row] })
+    if (current?.sets[0]?.exercise === row.exercise) {
+      current.sets.push(row)
+    } else {
+      exercises.push({ name: row.name, sets: [row] })
+    }
   }
   return {
     time: session.time,
@@ -438,15 +452,15 @@ export const loggedView = (session: LoggedSession): LoggedView => {
       Math.round((Date.parse(session.finished) - Date.parse(session.time)) / 60_000)
     ),
     source: session.source,
-    exercises: exercises.map(({ name, sets }) => ({
+    exercises: Arr.map(exercises, ({ name, sets }) => ({
       name,
       summary: setsSummary(
         sets,
-        sets.some((set) => set.side !== null)
+        Arr.some(sets, (set) => set.side !== null)
       ),
     })),
     volume_kg: Math.round(
-      session.sets.reduce((sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0), 0)
+      Arr.reduce(session.sets, 0, (sum, set) => sum + (set.weight_kg ?? 0) * (set.reps ?? 0))
     ),
   }
 }
@@ -473,25 +487,37 @@ export const weekDayOf = (
   z4FloorBpm: number | null
 ): WeekDay => {
   const judged = dayType(
-    done.filter((session) => session.sport !== STRENGTH),
-    planned.filter((session) => session.sport !== STRENGTH),
+    Arr.filter(done, (session) => session.sport !== STRENGTH),
+    Arr.filter(planned, (session) => session.sport !== STRENGTH),
     z4FloorBpm
   )
-  const doneFamilies = new Set(done.map((session) => familyOf(session.sport)))
+  const doneFamilies = new Set(Arr.map(done, (session) => familyOf(session.sport)))
   return {
     day,
     type: judged.type,
     reason: judged.reason,
-    calendar: planned
-      .filter((session) => !doneFamilies.has(familyOf(session.sport)))
-      .map((session) => session.name),
-    strength: [...done, ...planned].some((session) => session.sport === STRENGTH),
+    calendar: pipe(
+      planned,
+      Arr.filter((session) => !doneFamilies.has(familyOf(session.sport))),
+      Arr.map((session) => session.name)
+    ),
+    strength: Arr.some([...done, ...planned], (session) => session.sport === STRENGTH),
   }
 }
 
+// The worst pain first, the latest of two as bad
+const worstFirst = Order.combine(
+  Order.mapInput(Order.flip(Order.Number), (pain: RecentPain) => pain.pain),
+  Order.mapInput(Order.flip(Order.String), (pain: RecentPain) => pain.day)
+)
+
 // The pains of the pinned notes
 const painsOf = (notes: ReadonlyArray<BodyNote>): Array<RecentPain> =>
-  notes.map((note) => ({ structure: note.body.structure, day: note.day, pain: note.body.pain }))
+  Arr.map(notes, (note) => ({
+    structure: note.body.structure,
+    day: note.day,
+    pain: note.body.pain,
+  }))
 
 // The pain rule's line on the watch: "Règle des 3/10 (droit fémoral, côté droit 3/10) : …"
 const painNote = (flag: PainFlag, labelOf: (id: string) => string) => {
@@ -521,11 +547,13 @@ export const proposeWeek = (input: {
     minDaysApart: Math.ceil(program.min_hours_apart / 24),
   })
   let last: string | null = null
-  const sessions = placement.slots.flatMap((slot, index): Array<ProposedSession> => {
+  const sessions = Arr.flatMap(placement.slots, (slot, index): Array<ProposedSession> => {
     const session = nextSession(program, index === 0 ? input.lastBefore(slot.day) : last)
     last = session
     const plan = sessionPlan(program, session, slot.day, variant)
-    if (plan === null) return []
+    if (plan === null) {
+      return []
+    }
     const pain = painFlags(plan.exercises, input.pains, program.pain_rule.threshold)
     return [
       {
@@ -538,7 +566,7 @@ export const proposeWeek = (input: {
         workout: strengthWorkout(
           plan,
           slot.day,
-          pain.map((flag) => painNote(flag, input.labelOf))
+          Arr.map(pain, (flag) => painNote(flag, input.labelOf))
         ),
       },
     ]
@@ -563,16 +591,20 @@ export const nextOf = (
 // Why a programme cannot be saved against the anatomy model's catalog, or null: an unknown
 // structure, with the nearest ids
 export const unknownStructures = (program: StrengthProgram, catalog: Catalog | null) => {
-  if (catalog === null) return null
-  const unknown = program.exercises.flatMap((exercise) =>
-    [...exercise.primary, ...exercise.secondary]
-      .filter((id) => structureOf(catalog, id) === undefined)
-      .map((id) => {
-        const close = closestIds(catalog, id, id.endsWith('_l') ? 'left' : 'right')
-        return `${exercise.id} : ${id} inconnu${close.length === 0 ? '' : ` (proches : ${close.join(', ')})`}`
+  if (catalog === null) {
+    return null
+  }
+  const unknown = Arr.flatMap(program.exercises, (exercise) =>
+    pipe(
+      [...exercise.primary, ...exercise.secondary],
+      Arr.filter((id) => structureOf(catalog, id) === undefined),
+      Arr.map((id) => {
+        const close = closestIds(catalog, id, Str.endsWith(id, '_l') ? 'left' : 'right')
+        return `${exercise.id} : ${id} inconnu${close.length === 0 ? '' : ` (proches : ${Arr.join(close, ', ')})`}`
       })
+    )
   )
-  return unknown.length === 0 ? null : unknown.join(' ; ')
+  return unknown.length === 0 ? null : Arr.join(unknown, ' ; ')
 }
 
 // The programme's file cannot be read or written (its message says why)
@@ -580,7 +612,10 @@ export class StrengthError extends Schema.TaggedError<StrengthError>()('Strength
   message: Schema.String,
 }) {}
 
-const decodeProgram = Schema.decodeUnknownEffect(Schema.fromJsonString(StrengthProgramJson))
+const ProgramFile = Schema.fromJsonString(StrengthProgramJson, { space: 2 })
+const decodeProgram = Schema.decodeUnknownEffect(ProgramFile)
+const encodeProgram = Schema.encodeEffect(ProgramFile)
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson))
 
 const STRENGTH = 'strength_training'
 
@@ -620,16 +655,17 @@ export class Strength extends Context.Service<
     Strength,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const database = yield* Database
       const anatomy = yield* Anatomy
       const logbook = yield* Logbook
-      const path = join(yield* Config.String('DATA_DIR'), PROGRAM_PATH)
+      const file = path.join(yield* Config.String('DATA_DIR'), PROGRAM_PATH)
       const lock = yield* Semaphore.make(1)
       const { sql } = database
 
       const broken = (why: string) => new StrengthError({ message: `${PROGRAM_PATH} : ${why}` })
 
-      const program = fs.readFileString(path).pipe(
+      const program = fs.readFileString(file).pipe(
         Effect.flatMap((text) =>
           Effect.mapError(decodeProgram(text), (error) => broken(error.message))
         ),
@@ -643,10 +679,13 @@ export class Strength extends Context.Service<
 
       const setProgram = Effect.fn('Strength.setProgram')(function* (next: StrengthProgram) {
         const unknown = unknownStructures(next, yield* readableCatalog(anatomy))
-        if (unknown !== null) return yield* new StrengthError({ message: unknown })
-        yield* lock
-          .withPermits(1)(writeAtomic(fs, path, `${JSON.stringify(next, null, 2)}\n`))
-          .pipe(Effect.mapError((error) => broken(error.message)))
+        if (unknown !== null) {
+          return yield* new StrengthError({ message: unknown })
+        }
+        yield* encodeProgram(next).pipe(
+          Effect.flatMap((text) => lock.withPermits(1)(writeAtomic(fs, file, `${text}\n`))),
+          Effect.mapError((error) => broken(error.message))
+        )
         return next
       })
 
@@ -690,15 +729,17 @@ export class Strength extends Context.Service<
         const { done, planned } = yield* sessionsOn(day).pipe(
           Effect.provideService(Database, database)
         )
-        const typed = logged
-          .filter((session) => session.day === day)
-          .map((session): DoneSession => ({
+        const typed = pipe(
+          logged,
+          Arr.filter((session) => session.day === day),
+          Arr.map((session): DoneSession => ({
             sport: STRENGTH,
             minutes: (Date.parse(session.finished) - Date.parse(session.time)) / 60_000,
             km: null,
             z45_minutes: 0,
           }))
-        const watched = done.some((session) => session.sport === STRENGTH)
+        )
+        const watched = Arr.some(done, (session) => session.sport === STRENGTH)
         return weekDayOf(day, watched ? done : [...done, ...typed], planned, floor)
       })
 
@@ -713,7 +754,7 @@ export class Strength extends Context.Service<
           SELECT day, name, NULL FROM planned_workouts WHERE sport = ${STRENGTH}
           ORDER BY day DESC`,
         (rows) =>
-          rows.flatMap((row) => {
+          Arr.flatMap(rows, (row) => {
             const id = sessionIdOf(row)
             return id === null ? [] : [{ day: row.day, id }]
           })
@@ -726,9 +767,16 @@ export class Strength extends Context.Service<
             SELECT time, day, text, body FROM journal
             WHERE body IS NOT NULL AND day BETWEEN ${addDays(today, -(days - 1))} AND ${today}
             ORDER BY day, time`,
-          // The pinned pain is its JSON in the row (journal/note.ts's NoteBody)
+          // The pinned pain is its JSON in the row (journal/note.ts's NoteBody); one the schema no
+          // longer reads is left out
           (rows) =>
-            rows.map((note): BodyNote => ({ ...note, body: JSON.parse(note.body) as NoteBody }))
+            pipe(
+              rows,
+              Arr.map((note) =>
+                Option.map(decodeBody(note.body), (body): BodyNote => ({ ...note, body }))
+              ),
+              Arr.getSomes
+            )
         )
       const recentPains = (today: string, days: number) =>
         Effect.map(painNotes(today, days), painsOf)
@@ -753,7 +801,12 @@ export class Strength extends Context.Service<
           ...input,
           week,
           days,
-          lastBefore: (day) => named.find((session) => session.day < day)?.id ?? null,
+          lastBefore: (day) =>
+            pipe(
+              named,
+              Arr.findFirst((session) => session.day < day),
+              Option.match({ onNone: () => null, onSome: (session) => session.id })
+            ),
         })
       })
 
@@ -777,12 +830,16 @@ export class Strength extends Context.Service<
         const names = new Map<string, string>()
         const exact = exactKeysOf(current)
         for (const session of logged) {
-          for (const row of session.sets) names.set(loggedKey(row.exercise, exact), row.name)
+          for (const row of session.sets) {
+            names.set(loggedKey(row.exercise, exact), row.name)
+          }
         }
         for (const exercise of current.exercises) {
           names.set(loggedKey(exercise.id, exact), exercise.name)
         }
-        for (const entry of EXERCISES) names.set(`${entry.category}/${entry.exercise}`, entry.name)
+        for (const entry of EXERCISES) {
+          names.set(`${entry.category}/${entry.exercise}`, entry.name)
+        }
         for (const exercise of current.exercises) {
           if (exercise.maison !== null) {
             const { category, exercise_name } = exercise.maison.garmin
@@ -816,7 +873,7 @@ export class Strength extends Context.Service<
         const nameOf = namer(current, logged)
         const keys = [
           ...new Set(
-            current.exercises.flatMap((exercise) => [
+            Arr.flatMap(current.exercises, (exercise) => [
               `${exercise.garmin.category}/${exercise.garmin.exercise_name}`,
               loggedKey(exercise.id, exact),
             ])
@@ -825,14 +882,14 @@ export class Strength extends Context.Service<
         return {
           target: current.sessions_per_week,
           weeks: weeklyCounts(
-            merged.activities.map((activity) => activity.day),
+            Arr.map(merged.activities, (activity) => activity.day),
             today,
             weeks
           ),
           total: merged.activities.length,
           progressions: progressions(allSets, merged.activities, keys, nameOf),
           last: lastSession(allSets, merged.activities, nameOf),
-          logged: logged.slice(0, 10).map((session) => loggedView(session)),
+          logged: Arr.map(logged.slice(0, 10), (session) => loggedView(session)),
         } satisfies StrengthHistory
       })
 
@@ -846,7 +903,7 @@ export class Strength extends Context.Service<
             SELECT day, name FROM planned_workouts
             WHERE sport = ${STRENGTH} AND day >= ${today} ORDER BY day, id`,
           (rows) =>
-            rows.map((row) => ({
+            Arr.map(rows, (row) => ({
               ...row,
               session: sessionIdOf({ name: row.name, workout_name: null }),
             }))
@@ -882,33 +939,37 @@ export class Strength extends Context.Service<
           proposal({ program: current, today, day, variant, pains, labelOf })
         const weeks = [yield* propose(today), yield* propose(addDays(mondayOf(today), 7))] as const
         const calendar = yield* calendarFrom(today)
-        const slot = weeks.flatMap((proposed) => proposed.sessions).find((s) => s.day >= today)
+        const slot = pipe(
+          weeks,
+          Arr.flatMap((proposed) => proposed.sessions),
+          Arr.findFirst((s) => s.day >= today),
+          Option.getOrUndefined
+        )
         // The week's exercises; both sessions when the week places none
         const sessionsOfWeek = weeks[0].sessions.length > 0 ? weeks[0].sessions : weeks[1].sessions
         const exercises =
           sessionsOfWeek.length > 0
-            ? sessionsOfWeek.flatMap((session) => session.plan.exercises)
-            : current.sessions.flatMap(
+            ? Arr.flatMap(sessionsOfWeek, (session) => session.plan.exercises)
+            : Arr.flatMap(
+                current.sessions,
                 (session) => sessionPlan(current, session.id, today, variant)?.exercises ?? []
               )
         const flags = painFlags(
-          [...new Map(exercises.map((exercise) => [exercise.id, exercise])).values()],
+          [...new Map(Arr.map(exercises, (exercise) => [exercise.id, exercise])).values()],
           pains,
           current.pain_rule.threshold
         )
-        const worked = [...workedStructures(exercises)].map(([structure, role]) => ({
+        const worked = Arr.map([...workedStructures(exercises)], ([structure, role]) => ({
           structure,
           role,
         }))
-        const worst = [...worstPains(pains).values()].toSorted(
-          (a, b) => b.pain - a.pain || b.day.localeCompare(a.day)
-        )
+        const worst = Arr.sort([...worstPains(pains).values()], worstFirst)
         const shownDay = shownDayOf(current, today)
-        const plans = current.sessions.flatMap(
-          (session) => sessionPlan(current, session.id, shownDay, variant) ?? []
+        const plans = Arr.flatMapNullishOr(current.sessions, (session) =>
+          sessionPlan(current, session.id, shownDay, variant)
         )
-        const places = Object.fromEntries(
-          current.sessions.map((session) => [
+        const places = Rec.fromEntries(
+          Arr.map(current.sessions, (session) => [
             session.id,
             placeOf(
               session,
@@ -918,33 +979,46 @@ export class Strength extends Context.Service<
           ])
         )
         const context = yield* runContext(current)
-        const loads = Object.fromEntries(
-          [
-            ...new Map(
-              plans.flatMap((plan) => plan.exercises).map((exercise) => [runId(exercise), exercise])
-            ).values(),
-          ].map((exercise) => {
-            const id = runId(exercise)
-            const advice = programExercise(exercise, {
-              done: context.doneFor(id),
-              machine: context.machines[id] ?? null,
-              body_kg: context.body,
-              flag: flags.find((flag) => flag.exercise_id === exercise.id) ?? null,
-              labelOf,
-            }).advice
-            return [id, advice]
-          })
+        const loads = Rec.fromEntries(
+          Arr.map(
+            [
+              ...new Map(
+                pipe(
+                  plans,
+                  Arr.flatMap((plan) => plan.exercises),
+                  Arr.map((exercise) => [runId(exercise), exercise])
+                )
+              ).values(),
+            ],
+            (exercise) => {
+              const id = runId(exercise)
+              const advice = programExercise(exercise, {
+                done: context.doneFor(id),
+                machine: context.machines[id] ?? null,
+                body_kg: context.body,
+                flag:
+                  Option.getOrUndefined(
+                    Arr.findFirst(flags, (flag) => flag.exercise_id === exercise.id)
+                  ) ?? null,
+                labelOf,
+              }).advice
+              return [id, advice]
+            }
+          )
         )
-        const labels = Object.fromEntries(
-          [
-            ...new Set([
-              ...current.exercises.flatMap((exercise) => [
-                ...exercise.primary,
-                ...exercise.secondary,
+        const labels = Rec.fromEntries(
+          Arr.map(
+            [
+              ...new Set([
+                ...Arr.flatMap(current.exercises, (exercise) => [
+                  ...exercise.primary,
+                  ...exercise.secondary,
+                ]),
+                ...Arr.map(worst, (p) => p.structure),
               ]),
-              ...worst.map((p) => p.structure),
-            ]),
-          ].map((id) => [id, labelOf(id)])
+            ],
+            (id) => [id, labelOf(id)]
+          )
         )
         return {
           today,
@@ -957,7 +1031,7 @@ export class Strength extends Context.Service<
           calendar,
           next: nextOf(calendar, slot),
           history: yield* historyOf(current, today, HISTORY_WEEKS),
-          pains: worst.map((pain) => ({ ...pain, label: labelOf(pain.structure) })),
+          pains: Arr.map(worst, (pain) => ({ ...pain, label: labelOf(pain.structure) })),
           pins: pinned.pins,
           flags,
           worked,
@@ -965,18 +1039,22 @@ export class Strength extends Context.Service<
           loads,
           places,
           home: homeViews(pains, current.pain_rule.threshold),
-          logged: context.logged.slice(0, 10).map((session) => loggedView(session)),
+          logged: Arr.map(context.logged.slice(0, 10), (session) => loggedView(session)),
           machines: context.machines,
         } satisfies StrengthView
       })
 
       const today = Effect.gen(function* () {
         const day = yield* parisToday
-        const [planned] = (yield* calendarFrom(day)).filter((entry) => entry.day === day)
+        const planned = Option.getOrUndefined(
+          Arr.findFirst(yield* calendarFrom(day), (entry) => entry.day === day)
+        )
         const current = (yield* program).program
         const pains = yield* recentPains(day, current.pain_rule.days)
         const where = (id: string | null) => {
-          const session = current.sessions.find((known) => known.id === id)
+          const session = Option.getOrUndefined(
+            Arr.findFirst(current.sessions, (known) => known.id === id)
+          )
           return session === undefined
             ? null
             : placeOf(
@@ -991,7 +1069,7 @@ export class Strength extends Context.Service<
           return {
             from: 'calendar',
             title: planned.name,
-            exercises: plan?.exercises.map((exercise) => exercise.name) ?? [],
+            exercises: Arr.map(plan?.exercises ?? [], (exercise) => exercise.name),
             flags:
               plan === null
                 ? 0
@@ -1000,20 +1078,25 @@ export class Strength extends Context.Service<
             place: plan === null ? null : where(planned.session),
           } satisfies StrengthToday
         }
-        const proposed = (yield* proposal({
-          program: current,
-          today: day,
-          day,
-          variant: 'gym',
-          pains,
-          labelOf: labelFrom(null),
-        })).sessions.find((session) => session.day === day)
+        const proposed = Option.getOrUndefined(
+          Arr.findFirst(
+            (yield* proposal({
+              program: current,
+              today: day,
+              day,
+              variant: 'gym',
+              pains,
+              labelOf: labelFrom(null),
+            })).sessions,
+            (session) => session.day === day
+          )
+        )
         return proposed === undefined
           ? null
           : ({
               from: 'proposal',
               title: proposed.workout.name,
-              exercises: proposed.plan.exercises.map((exercise) => exercise.name),
+              exercises: Arr.map(proposed.plan.exercises, (exercise) => exercise.name),
               flags: proposed.pain.length,
               session: proposed.session,
               place: where(proposed.session),
@@ -1033,7 +1116,9 @@ export class Strength extends Context.Service<
         if (source === 'program') {
           const day = shownDayOf(current, today)
           const plan = sessionPlan(current, id, day, variant)
-          if (plan === null) return null
+          if (plan === null) {
+            return null
+          }
           const place = placeOf(
             plan.session,
             sessionPlan(current, id, day, 'gym'),
@@ -1041,17 +1126,20 @@ export class Strength extends Context.Service<
           )
           const labelOf = labelFrom(yield* readableCatalog(anatomy))
           const flags = painFlags(plan.exercises, pains, threshold)
-          const exercises = plan.exercises.map((exercise) =>
+          const exercises = Arr.map(plan.exercises, (exercise) =>
             programExercise(exercise, {
               done: context.doneFor(runId(exercise)),
               machine: context.machines[runId(exercise)] ?? null,
               body_kg: context.body,
-              flag: flags.find((flag) => flag.exercise_id === exercise.id) ?? null,
+              flag:
+                Option.getOrUndefined(
+                  Arr.findFirst(flags, (flag) => flag.exercise_id === exercise.id)
+                ) ?? null,
               labelOf,
             })
           )
           const steps = programSteps(
-            plan.exercises.map((exercise) => ({ ...exercise, id: runId(exercise) }))
+            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) }))
           )
           return {
             source,
@@ -1063,11 +1151,13 @@ export class Strength extends Context.Service<
             minutes: sessionMinutes(steps),
             note: null,
             steps,
-            exercises: Object.fromEntries(exercises.map((exercise) => [exercise.id, exercise])),
+            exercises: Rec.fromEntries(Arr.map(exercises, (exercise) => [exercise.id, exercise])),
           } satisfies SessionRun
         }
         const session = homeSession(id)
-        if (session === null) return null
+        if (session === null) {
+          return null
+        }
         const flags = painFlags(session.exercises, pains, threshold)
         const steps = homeSteps(session)
         return {
@@ -1080,12 +1170,15 @@ export class Strength extends Context.Service<
           minutes: sessionMinutes(steps),
           note: HOME_EQUIPMENT_NOTE,
           steps,
-          exercises: Object.fromEntries(
-            session.exercises.map((exercise) => [
+          exercises: Rec.fromEntries(
+            Arr.map(session.exercises, (exercise) => [
               exercise.id,
               homeExercise(exercise, {
                 done: context.doneFor(exercise.id),
-                flag: flags.find((flag) => flag.exercise_id === exercise.id) ?? null,
+                flag:
+                  Option.getOrUndefined(
+                    Arr.findFirst(flags, (flag) => flag.exercise_id === exercise.id)
+                  ) ?? null,
               }),
             ])
           ),
@@ -1110,7 +1203,7 @@ export const proposalOf = (proposal: WeekProposal) => ({
   already: proposal.placement.already,
   missing: proposal.placement.missing,
   rejected: proposal.placement.rejected,
-  sessions: proposal.sessions.map((session) => ({
+  sessions: Arr.map(proposal.sessions, (session) => ({
     day: session.day,
     session: session.session,
     phase: session.plan.phase.label,
@@ -1118,7 +1211,7 @@ export const proposalOf = (proposal: WeekProposal) => ({
     warning: session.warning,
     pain_rule: session.pain,
     workout_name: session.workout.name,
-    exercises: session.plan.exercises.map((exercise) => ({
+    exercises: Arr.map(session.plan.exercises, (exercise) => ({
       id: exercise.id,
       name: exercise.name,
       sets: exercise.sets,
@@ -1131,5 +1224,3 @@ export const proposalOf = (proposal: WeekProposal) => ({
     })),
   })),
 })
-
-export type ProposalAnswer = ReturnType<typeof proposalOf>

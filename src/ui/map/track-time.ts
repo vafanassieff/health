@@ -26,7 +26,9 @@ export const minuteIndexAt = (
   count: number
 ) => {
   const t = track[index]?.[4]
-  if (t === undefined || t === null) return null
+  if (t === undefined || t === null) {
+    return null
+  }
   const minute = Math.floor(t / 60) - first
   return minute >= 0 && minute < count ? minute : null
 }

@@ -1,36 +1,39 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, DateTime, Number as Num, Option, pipe, String as Str } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { addDays } from './days.ts'
 import type { Classified } from './nutrition/day-type.ts'
 import {
-  type Anchor,
   bedtimeBuckets,
-  type BedtimeBucket,
-  type Best,
   bestOf,
   debtOf,
   dinnerGapBuckets,
   dinnerNights,
-  type DurationBucket,
   durationBuckets,
   eveningOf,
   firstDayRead,
   insightsOf,
-  type MealTime,
   mealAdviceOf,
   measure,
-  type Plateau,
   plateauOf,
   regularityOf,
-  type SleptNight,
   sleptOnly,
   startedBy,
   supplementsSince,
   tagsOf,
   tonightOf,
   weekdayWake,
-  type Window,
   windowOf,
+} from './sleep-insights.ts'
+import type {
+  Anchor,
+  BedtimeBucket,
+  Best,
+  DurationBucket,
+  MealTime,
+  Plateau,
+  SleptNight,
+  Window,
 } from './sleep-insights.ts'
 
 // A Tuesday: the night ending this morning is Monday's
@@ -105,18 +108,18 @@ const best = (to_min: number | null): Best => ({
 })
 
 describe('sleptOnly', () => {
-  it('keeps the nights that have a sleep measured', () => {
+  test('keeps the nights that have a sleep measured', () => {
     expect(
       sleptOnly([
         { day: 'a', sleep_s: null },
         { day: 'b', sleep_s: 3600 },
       ])
-    ).toEqual([{ day: 'b', sleep_s: 3600 }])
+    ).toStrictEqual([{ day: 'b', sleep_s: 3600 }])
   })
 })
 
 describe('measure', () => {
-  it.each([
+  test.for([
     { values: [70, 72, 74, 76], expected: { kind: 'few', n: 4 } },
     { values: [70, 72, null, 74, 76], expected: { kind: 'few', n: 4 } },
     // s = √10, t(4) = 2.78: 2.78 · 3.162 / √5 = 3.93
@@ -126,11 +129,11 @@ describe('measure', () => {
       expected: { kind: 'measured', n: 5, mean: 80, ci95: 0 },
     },
   ])('measures $values', ({ values, expected }) => {
-    expect(measure(values)).toEqual(expected)
+    expect(measure(values)).toStrictEqual(expected)
   })
 
   // s = 15 · √(n / (n − 1)) or 15: s/√n = 2.69 both times; t(30) = 2.04 at 31 values, 1.96 past
-  it.each([
+  test.for([
     {
       name: '31 values: t(30)',
       values: [...repeat(15, 60), ...repeat(15, 90), 75],
@@ -143,7 +146,7 @@ describe('measure', () => {
 })
 
 describe('the buckets', () => {
-  it.each([
+  test.for([
     { bed_min: 689, label: 'avant 23:30' },
     { bed_min: 690, label: '23:30–00:30' },
     { bed_min: 749, label: '23:30–00:30' },
@@ -154,23 +157,29 @@ describe('the buckets', () => {
     { bed_min: 870, label: 'après 02:30' },
   ])('puts asleep at $bed_min min from noon in $label', ({ bed_min, label }) => {
     const buckets = bedtimeBuckets([night({ bed_min })])
-    expect(buckets.map((bucket) => bucket.label)).toEqual([
+    expect(Arr.map(buckets, (bucket) => bucket.label)).toStrictEqual([
       'avant 23:30',
       '23:30–00:30',
       '00:30–01:30',
       '01:30–02:30',
       'après 02:30',
     ])
-    expect(buckets.find((bucket) => bucket.nights === 1)?.label).toBe(label)
+    expect(
+      pipe(
+        Arr.findFirst(buckets, (bucket) => bucket.nights === 1),
+        Option.map((bucket) => bucket.label),
+        Option.getOrUndefined
+      )
+    ).toBe(label)
   })
 
-  it('leaves a night without a bedtime out', () => {
-    expect(bedtimeBuckets([night({ bed_min: null })]).every((bucket) => bucket.nights === 0)).toBe(
-      true
-    )
+  test('leaves a night without a bedtime out', () => {
+    expect(
+      Arr.every(bedtimeBuckets([night({ bed_min: null })]), (bucket) => bucket.nights === 0)
+    ).toBe(true)
   })
 
-  it.each([
+  test.for([
     { sleep_s: 21_599, label: 'moins de 6 h 00' },
     { sleep_s: 21_600, label: '6 h 00 – 6 h 30' },
     { sleep_s: 23_399, label: '6 h 00 – 6 h 30' },
@@ -182,11 +191,13 @@ describe('the buckets', () => {
     { sleep_s: 28_799, label: '7 h 30 – 8 h 00' },
     { sleep_s: 28_800, label: '8 h 00 et plus' },
   ])('puts $sleep_s s of sleep in $label', ({ sleep_s, label }) => {
-    const bucket = durationBuckets([night({ sleep_s })]).find((b) => b.nights === 1)
+    const bucket = Option.getOrUndefined(
+      Arr.findFirst(durationBuckets([night({ sleep_s })]), (b) => b.nights === 1)
+    )
     expect(bucket).toMatchObject({ label, median_s: sleep_s })
   })
 
-  it('gives each bucket its edges and its recovery, a mean only from 5 nights', () => {
+  test('gives each bucket its edges and its recovery, a mean only from 5 nights', () => {
     const buckets = bedtimeBuckets([
       ...nightsBack(5, TODAY, { bed_min: 600, sleep_score: 82 }),
       ...nightsBack(4, TODAY, { bed_min: 700, sleep_score: 70 }),
@@ -209,9 +220,11 @@ describe('the buckets', () => {
 describe('plateauOf', () => {
   const labels = ['6 h', '6 h 30', '7 h', '7 h 30', '8 h']
   const rows = (scores: ReadonlyArray<number | null>) =>
-    scores.map((score, index) => durationRow(labels[index] ?? '', score, (6 + index / 2) * 3600))
+    Arr.map(scores, (score, index) =>
+      durationRow(labels[index] ?? '', score, (6 + index / 2) * 3600)
+    )
 
-  it.each([
+  test.for([
     { name: 'a dip before the best', scores: [78, 70, 79.4, 76], expected: '7 h' },
     { name: 'a drop after the best', scores: [70, 74, 79.4, 80, 72], expected: '7 h' },
     { name: 'scores rising all along', scores: [60, 70, 77.5, 79, 80.5], expected: '7 h' },
@@ -223,8 +236,8 @@ describe('plateauOf', () => {
     expect(plateauOf(rows(scores))?.label).toBe(expected)
   })
 
-  it('gives the bucket’s median sleep and the best score, or null with nothing measured', () => {
-    expect(plateauOf(rows([70, 74, 79.4, 82]))).toEqual({
+  test('gives the bucket’s median sleep and the best score, or null with nothing measured', () => {
+    expect(plateauOf(rows([70, 74, 79.4, 82]))).toStrictEqual({
       label: '7 h',
       sleep_s: 7 * 3600,
       nights: 10,
@@ -236,20 +249,20 @@ describe('plateauOf', () => {
 })
 
 describe('bestOf', () => {
-  it('takes the best measured bucket, the earlier on a tie', () => {
+  test('takes the best measured bucket, the earlier on a tie', () => {
     expect(
       bestOf([
         bedtimeRow('avant 23:30', 80.9, 690),
         bedtimeRow('23:30–00:30', 80.9, 750),
         bedtimeRow('après 02:30', null, null),
       ])
-    ).toEqual({ label: 'avant 23:30', from_min: null, to_min: 690, score: 80.9, nights: 10 })
+    ).toStrictEqual({ label: 'avant 23:30', from_min: null, to_min: 690, score: 80.9, nights: 10 })
     expect(bestOf([bedtimeRow('avant 23:30', null, 690)])).toBeNull()
   })
 })
 
 describe('the days of the week', () => {
-  it.each([
+  test.for([
     { day: '2026-11-24', evening: 0 },
     { day: '2026-11-23', evening: 6 },
     { day: '2026-11-22', evening: 5 },
@@ -258,20 +271,20 @@ describe('the days of the week', () => {
     expect(eveningOf(day)).toBe(evening)
   })
 
-  it('anchors the wake time on the weekday mornings’ median, from 5', () => {
+  test('anchors the wake time on the weekday mornings’ median, from 5', () => {
     // Mon 23/11 to Fri 27/11 are weekday mornings; Sat 28 and Sun 29 are not
     const week = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26']
-    const four = week.map((day, index) => night({ day, wake_min: SEVEN + index * 10 }))
+    const four = Arr.map(week, (day, index) => night({ day, wake_min: SEVEN + index * 10 }))
     const weekend = [night({ day: '2026-11-28', wake_min: 1300 }), night({ day: '2026-11-29' })]
-    expect(weekdayWake([...four, ...weekend])).toEqual({ kind: 'few', mornings: 4 })
+    expect(weekdayWake([...four, ...weekend])).toStrictEqual({ kind: 'few', mornings: 4 })
     expect(
       weekdayWake([...four, night({ day: '2026-11-27', wake_min: 2000 }), ...weekend])
-    ).toEqual({ kind: 'anchor', wake_min: SEVEN + 20, mornings: 5 })
+    ).toStrictEqual({ kind: 'anchor', wake_min: SEVEN + 20, mornings: 5 })
   })
 })
 
 describe('windowOf', () => {
-  it('wakes at the anchor on 5 min and sleeps the plateau and the time awake before', () => {
+  test('wakes at the anchor on 5 min and sleeps the plateau and the time awake before', () => {
     // 07:03 → 07:05; 7 h 12 asleep + 20 min awake: 23:33, 23:30 on 5 min
     const window = windowOf({ anchor: ANCHOR, plateau: PLATEAU, awake_s: 1200, best: best(700) })
     expect(window).toMatchObject({ bed_min: 690, wake_min: 1145, clamped_to: null })
@@ -284,7 +297,7 @@ describe('windowOf', () => {
     expect(window.sentence).toContain('ne mesure pas le temps pour s')
   })
 
-  it.each([
+  test.for([
     { to_min: 690, bed_min: 685, clamped: true },
     { to_min: 695, bed_min: 690, clamped: false },
     { to_min: null, bed_min: 690, clamped: false },
@@ -292,24 +305,24 @@ describe('windowOf', () => {
     const window = windowOf({ anchor: ANCHOR, plateau: PLATEAU, awake_s: 1200, best: best(to_min) })
     expect(window.bed_min).toBe(bed_min)
     expect(window.clamped_to !== null).toBe(clamped)
-    expect(window.sentence.includes('plutôt que 23:30')).toBe(clamped)
+    expect(Str.includes(window.sentence, 'plutôt que 23:30')).toBe(clamped)
   })
 
-  it('says nothing of a best bucket when there is none', () => {
+  test('says nothing of a best bucket when there is none', () => {
     const window = windowOf({ anchor: ANCHOR, plateau: PLATEAU, awake_s: 1200, best: null })
     expect(window.sentence).not.toContain('meilleur score')
   })
 })
 
 describe('debtOf', () => {
-  it('sums the target minus the sleep of the 7 nights ending today', () => {
+  test('sums the target minus the sleep of the 7 nights ending today', () => {
     const nights = [
       night({ day: TODAY, sleep_s: 5 * 3600 }),
       night({ day: addDays(TODAY, -6), sleep_s: 8 * 3600 }),
       // An eighth night back: out
       night({ day: addDays(TODAY, -7), sleep_s: 0 }),
     ]
-    expect(debtOf(nights, TODAY, H7)).toEqual({ target_s: H7, nights: 2, debt_s: 3600 })
+    expect(debtOf(nights, TODAY, H7)).toStrictEqual({ target_s: H7, nights: 2, debt_s: 3600 })
   })
 })
 
@@ -319,7 +332,7 @@ describe('tonightOf', () => {
   const advise = (debt_s: number, last_s: number | null, tomorrow: Classified = REST) =>
     tonightOf({ window: window satisfies Window, debt: debt(debt_s), last_s, tomorrow })
 
-  it.each([
+  test.for([
     { name: 'nothing', debt_s: 0, last_s: null, tomorrow: REST, reasons: [] },
     { name: 'a debt of 1 h 59', debt_s: 7199, last_s: null, tomorrow: REST, reasons: [] },
     {
@@ -367,12 +380,12 @@ describe('tonightOf', () => {
   }>)('moves tonight for $name: $reasons', ({ debt_s, last_s, tomorrow, reasons }) => {
     const tonight = advise(debt_s, last_s, tomorrow)
     const earlier = reasons.length === 0 ? 0 : 30
-    expect(tonight.reasons).toEqual(reasons)
+    expect(tonight.reasons).toStrictEqual(reasons)
     expect(tonight.earlier_min).toBe(earlier)
     expect(tonight.bed_min).toBe(window.bed_min - earlier)
   })
 
-  it.each([
+  test.for([
     { debt_s: 7199, last_s: 25_920, said: 'dette sous 2 h 00, nuit dernière pas courte' },
     { debt_s: 0, last_s: null, said: 'nuit dernière pas encore synchronisée' },
   ])(
@@ -384,14 +397,14 @@ describe('tonightOf', () => {
     }
   )
 
-  it('names every reason, and never more than 30 min earlier', () => {
+  test('names every reason, and never more than 30 min earlier', () => {
     const tonight = advise(4 * 3600, 3 * 3600, {
       type: 'long',
       from: 'planned',
       reason: '1 h 30 prévus',
     })
     expect(tonight.earlier_min).toBe(30)
-    expect(tonight.reasons).toEqual([
+    expect(tonight.reasons).toStrictEqual([
       '4 h 00 de dette sur les 7 dernières nuits',
       'nuit dernière courte (3 h 00)',
       'demain, sortie longue (1 h 30 prévus)',
@@ -401,7 +414,7 @@ describe('tonightOf', () => {
 })
 
 describe('mealAdviceOf', () => {
-  it.each([
+  test.for([
     // 00:30 and 07:30: dinner by 22:30 the evening before, breakfast from 10:30
     ['a bedtime after midnight', 750, 1170, 630, 1350, ['22:30', '10:30'], ['07:30', '08:30']],
     ['a bedtime before it', 660, 1110, 540, 1260, ['21:00', '09:00'], ['06:30', '07:30']],
@@ -409,7 +422,7 @@ describe('mealAdviceOf', () => {
     ['a very late bedtime', 870, 1260, 750, 1470, ['00:30', '12:30'], ['09:00', '10:00']],
   ] as const)(
     'puts dinner 2 h before %s, breakfast 12 h after, light in the hour after waking',
-    (_, bed_min, wake_min, dinner_by, breakfast_from, dinnerClocks, lightClocks) => {
+    ([_, bed_min, wake_min, dinner_by, breakfast_from, dinnerClocks, lightClocks]) => {
       const advice = mealAdviceOf({ bed_min, wake_min })
       expect(advice).toMatchObject({
         dinner_by,
@@ -417,7 +430,9 @@ describe('mealAdviceOf', () => {
         light_from: wake_min,
         light_to: wake_min + 60,
       })
-      for (const clock of dinnerClocks) expect(advice.dinner_sentence).toContain(clock)
+      for (const clock of dinnerClocks) {
+        expect(advice.dinner_sentence).toContain(clock)
+      }
       expect(advice.dinner_sentence).toContain('preuves modestes')
       expect(advice.light_sentence).toContain(`entre ${lightClocks[0]} et ${lightClocks[1]}`)
       expect(advice.light_sentence).toContain('10 à 20 min')
@@ -434,7 +449,7 @@ describe('dinnerNights', () => {
   // Asleep 00:30, awake 07:30 in Paris (UTC+1)
   const NIGHT = slept(TODAY, '2026-11-23T23:30:00.000Z', '2026-11-24T06:30:00.000Z')
 
-  it('measures the gap to sleep and the fast across midnight, on instants', () => {
+  test('measures the gap to sleep and the fast across midnight, on instants', () => {
     // Dinner 20:00, breakfast 07:45: 4 h 30 to sleep, 11 h 45 without eating
     expect(
       dinnerNights(
@@ -445,7 +460,7 @@ describe('dinnerNights', () => {
           meal('2026-11-24T06:45:00.000Z', 'breakfast'),
         ]
       )
-    ).toEqual([
+    ).toStrictEqual([
       {
         night: TODAY,
         dinner: '2026-11-23T19:00:00.000Z',
@@ -458,7 +473,7 @@ describe('dinnerNights', () => {
     ])
   })
 
-  it('takes the later of two dinners, and starts the fast at a snack after it', () => {
+  test('takes the later of two dinners, and starts the fast at a snack after it', () => {
     const [found] = dinnerNights(
       [NIGHT],
       [
@@ -473,7 +488,7 @@ describe('dinnerNights', () => {
     expect(found?.fast_s).toBe(9 * 3600)
   })
 
-  it('ignores a meal between falling asleep and waking, for the dinner and for the fast', () => {
+  test('ignores a meal between falling asleep and waking, for the dinner and for the fast', () => {
     // Asleep 22:30, a snack logged at 23:30 the same evening, a dinner 15 min after falling asleep
     const early = slept(TODAY, '2026-11-23T21:30:00.000Z', '2026-11-24T06:30:00.000Z')
     const [found] = dinnerNights(
@@ -489,7 +504,7 @@ describe('dinnerNights', () => {
     expect(found?.fast_s).toBe(13 * 3600)
   })
 
-  it('counts on instants across the night the clocks go back', () => {
+  test('counts on instants across the night the clocks go back', () => {
     // Dinner 22:00 CEST on the 24th, asleep 02:30 CET (the second one), breakfast 08:00 CET: on the
     // wall clock 4 h 30 and 10 h, in fact 5 h 30 and 11 h
     const [found] = dinnerNights(
@@ -499,7 +514,7 @@ describe('dinnerNights', () => {
     expect(found).toMatchObject({ gap_s: 19_800, fast_s: 39_600 })
   })
 
-  it.each([
+  test.for([
     ['without a dinner', [meal('2026-11-23T19:00:00.000Z', 'snack')], NIGHT],
     ['after a dinner over 12 h before', [meal('2026-11-23T11:00:00.000Z')], NIGHT],
     ['after a dinner exactly 12 h before', [meal('2026-11-23T11:30:00.000Z')], NIGHT],
@@ -509,21 +524,21 @@ describe('dinnerNights', () => {
       [meal('2026-11-23T19:00:00.000Z')],
       slept(TODAY, null, '2026-11-24T06:30:00.000Z'),
     ],
-  ] as const)('leaves out a night %s', (_, meals, one) => {
-    expect(dinnerNights([one], meals)).toEqual([])
+  ] as const)('leaves out a night %s', ([_, meals, one]) => {
+    expect(dinnerNights([one], meals)).toStrictEqual([])
   })
 
-  it('keeps a dinner logged at the very instant of falling asleep', () => {
+  test('keeps a dinner logged at the very instant of falling asleep', () => {
     expect(dinnerNights([NIGHT], [meal('2026-11-23T23:30:00.000Z')])).toMatchObject([
       { dinner: '2026-11-23T23:30:00.000Z', gap_s: 0 },
     ])
   })
 
-  it.each([
+  test.for([
     ['its wake time', slept(TODAY, '2026-11-23T23:30:00.000Z', null), '2026-11-24T07:00:00.000Z'],
     // The next meal 12 h after waking
     ['a meal in the 12 h after waking', NIGHT, '2026-11-24T18:30:00.000Z'],
-  ] as const)('has no fast without %s', (_, one, next) => {
+  ] as const)('has no fast without %s', ([_, one, next]) => {
     const [found] = dinnerNights([one], [meal('2026-11-23T19:00:00.000Z'), meal(next, 'lunch')])
     expect(found).toMatchObject({ gap_s: 16_200, fast_s: null })
   })
@@ -534,94 +549,101 @@ describe('dinnerGapBuckets', () => {
   const dinnerAt = (days: number, gap_s: number, score: number) => {
     const day = addDays(TODAY, -days)
     const onset = Date.parse(`${addDays(day, -1)}T23:00:00.000Z`)
+    const isoOf = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at))
     return {
-      night: { ...slept(day, new Date(onset).toISOString(), null), sleep_score: score },
-      dinner: meal(new Date(onset - gap_s * 1000).toISOString()),
+      night: { ...slept(day, isoOf(onset), null), sleep_score: score },
+      dinner: meal(isoOf(onset - gap_s * 1000)),
     }
   }
 
-  it('splits the nights at 2 h and 3 h, an edge in the bucket it opens', () => {
+  test('splits the nights at 2 h and 3 h, an edge in the bucket it opens', () => {
     const set = [
       dinnerAt(0, 7199, 70),
       dinnerAt(1, 7200, 80),
       dinnerAt(2, 10_799, 80),
       dinnerAt(3, 10_800, 90),
     ]
-    const nights = set.map((one) => one.night)
+    const nights = Arr.map(set, (one) => one.night)
     const buckets = dinnerGapBuckets(
       // A night without a dinner is in none
       [...nights, night({ day: addDays(TODAY, -4) })],
       dinnerNights(
         nights,
-        set.map((one) => one.dinner)
+        Arr.map(set, (one) => one.dinner)
       )
     )
     expect(
-      buckets.map((bucket) => [bucket.label, bucket.nights, bucket.from_s, bucket.to_s])
-    ).toEqual([
+      Arr.map(buckets, (bucket) => [bucket.label, bucket.nights, bucket.from_s, bucket.to_s])
+    ).toStrictEqual([
       ['moins de 2 h 00', 1, null, 7200],
       ['2 h 00 – 3 h 00', 2, 7200, 10_800],
       ['3 h 00 et plus', 1, 10_800, null],
     ])
-    expect(buckets[1]?.recovery.score).toEqual({ kind: 'few', n: 2 })
+    expect(buckets[1]?.recovery.score).toStrictEqual({ kind: 'few', n: 2 })
   })
 
-  it('measures a bucket from 5 nights', () => {
-    const set = [80, 82, 84, 86, 88].map((score, days) => dinnerAt(days, 3 * 3600, score))
-    const nights = set.map((one) => one.night)
-    const [, , late] = dinnerGapBuckets(
+  test('measures a bucket from 5 nights', () => {
+    const set = Arr.map([80, 82, 84, 86, 88], (score, days) => dinnerAt(days, 3 * 3600, score))
+    const nights = Arr.map(set, (one) => one.night)
+    const late = dinnerGapBuckets(
       nights,
       dinnerNights(
         nights,
-        set.map((one) => one.dinner)
+        Arr.map(set, (one) => one.dinner)
       )
-    )
+    )[2]
     // Mean 84, SD 3.16: t(4) 2.78 · 3.16 / √5 = 3.9
-    expect(late?.recovery.score).toEqual({ kind: 'measured', n: 5, mean: 84, ci95: 3.9 })
+    expect(late?.recovery.score).toStrictEqual({ kind: 'measured', n: 5, mean: 84, ci95: 3.9 })
   })
 })
 
 describe('regularityOf', () => {
-  it.each([
+  test.for([
     { beds: [600, 610, null, 620, 630], expected: { kind: 'few', nights: 4 } },
     // 600…640: population SD √200 = 14.1
     { beds: [600, 610, 620, 630, 640], expected: { kind: 'measured', nights: 5, minutes: 14 } },
   ])('spreads the bedtimes $beds', ({ beds, expected }) => {
-    const nights = beds.map((bed_min, index) => night({ day: addDays(TODAY, -index), bed_min }))
-    expect(regularityOf(nights).bed_sd).toEqual(expected)
+    const nights = Arr.map(beds, (bed_min, index) =>
+      night({ day: addDays(TODAY, -index), bed_min })
+    )
+    expect(regularityOf(nights).bed_sd).toStrictEqual(expected)
   })
 
   // Fridays' and Saturdays' nights end on Saturdays and Sundays
   const weekendDays = ['2026-11-21', '2026-11-22', '2026-11-14', '2026-11-15', '2026-11-08']
   const weekdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27']
 
-  it('measures the weekend’s shift from 5 mid-sleeps on each side', () => {
-    const late = weekendDays.map((day) =>
+  test('measures the weekend’s shift from 5 mid-sleeps on each side', () => {
+    const late = Arr.map(weekendDays, (day) =>
       night({ day, bed_min: ELEVEN + 120, wake_min: SEVEN + 120 })
     )
-    const usual = weekdays.map((day) => night({ day }))
-    expect(regularityOf([...late, ...usual]).social_jetlag).toEqual({
+    const usual = Arr.map(weekdays, (day) => night({ day }))
+    expect(regularityOf([...late, ...usual]).social_jetlag).toStrictEqual({
       kind: 'measured',
       minutes: 120,
       weekend: 5,
       weekday: 5,
     })
     const gap = [...late.slice(1), night({ day: weekendDays[0] ?? '', bed_min: null }), ...usual]
-    expect(regularityOf(gap).social_jetlag).toEqual({ kind: 'few', weekend: 4, weekday: 5 })
+    expect(regularityOf(gap).social_jetlag).toStrictEqual({ kind: 'few', weekend: 4, weekday: 5 })
     const weekdayGap = [
       ...late,
       ...usual.slice(1),
       night({ day: weekdays[0] ?? '', wake_min: null }),
     ]
-    expect(regularityOf(weekdayGap).social_jetlag).toEqual({ kind: 'few', weekend: 5, weekday: 4 })
+    expect(regularityOf(weekdayGap).social_jetlag).toStrictEqual({
+      kind: 'few',
+      weekend: 5,
+      weekday: 4,
+    })
   })
 
-  it('splits the nights by their evening', () => {
+  test('splits the nights by their evening', () => {
     const rows = regularityOf([
       night({ day: '2026-11-24', bed_min: 700 }),
       night({ day: '2026-12-01', bed_min: 720 }),
     ]).weekdays
-    expect(rows.map((row) => row.label)).toEqual([
+    expect(Arr.map(rows, (row) => row.label)).toStrictEqual([
       'lundi',
       'mardi',
       'mercredi',
@@ -630,7 +652,7 @@ describe('regularityOf', () => {
       'samedi',
       'dimanche',
     ])
-    expect(rows[0]).toEqual({
+    expect(rows[0]).toStrictEqual({
       evening: 0,
       label: 'lundi',
       nights: 2,
@@ -642,7 +664,7 @@ describe('regularityOf', () => {
 })
 
 describe('the tags', () => {
-  it('dates the supplements from their earliest note, whatever the order', () => {
+  test('dates the supplements from their earliest note, whatever the order', () => {
     expect(
       supplementsSince(
         [
@@ -665,7 +687,7 @@ describe('the tags', () => {
     ).toBeNull()
   })
 
-  it.each([
+  test.for([
     { start: '2026-11-18', expected: '2026-11-18' },
     { start: '2026-11-21', expected: '2026-11-20' },
   ])(
@@ -677,20 +699,23 @@ describe('the tags', () => {
     }
   )
 
-  it('reads the starts begun by today, of the supplements named for sleep', () => {
+  test('reads the starts begun by today, of the supplements named for sleep', () => {
     expect(
-      startedBy(
-        [
-          { name: 'Ashwa+', start: '2026-11-23' },
-          { name: 'Magnésium Taurine B6', start: TODAY },
-          // Not yet begun
-          { name: 'Mélatonine', start: addDays(TODAY, 1) },
-          // Not one the tags follow, as a note naming it would not be
-          { name: 'Vitamine D3', start: '2026-11-01' },
-        ],
-        TODAY
-      ).map((supplement) => supplement.name)
-    ).toEqual(['Ashwa+', 'Magnésium Taurine B6'])
+      Arr.map(
+        startedBy(
+          [
+            { name: 'Ashwa+', start: '2026-11-23' },
+            { name: 'Magnésium Taurine B6', start: TODAY },
+            // Not yet begun
+            { name: 'Mélatonine', start: addDays(TODAY, 1) },
+            // Not one the tags follow, as a note naming it would not be
+            { name: 'Vitamine D3', start: '2026-11-01' },
+          ],
+          TODAY
+        ),
+        (supplement) => supplement.name
+      )
+    ).toStrictEqual(['Ashwa+', 'Magnésium Taurine B6'])
   })
 
   // Supplements first noted on 23/11: the before side starts on 27/10
@@ -702,7 +727,7 @@ describe('the tags', () => {
     },
   ]
 
-  it.each([
+  test.for([
     { from: '2026-10-26', expected: '2026-10-26' },
     { from: '2026-10-27', expected: '2026-10-27' },
     { from: '2026-10-28', expected: '2026-10-27' },
@@ -711,7 +736,7 @@ describe('the tags', () => {
     expect(firstDayRead(from, null)).toBe(from)
   })
 
-  it.each([
+  test.for([
     { text: "Première prise d'Ashwa+ d'ESN", tags: ['supplements'] },
     { text: 'avec le magnésium Nutripure', tags: ['supplements'] },
     { text: 'deux bières au bar', tags: ['alcohol'] },
@@ -729,10 +754,12 @@ describe('the tags', () => {
       span: [],
       history: [],
     })
-    expect(found.nights.map((tagged) => tagged.tags)).toEqual(tags.length === 0 ? [] : [tags])
+    expect(Arr.map(found.nights, (tagged) => tagged.tags)).toStrictEqual(
+      tags.length === 0 ? [] : [tags]
+    )
   })
 
-  it('shows a tagged note with the night after it, from the span’s first day on', () => {
+  test('shows a tagged note with the night after it, from the span’s first day on', () => {
     const tags = tagsOf({
       notes: [
         { time: '2026-11-23T20:00:00.000Z', day: '2026-11-23', text: 'Ashwa+ ce soir' },
@@ -755,8 +782,8 @@ describe('the tags', () => {
       span: [],
       history: [],
     })
-    expect(edge.nights.map((tagged) => tagged.night)).toEqual(['2026-11-10'])
-    expect(tags.nights).toEqual([
+    expect(Arr.map(edge.nights, (tagged) => tagged.night)).toStrictEqual(['2026-11-10'])
+    expect(tags.nights).toStrictEqual([
       {
         source: 'journal',
         time: '2026-11-23T20:00:00.000Z',
@@ -770,7 +797,7 @@ describe('the tags', () => {
         resting_hr: 52,
       },
     ])
-    expect(tags.supplements).toEqual({
+    expect(tags.supplements).toStrictEqual({
       kind: 'too-few',
       first_night: '2026-11-24',
       before: 0,
@@ -786,9 +813,9 @@ describe('the tags', () => {
     ]
     const span = [night({ day: '2026-11-24', sleep_score: 70, hrv: 39, resting_hr: 52 })]
 
-    it('folds a start into the note naming it that day: one night, both names', () => {
+    test('folds a start into the note naming it that day: one night, both names', () => {
       const tags = tagsOf({ notes: NOTES, started: BOTH, from: '2026-11-10', span, history: [] })
-      expect(tags.nights).toEqual([
+      expect(tags.nights).toStrictEqual([
         {
           source: 'journal',
           time: '2026-11-23T20:00:00.000Z',
@@ -804,7 +831,7 @@ describe('the tags', () => {
       ])
     })
 
-    it('gives the starts to the day’s earliest supplements note, whatever the order', () => {
+    test('gives the starts to the day’s earliest supplements note, whatever the order', () => {
       const tags = tagsOf({
         notes: [
           { time: '2026-11-23T21:00:00.000Z', day: '2026-11-23', text: 'et le magnésium' },
@@ -816,14 +843,17 @@ describe('the tags', () => {
         history: [],
       })
       expect(
-        tags.nights.map((tagged) => [tagged.source === 'journal' && tagged.time, tagged.started])
-      ).toEqual([
+        Arr.map(tags.nights, (tagged) => [
+          tagged.source === 'journal' && tagged.time,
+          tagged.started,
+        ])
+      ).toStrictEqual([
         ['2026-11-23T20:00:00.000Z', ['Ashwa+', 'Magnésium Taurine B6']],
         ['2026-11-23T21:00:00.000Z', []],
       ])
     })
 
-    it('gives a start without a note a night of its own, in night order', () => {
+    test('gives a start without a note a night of its own, in night order', () => {
       const tags = tagsOf({
         notes: [
           { time: '2026-11-15T20:00:00.000Z', day: '2026-11-15', text: 'une bière' },
@@ -834,7 +864,9 @@ describe('the tags', () => {
         span: [],
         history: [],
       })
-      expect(tags.nights.map((tagged) => [tagged.night, tagged.source, tagged.started])).toEqual([
+      expect(
+        Arr.map(tags.nights, (tagged) => [tagged.night, tagged.source, tagged.started])
+      ).toStrictEqual([
         ['2026-11-06', 'journal', []],
         ['2026-11-11', 'supplements', ['Ashwa+']],
         ['2026-11-16', 'journal', []],
@@ -842,7 +874,7 @@ describe('the tags', () => {
       expect(tags.supplements).toMatchObject({ kind: 'too-few', first_night: '2026-11-11' })
     })
 
-    it('keeps a start beside a note naming no supplement, after it on their night', () => {
+    test('keeps a start beside a note naming no supplement, after it on their night', () => {
       const tags = tagsOf({
         notes: [{ time: '2026-11-10T20:00:00.000Z', day: '2026-11-10', text: 'une bière' }],
         started: [{ name: 'Ashwa+', start: '2026-11-10' }],
@@ -850,13 +882,15 @@ describe('the tags', () => {
         span: [],
         history: [],
       })
-      expect(tags.nights.map((tagged) => [tagged.night, tagged.source, tagged.started])).toEqual([
+      expect(
+        Arr.map(tags.nights, (tagged) => [tagged.night, tagged.source, tagged.started])
+      ).toStrictEqual([
         ['2026-11-11', 'journal', []],
         ['2026-11-11', 'supplements', ['Ashwa+']],
       ])
     })
 
-    it('leaves out a start whose night is before the span', () => {
+    test('leaves out a start whose night is before the span', () => {
       const tags = tagsOf({
         notes: [],
         started: [{ name: 'Ashwa+', start: '2026-11-08' }],
@@ -864,12 +898,12 @@ describe('the tags', () => {
         span: [],
         history: [],
       })
-      expect(tags.nights).toEqual([])
+      expect(tags.nights).toStrictEqual([])
       expect(tags.supplements).toMatchObject({ first_night: '2026-11-09' })
     })
   })
 
-  it('compares 14 nights after the first note with the 28 days before', () => {
+  test('compares 14 nights after the first note with the 28 days before', () => {
     const after = nightsBack(14, '2026-12-07', { hrv: 46 })
     const before = nightsBack(14, '2026-11-23', { hrv: 40 })
     // A night 29 days before the first night after: out of the before side
@@ -912,7 +946,7 @@ describe('insightsOf', () => {
   // 70 nights: weekday nights asleep at 23:15 for 7 h 15, Fridays and Saturdays at 01:45 for 6 h
   const span = Array.from({ length: 70 }, (_, index) => {
     const day = addDays(TODAY, -index)
-    const weekend = eveningOf(day) >= 4 && eveningOf(day) <= 5
+    const weekend = Num.between(eveningOf(day), { minimum: 4, maximum: 5 })
     return weekend
       ? night({
           day,
@@ -924,7 +958,7 @@ describe('insightsOf', () => {
       : night({ day, bed_min: 675, wake_min: 1125, sleep_s: 26_100, sleep_score: 80 + (index % 3) })
   })
 
-  it('points to a window, a debt and tonight’s advice', () => {
+  test('points to a window, a debt and tonight’s advice', () => {
     const insights = insightsOf({
       from: addDays(TODAY, -69),
       today: TODAY,
@@ -945,28 +979,30 @@ describe('insightsOf', () => {
       tonight: { earlier_min: 30, reasons: ['2 h 30 de dette sur les 7 dernières nuits'] },
     })
     expect(insights.regularity.social_jetlag).toMatchObject({ kind: 'measured', minutes: 113 })
-    expect(insights.tags).toEqual({ nights: [], supplements: null })
+    expect(insights.tags).toStrictEqual({ nights: [], supplements: null })
     // Tonight's meals from tonight's bedtime: 23:10 − 30 min
-    if (insights.plan.kind !== 'plan') return expect.fail('no plan')
-    expect(insights.plan.meal_timing).toEqual(mealAdviceOf(insights.plan.tonight))
+    if (insights.plan.kind !== 'plan') {
+      return expect.fail('no plan')
+    }
+    expect(insights.plan.meal_timing).toStrictEqual(mealAdviceOf(insights.plan.tonight))
     expect(insights.plan.meal_timing).toMatchObject({ dinner_by: 520, light_from: 1125 })
     // No meal logged: three empty buckets
-    expect(insights.dinner.nights).toEqual([])
-    expect(insights.dinner.gap.map((bucket) => bucket.nights)).toEqual([0, 0, 0])
+    expect(insights.dinner.nights).toStrictEqual([])
+    expect(Arr.map(insights.dinner.gap, (bucket) => bucket.nights)).toStrictEqual([0, 0, 0])
   })
 
-  it('says what is missing for the window', () => {
+  test('says what is missing for the window', () => {
     const insights = insightsOf({
       from: TODAY,
       today: TODAY,
-      span: span.slice(0, 3).map((n) => ({ ...n, awake_s: null })),
+      span: Arr.map(span.slice(0, 3), (n) => ({ ...n, awake_s: null })),
       history: [],
       tomorrow: REST,
       notes: [],
       started: [],
       meals: [],
     })
-    expect(insights.plan).toEqual({
+    expect(insights.plan).toStrictEqual({
       kind: 'too-few',
       missing: ['plateau', 'anchor', 'awake'],
       // Tuesday's and Monday's mornings: Sunday's ends a Saturday night

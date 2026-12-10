@@ -1,4 +1,7 @@
-import { both, type StructureId } from './program.ts'
+import { Array as Arr, Option } from 'effect'
+
+import { both } from './program.ts'
+import type { StructureId } from './program.ts'
 
 // Complete sessions to do at home with nothing but a chair, without I/O: a warm-up, the work and a
 // cool-down, for a runner (legs, hips and trunk first; a little upper body), in the same terms as
@@ -658,4 +661,4 @@ export const HOME_SESSIONS: ReadonlyArray<HomeSession> = [
 export const HOME_EQUIPMENT_NOTE = CHAIR
 
 export const homeSession = (id: string): HomeSession | null =>
-  HOME_SESSIONS.find((session) => session.id === id) ?? null
+  Option.getOrUndefined(Arr.findFirst(HOME_SESSIONS, (session) => session.id === id)) ?? null

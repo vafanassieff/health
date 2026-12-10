@@ -1,7 +1,19 @@
-import { Context, Effect, Layer } from 'effect'
-import { type SqlError, Statement } from 'effect/sql'
+import {
+  Context,
+  Effect,
+  Layer,
+  Array as Arr,
+  Number as Num,
+  Option,
+  Order,
+  Schema,
+  String as Str,
+} from 'effect'
+import { Statement } from 'effect/sql'
+import type { SqlError } from 'effect/sql'
 
-import { type ActivityTrackPoint, activityTrack } from './activity-track.ts'
+import { activityTrack } from './activity-track.ts'
+import type { ActivityTrackPoint } from './activity-track.ts'
 import { Anatomy, readableCatalog } from './anatomy/anatomy.ts'
 import { INSIGHT_MIN_DAYS } from './api/periods.ts'
 import {
@@ -15,37 +27,39 @@ import {
 } from './days.ts'
 import { Database } from './db.ts'
 import { namesOf } from './journal/history.ts'
-import type { NoteBody } from './journal/note.ts'
+import { NoteBodyJson } from './journal/note.ts'
 import type { MealRow } from './meals/meal.ts'
 import { mean, present, round } from './numbers.ts'
 import { dayType } from './nutrition/day-type.ts'
 import { Nutrition, sessionsOn, z4Floor } from './nutrition/nutrition.ts'
-import { decode, type Point } from './polyline.ts'
+import { decode } from './polyline.ts'
+import type { Point } from './polyline.ts'
 import type { Bounds } from './races/terrarium.ts'
 import {
   firstDayRead,
   insightsOf,
-  type MealTime,
-  type Note,
-  type SleepInsights,
   sleptOnly,
   startedBy,
   supplementsSince,
 } from './sleep-insights.ts'
-import { Strength, type StrengthToday } from './strength/strength.ts'
-import { type Burn, plannedBurn, type Reading, verdict, type Verdict } from './today.ts'
-import { decoupling, kmSplits, type SamplePoint, type Split } from './tools.ts'
+import type { MealTime, Note, SleepInsights } from './sleep-insights.ts'
+import { Strength } from './strength/strength.ts'
+import type { StrengthToday } from './strength/strength.ts'
+import { plannedBurn, verdict } from './today.ts'
+import type { Burn, Reading, Verdict } from './today.ts'
+import { decoupling, kmSplits } from './tools.ts'
+import type { SamplePoint, Split } from './tools.ts'
 
 // The web pages' numbers (ui/pages/): plain JSON, computed in SQLite
 
-export interface Totals {
+interface Totals {
   readonly activities: number
   readonly first_day: string | null
   readonly days: number
   readonly distance_km: number
 }
 
-export interface Period {
+interface Period {
   readonly activities: number
   readonly distance_km: number
   readonly moving_h: number
@@ -64,7 +78,7 @@ export interface Night {
   readonly vo2max: number | null
 }
 
-export interface Week {
+interface Week {
   readonly week: string
   readonly run_h: number
   readonly bike_h: number
@@ -73,7 +87,7 @@ export interface Week {
   readonly training_load: number
 }
 
-export interface RecentActivity {
+interface RecentActivity {
   readonly id: number
   readonly day: string
   readonly sport: string
@@ -87,7 +101,7 @@ export interface RecentActivity {
 }
 
 // A workout of today's Garmin calendar, and what it should burn
-export interface PlannedToday {
+interface PlannedToday {
   // Its calendar entry
   readonly id: number
   readonly name: string
@@ -100,7 +114,7 @@ export interface PlannedToday {
 }
 
 // A note of the journal as the home page shows it: where a pinned pain is, in French
-export interface NoteLine {
+interface NoteLine {
   readonly time: string
   readonly day: string
   readonly text: string
@@ -136,7 +150,7 @@ export interface Dashboard {
   readonly recent: ReadonlyArray<RecentActivity>
 }
 
-// Running (ui/pages/RunsPage.ts)
+// Running (ui/pages/runs-page.ts)
 
 export interface RunRow {
   readonly id: number
@@ -163,13 +177,13 @@ export interface RunPeriod {
   readonly avg_hr: number | null
 }
 
-export interface RunWeek {
+interface RunWeek {
   readonly week: string
   readonly distance_km: number
   readonly runs: number
 }
 
-export interface Zones {
+interface Zones {
   readonly z1_s: number
   readonly z2_s: number
   readonly z3_s: number
@@ -177,7 +191,7 @@ export interface Zones {
   readonly z5_s: number
 }
 
-export interface Predictions {
+interface Predictions {
   readonly day: string
   readonly race_5k_s: number | null
   readonly race_10k_s: number | null
@@ -205,8 +219,8 @@ export interface RunsView {
   readonly runs: ReadonlyArray<RunRow>
 }
 
-// Every activity, any sport (ui/pages/ActivitiesPage.ts)
-export interface ActivityRow extends RunRow {
+// Every activity, any sport (ui/pages/activities-page.ts)
+interface ActivityRow extends RunRow {
   readonly on_foot: boolean
   readonly speed_kmh: number | null
 }
@@ -218,7 +232,7 @@ export interface ActivitiesView {
   readonly sports: ReadonlyArray<{ readonly sport: string; readonly count: number }>
 }
 
-// One activity (ui/pages/ActivityPage.ts)
+// One activity (ui/pages/activity-page.ts)
 
 export interface Minute {
   readonly minute: number
@@ -230,7 +244,7 @@ export interface Minute {
   readonly cadence: number | null
 }
 
-export interface Lap {
+interface Lap {
   readonly lap: number
   readonly distance_m: number | null
   readonly moving_s: number | null
@@ -284,7 +298,7 @@ export interface ActivityView {
   readonly laps: ReadonlyArray<Lap>
 }
 
-// Sleep (ui/pages/SleepPage.ts)
+// Sleep (ui/pages/sleep-page.ts)
 
 export interface SleepNight {
   readonly day: string
@@ -367,34 +381,36 @@ const SPEED =
   ELSE round(avg_speed * 3.6, 1) END`)
 
 export const sleepAverages = (nights: ReadonlyArray<SleepNight>): SleepAverages => {
-  const slept = nights.filter((night) => night.sleep_s !== null)
-  const staged = slept.filter(
+  const slept = Arr.filter(nights, (night) => night.sleep_s !== null)
+  const staged = Arr.filter(
+    slept,
     (night) => night.deep_s !== null && night.light_s !== null && night.rem_s !== null
   )
-  const stagedTotal = staged.reduce(
-    (sum, night) => sum + (night.deep_s ?? 0) + (night.light_s ?? 0) + (night.rem_s ?? 0),
-    0
+  const stagedTotal = Arr.reduce(
+    staged,
+    0,
+    (sum, night) => sum + (night.deep_s ?? 0) + (night.light_s ?? 0) + (night.rem_s ?? 0)
   )
   const share = (pick: (night: SleepNight) => number | null) =>
     stagedTotal > 0
-      ? round((staged.reduce((sum, night) => sum + (pick(night) ?? 0), 0) / stagedTotal) * 100)
+      ? round((Arr.reduce(staged, 0, (sum, night) => sum + (pick(night) ?? 0)) / stagedTotal) * 100)
       : null
-  const beds = present(slept.map((night) => night.bed_min))
+  const beds = present(Arr.map(slept, (night) => night.bed_min))
   const bed = mean(beds)
   return {
     nights: slept.length,
-    sleep_s: round(mean(present(slept.map((night) => night.sleep_s)))),
-    sleep_score: round(mean(present(nights.map((night) => night.sleep_score)))),
+    sleep_s: round(mean(present(Arr.map(slept, (night) => night.sleep_s)))),
+    sleep_score: round(mean(present(Arr.map(nights, (night) => night.sleep_score)))),
     deep_pct: share((night) => night.deep_s),
     rem_pct: share((night) => night.rem_s),
     bed_min: round(bed),
-    wake_min: round(mean(present(slept.map((night) => night.wake_min)))),
+    wake_min: round(mean(present(Arr.map(slept, (night) => night.wake_min)))),
     bed_spread_min:
       bed === null || beds.length < 2
         ? null
-        : round(Math.sqrt(mean(beds.map((value) => (value - bed) ** 2)) ?? 0)),
-    hrv: round(mean(present(nights.map((night) => night.hrv)))),
-    resting_hr: round(mean(present(nights.map((night) => night.resting_hr)))),
+        : round(Math.sqrt(mean(Arr.map(beds, (value) => (value - bed) ** 2)) ?? 0)),
+    hrv: round(mean(present(Arr.map(nights, (night) => night.hrv)))),
+    resting_hr: round(mean(present(Arr.map(nights, (night) => night.resting_hr)))),
   }
 }
 
@@ -416,30 +432,39 @@ export const minutesOf = (samples: ReadonlyArray<SamplePoint>): Array<Minute> =>
   for (const sample of samples) {
     const minute = Math.floor(sample.t / 60)
     const part = minutes.get(minute)
-    if (part === undefined) minutes.set(minute, [sample])
-    else part.push(sample)
+    if (part === undefined) {
+      minutes.set(minute, [sample])
+    } else {
+      part.push(sample)
+    }
   }
   const keys = [...minutes.keys()]
-  if (keys.length === 0) return []
-  const first = Math.min(...keys)
-  const last = Math.max(...keys)
+  if (!Arr.isArrayNonEmpty(keys)) {
+    return []
+  }
+  const first = Arr.min(keys, Order.Number)
+  const last = Arr.max(keys, Order.Number)
   // Every minute from the first to the last: a pause is a gap in the line, not a shortcut
   return Array.from({ length: last - first + 1 }, (_, index) => {
     const minute = first + index
     const part = minutes.get(minute) ?? []
-    const speed = mean(present(part.map((sample) => sample.speed)))
+    const speed = mean(present(Arr.map(part, (sample) => sample.speed)))
     return {
       minute,
-      hr: round(mean(present(part.map((sample) => sample.hr)))),
+      hr: round(mean(present(Arr.map(part, (sample) => sample.hr)))),
       pace_s: speed !== null && speed > 0.5 ? Math.round(1000 / speed) : null,
       speed_kmh: speed === null ? null : round(speed * 3.6, 1),
-      alt: round(mean(present(part.map((sample) => sample.alt))), 1),
-      cadence: round(mean(present(part.map((sample) => sample.cadence)))),
+      alt: round(mean(present(Arr.map(part, (sample) => sample.alt))), 1),
+      cadence: round(mean(present(Arr.map(part, (sample) => sample.cadence)))),
     }
   })
 }
 
 const NO_ZONES: Zones = { z1_s: 0, z2_s: 0, z3_s: 0, z4_s: 0, z5_s: 0 }
+
+// A pinned pain, as the journal table keeps it: its JSON text. One the schema no longer reads
+// leaves a note without its pin
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson))
 
 export class Stats extends Context.Service<
   Stats,
@@ -493,22 +518,25 @@ export class Stats extends Context.Service<
                 AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.day = d.day)) AS rest_kcal,
             EXISTS (SELECT 1 FROM body WHERE day = ${today}) AS weighed`
         // A pinned pain is its JSON in the row (journal/note.ts's NoteBody)
-        const journalRows = (yield* sql<{
-          time: string
-          day: string
-          text: string
-          body: string | null
-        }>`
+        const journalRows = Arr.map(
+          yield* sql<{
+            time: string
+            day: string
+            text: string
+            body: string | null
+          }>`
           SELECT time, day, text, body FROM journal
           WHERE day BETWEEN ${addDays(today, -13)} AND ${today}
-          ORDER BY day DESC, time DESC`).map((note) => ({
-          ...note,
-          body: note.body === null ? null : (JSON.parse(note.body) as NoteBody),
-        }))
-        const catalog = journalRows.some((note) => note.body !== null)
+          ORDER BY day DESC, time DESC`,
+          (note) => ({
+            ...note,
+            body: note.body === null ? null : Option.getOrNull(decodeBody(note.body)),
+          })
+        )
+        const catalog = Arr.some(journalRows, (note) => note.body !== null)
           ? yield* readableCatalog(anatomy)
           : null
-        const notes = journalRows.map(({ body, ...note }): NoteLine => ({
+        const notes = Arr.map(journalRows, ({ body, ...note }): NoteLine => ({
           ...note,
           where: body === null ? null : (namesOf(catalog, body)?.label ?? body.structure),
         }))
@@ -564,7 +592,7 @@ export class Stats extends Context.Service<
             round(sum(coalesce(training_load, 0))) AS training_load
           FROM activities WHERE day >= ${firstWeek}
           GROUP BY 1`
-        const byWeek = new Map(rows.map((row) => [row.week, row]))
+        const byWeek = new Map(Arr.map(rows, (row) => [row.week, row]))
         const weeks = Array.from({ length: 12 }, (_, index) => {
           const week = addDays(firstWeek, index * 7)
           return (
@@ -635,7 +663,7 @@ export class Stats extends Context.Service<
             ? earlierDay(mondayOf(first?.day ?? today), addDays(lastWeek, -7 * 25))
             : addDays(lastWeek, -7 * (span - 1))
         const weekCount = Math.round(daysBetween(firstWeek, lastWeek) / 7) + 1
-        const year = yield* runPeriod(`${today.slice(0, 4)}-01-01`, today)
+        const year = yield* runPeriod(`${Str.slice(today, 0, 4)}-01-01`, today)
         const last28 = yield* runPeriod(addDays(today, -27), today)
         const previous28 = yield* runPeriod(addDays(today, -55), addDays(today, -28))
         const [longest] = yield* sql<RunRow>`
@@ -650,7 +678,7 @@ export class Stats extends Context.Service<
           SELECT date(day, '-6 days', 'weekday 1') AS week, count(*) AS runs,
             round(coalesce(sum(distance_m), 0) / 1000, 1) AS distance_km
           FROM activities WHERE ${RUN} AND day >= ${firstWeek} GROUP BY 1`
-        const byWeek = new Map(weekRows.map((row) => [row.week, row]))
+        const byWeek = new Map(Arr.map(weekRows, (row) => [row.week, row]))
         const weeks = Array.from({ length: weekCount }, (_, index) => {
           const week = addDays(firstWeek, index * 7)
           return byWeek.get(week) ?? { week, runs: 0, distance_km: 0 }
@@ -700,7 +728,9 @@ export class Stats extends Context.Service<
             round(training_load) AS training_load, aerobic_te, anaerobic_te, te_label, vo2max, rpe,
             workout_name, gear, device, polyline, hr_z1_s, hr_z2_s, hr_z3_s, hr_z4_s, hr_z5_s
           FROM activities WHERE id = ${Math.trunc(id)}`
-        if (row === undefined) return null
+        if (row === undefined) {
+          return null
+        }
         const laps = yield* sql<Lap>`
           SELECT idx + 1 AS lap, round(distance_m) AS distance_m, moving_s,
             ${PACE} AS pace_s, ${SPEED} AS speed_kmh,
@@ -719,7 +749,7 @@ export class Stats extends Context.Service<
           hr_z5_s: z5,
           ...rest
         } = row
-        const zoned = [z1, z2, z3, z4, z5].some((value) => value !== null && value > 0)
+        const zoned = Arr.some([z1, z2, z3, z4, z5], (value) => value !== null && value > 0)
         const route = polyline === null ? [] : decode(polyline)
         const mapped = activityTrack(route, samples)
         return {
@@ -745,7 +775,7 @@ export class Stats extends Context.Service<
       const nightsBetween = (from: string, to: string) =>
         Effect.map(
           sql<NightRow>`SELECT ${NIGHT} FROM daily WHERE day BETWEEN ${from} AND ${to} ORDER BY day`,
-          (rows) => rows.map((night) => withClock(night))
+          (rows) => Arr.map(rows, (night) => withClock(night))
         )
       const emptyNight = (day: string): SleepNight => ({
         day,
@@ -776,10 +806,15 @@ export class Stats extends Context.Service<
       // The nights a span covers: the whole history from the first night measured (30 at least,
       // ten years at most)
       const spanDays = Effect.fnUntraced(function* (asked: SleepSpan, today: string) {
-        if (asked !== 'all') return asked
+        if (asked !== 'all') {
+          return asked
+        }
         const [first] = yield* sql<{ day: string | null }>`
           SELECT min(day) AS day FROM daily WHERE sleep_s IS NOT NULL`
-        return Math.max(30, Math.min(daysBetween(first?.day ?? today, today) + 1, 3660))
+        return Num.clamp(daysBetween(first?.day ?? today, today) + 1, {
+          minimum: 30,
+          maximum: 3660,
+        })
       })
 
       // The supplements of data/nutrition/supplements.json; none when the file is broken: /nutrition
@@ -807,8 +842,8 @@ export class Stats extends Context.Service<
         return insightsOf({
           from,
           today,
-          span: nights.filter((night) => night.day >= from),
-          history: nights.filter((night) => night.day < from),
+          span: Arr.filter(nights, (night) => night.day >= from),
+          history: Arr.filter(nights, (night) => night.day < from),
           tomorrow: dayType(
             [],
             planned,
@@ -834,7 +869,7 @@ export class Stats extends Context.Service<
         // Nothing before the whole history
         const previous =
           asked === 'all' ? [] : yield* nightsBetween(addDays(from, -span), addDays(from, -1))
-        const byDay = new Map(rows.map((night) => [night.day, night]))
+        const byDay = new Map(Arr.map(rows, (night) => [night.day, night]))
         const nights = Array.from({ length: span }, (_, index) => {
           const day = addDays(from, index)
           return byDay.get(day) ?? emptyNight(day)
@@ -850,8 +885,9 @@ export class Stats extends Context.Service<
           averages: sleepAverages(rows),
           previous: sleepAverages(previous),
           insights: yield* insightsOn(today, Math.max(span, INSIGHT_MIN_DAYS)),
-          meals: (yield* sql<MealRow>`
-            SELECT time, day, kind, note FROM meals WHERE day = ${today} ORDER BY time`).map(
+          meals: Arr.map(
+            yield* sql<MealRow>`
+            SELECT time, day, kind, note FROM meals WHERE day = ${today} ORDER BY time`,
             (meal) => ({ ...meal, clock: parisWall(Date.parse(meal.time)).clock })
           ),
         } satisfies SleepView
@@ -866,7 +902,7 @@ export class Stats extends Context.Service<
         const sports = yield* sql<{ sport: string; count: number }>`
           SELECT sport, count(*) AS count FROM activities GROUP BY sport ORDER BY 2 DESC, 1`
         return {
-          activities: rows.map((row) => Object.assign(row, { on_foot: row.on_foot === 1 })),
+          activities: Arr.map(rows, (row) => Object.assign(row, { on_foot: row.on_foot === 1 })),
           sports,
         } satisfies ActivitiesView
       })

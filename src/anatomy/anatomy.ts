@@ -1,25 +1,38 @@
-import { join } from 'node:path'
-
-import { Config, Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import {
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Schema,
+  Record as Rec,
+  pipe,
+  String as Str,
+  Array as Arr,
+} from 'effect'
 import type { PlatformError } from 'effect/PlatformError'
 
 import { SIDES } from '../journal/body-terms.ts'
 
-import { type Catalog, TISSUES } from './catalog.ts'
+import { TISSUES } from './catalog.ts'
+import type { Catalog } from './catalog.ts'
 
 // The anatomy model of the body map, in DATA_DIR/anatomy/ (CC BY-SA, outside git like all of
 // data/): runner.glb and structures.json, served read-only to the page, and the catalog the journal
 // checks a pinned pain against. Without the folder, the map is off and no pain is checked.
 
-export const ANATOMY_FILES = {
+const ANATOMY_FILES = {
   'runner.glb': 'model/gltf-binary',
   'structures.json': 'application/json',
 } as const
 export type AnatomyFile = keyof typeof ANATOMY_FILES
 
 // A requested name, served only if it is one of the files: never joined to a path as it came
-export const anatomyFile = (name: string): AnatomyFile | null =>
-  Object.hasOwn(ANATOMY_FILES, name) ? (name as AnatomyFile) : null
+const isAnatomyFile = (name: string): name is AnatomyFile =>
+  Rec.has<string, string>(ANATOMY_FILES, name)
+export const anatomyFile = (name: string): AnatomyFile | null => (isAnatomyFile(name) ? name : null)
 
 export type AnatomyAnswer =
   | { readonly _tag: 'Missing' }
@@ -59,7 +72,15 @@ const parseCatalog = (text: string): Effect.Effect<Catalog, CatalogBroken> =>
 // If-None-Match is a list of tags, compared weakly (RFC 9110 §13.1.2)
 const matches = (ifNoneMatch: string | null, etag: string) =>
   ifNoneMatch !== null &&
-  ifNoneMatch.split(',').some((tag) => tag.trim().replace(/^W\//u, '') === etag)
+  pipe(
+    ifNoneMatch,
+    Str.split(','),
+    Arr.some((tag) => pipe(tag, Str.trim, Str.replace(/^W\//u, '')) === etag)
+  )
+
+// Node reads a file into a Buffer over a plain ArrayBuffer, never a shared one
+const isPlain = (bytes: Uint8Array): bytes is Uint8Array<ArrayBuffer> =>
+  bytes.buffer instanceof ArrayBuffer
 
 // A missing file is none; any other failure to read data/ is a fault
 const notFound = <A>(error: PlatformError) =>
@@ -79,15 +100,16 @@ export class Anatomy extends Context.Service<
     Anatomy,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const directory = join(yield* Config.String('DATA_DIR'), 'anatomy')
+      const path = yield* Path.Path
+      const directory = path.join(yield* Config.String('DATA_DIR'), 'anatomy')
 
-      const catalog = fs.readFileString(join(directory, 'structures.json')).pipe(
-        Effect.map((text) => Option.some(text)),
+      const catalog = fs.readFileString(path.join(directory, 'structures.json')).pipe(
+        Effect.asSome,
         Effect.catchTag('PlatformError', notFound<string>),
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeedNone,
-            onSome: (text) => Effect.map(parseCatalog(text), Option.some),
+            onSome: (text) => Effect.asSome(parseCatalog(text)),
           })
         )
       )
@@ -96,27 +118,32 @@ export class Anatomy extends Context.Service<
         name: AnatomyFile,
         ifNoneMatch: string | null
       ) {
-        const path = join(directory, name)
-        const info = yield* fs.stat(path).pipe(
-          Effect.map((stat) => Option.some(stat)),
-          Effect.catchTag('PlatformError', notFound<FileSystem.File.Info>)
-        )
-        if (Option.isNone(info)) return { _tag: 'Missing' } as const
+        const target = path.join(directory, name)
+        const info = yield* fs
+          .stat(target)
+          .pipe(Effect.asSome, Effect.catchTag('PlatformError', notFound<FileSystem.File.Info>))
+        if (Option.isNone(info)) {
+          return { _tag: 'Missing' } as const
+        }
         const mtime = Option.match(info.value.mtime, {
           onNone: () => 0,
           onSome: (d) => d.getTime(),
         })
         const etag = `"${info.value.size}-${mtime}"`
-        if (matches(ifNoneMatch, etag)) return { _tag: 'NotModified', etag } as const
-        // Node reads a file into a Buffer over a plain ArrayBuffer, never a shared one
-        const bytes = (yield* fs.readFile(path).pipe(Effect.orDie)) as Uint8Array<ArrayBuffer>
+        if (matches(ifNoneMatch, etag)) {
+          return { _tag: 'NotModified', etag } as const
+        }
+        const read = yield* fs.readFile(target).pipe(Effect.orDie)
+        const bytes = isPlain(read) ? read : new Uint8Array(read)
         // The catalog checked in the very bytes served
         if (name === 'structures.json') {
           const broken = yield* parseCatalog(new TextDecoder().decode(bytes)).pipe(
             Effect.as(null),
             Effect.catchTag('CatalogBroken', (error) => Effect.succeed(error.message))
           )
-          if (broken !== null) return { _tag: 'Broken', message: broken } as const
+          if (broken !== null) {
+            return { _tag: 'Broken', message: broken } as const
+          }
         }
         return { _tag: 'Found', etag, type: ANATOMY_FILES[name], bytes } as const
       })

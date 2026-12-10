@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, Option, String as Str } from 'effect'
+import { describe, expect, test } from 'vitest'
 
-import { type Lever, type LeverFacts, leversOf, leverWindows } from './levers.ts'
+import { leversOf, leverWindows } from './levers.ts'
+import type { Lever, LeverFacts } from './levers.ts'
 import { DEFAULT_PLAN } from './plan.ts'
 
 // Made-up facts: no real health data in the repository
@@ -12,7 +14,7 @@ const WINDOWS = leverWindows(TODAY)
 const nights = (count: number, sleep_s: number | null = 7 * 3600, start = '22:30') =>
   Array.from({ length: count }, (_, index) => ({
     sleep_s,
-    sleep_start: `2026-11-${String(index + 1).padStart(2, '0')}T${start}:00.000Z`,
+    sleep_start: `2026-11-${Str.padStart(String(index + 1), 2, '0')}T${start}:00.000Z`,
   }))
 
 const FACTS: LeverFacts = {
@@ -31,28 +33,32 @@ const levers = (
 ) => leversOf({ facts: { ...FACTS, ...facts }, windows: WINDOWS, plan: DEFAULT_PLAN, weight })
 
 const lever = (key: Lever['key'], ...args: Parameters<typeof levers>) => {
-  const found = levers(...args).find((candidate) => candidate.key === key)
-  if (found === undefined) throw new Error(`no ${key}`)
+  const found = Option.getOrUndefined(
+    Arr.findFirst(levers(...args), (candidate) => candidate.key === key)
+  )
+  if (found === undefined) {
+    throw new Error(`no ${key}`)
+  }
   return found
 }
 
 describe('leverWindows', () => {
-  it('takes the 28 days before today, the 28 nights to this morning, the 8 full weeks before this one', () => {
+  test('takes the 28 days before today, the 28 nights to this morning, the 8 full weeks before this one', () => {
     // A Tuesday
-    expect(leverWindows('2026-11-24')).toEqual({
+    expect(leverWindows('2026-11-24')).toStrictEqual({
       days: { from: '2026-10-27', to: '2026-11-23' },
       nights: { from: '2026-10-28', to: '2026-11-24' },
       weeks: { from: '2026-09-28', to: '2026-11-22' },
     })
     // A Monday's week is its own: the 8 weeks end the day before
-    expect(leverWindows('2026-11-23').weeks).toEqual({ from: '2026-09-28', to: '2026-11-22' })
+    expect(leverWindows('2026-11-23').weeks).toStrictEqual({ from: '2026-09-28', to: '2026-11-22' })
     // A Sunday is still in the week begun 6 days earlier
-    expect(leverWindows('2026-11-29').weeks).toEqual({ from: '2026-09-28', to: '2026-11-22' })
+    expect(leverWindows('2026-11-29').weeks).toStrictEqual({ from: '2026-09-28', to: '2026-11-22' })
   })
 })
 
 describe('the levers', () => {
-  it('counts the rest days, untracked, with the plan’s rest-day kcal', () => {
+  test('counts the rest days, untracked, with the plan’s rest-day kcal', () => {
     expect(lever('rest-days')).toMatchObject({
       status: 'untracked',
       measured: { value: 16, unit: 'jours sans séance', from: '2026-10-27', to: '2026-11-23' },
@@ -61,7 +67,7 @@ describe('the levers', () => {
     })
   })
 
-  it('gives the breakfast swap its saving, with nothing measured', () => {
+  test('gives the breakfast swap its saving, with nothing measured', () => {
     expect(lever('breakfast')).toMatchObject({
       status: 'untracked',
       measured: null,
@@ -69,7 +75,7 @@ describe('the levers', () => {
     })
   })
 
-  it('gives the batch cooking, the frozen vegetables and the snack their facts, untracked', () => {
+  test('gives the batch cooking, the frozen vegetables and the snack their facts, untracked', () => {
     const untracked = { status: 'untracked', measured: null, kcal_per_day: null }
     expect(lever('batch-cooking')).toMatchObject({
       ...untracked,
@@ -87,7 +93,7 @@ describe('the levers', () => {
     })
   })
 
-  it('judges the plan’s protein per kg: room under 1.8 g/kg, above past 2.2, none without a weight', () => {
+  test('judges the plan’s protein per kg: room under 1.8 g/kg, above past 2.2, none without a weight', () => {
     // 130 g: 1.8 g/kg at 72.2 kg, under it a kg heavier
     expect(lever('protein', {}, { kg: 72.2, from: TODAY, to: TODAY })).toMatchObject({
       status: 'fine',
@@ -110,7 +116,7 @@ describe('the levers', () => {
     expect(lever('protein', {}, null)).toMatchObject({ status: 'no-data', measured: null })
   })
 
-  it('wants 2 strength sessions a week over the weeks given', () => {
+  test('wants 2 strength sessions a week over the weeks given', () => {
     expect(lever('strength', { strength_sessions: 16 })).toMatchObject({
       status: 'fine',
       measured: { value: 16, unit: 'séances', from: '2026-09-28', to: '2026-11-22' },
@@ -121,7 +127,7 @@ describe('the levers', () => {
     })
   })
 
-  it('compares running km a week with a first marathon plan’s first week, and burns the difference', () => {
+  test('compares running km a week with a first marathon plan’s first week, and burns the difference', () => {
     expect(lever('running', { running_km: 8 * 24 })).toMatchObject({
       status: 'fine',
       measured: { value: 24, unit: 'km/sem.' },
@@ -140,7 +146,7 @@ describe('the levers', () => {
     })
   })
 
-  it('compares steps with 10 000 a day, 100 kcal per 2 000 missing, none without a day', () => {
+  test('compares steps with 10 000 a day, 100 kcal per 2 000 missing, none without a day', () => {
     expect(lever('steps', { steps: [10_000, 10_000] })).toMatchObject({
       status: 'fine',
       measured: { value: 10_000, unit: 'pas/jour', from: '2026-10-27', to: '2026-11-23' },
@@ -152,7 +158,7 @@ describe('the levers', () => {
     expect(lever('steps', { steps: [] })).toMatchObject({ status: 'no-data', measured: null })
   })
 
-  it('wants 7 h of sleep and at most one night a week after 00:30', () => {
+  test('wants 7 h of sleep and at most one night a week after 00:30', () => {
     expect(lever('sleep')).toMatchObject({
       status: 'fine',
       measured: { value: 7, unit: 'h', from: '2026-10-28', to: TODAY },
@@ -172,8 +178,8 @@ describe('the levers', () => {
     })
   })
 
-  it('says the bedtimes are unknown rather than judge them, and has nothing without a night', () => {
-    const noBedtime = nights(28).map((night) => Object.assign(night, { sleep_start: null }))
+  test('says the bedtimes are unknown rather than judge them, and has nothing without a night', () => {
+    const noBedtime = Arr.map(nights(28), (night) => Object.assign(night, { sleep_start: null }))
     expect(lever('sleep', { nights: noBedtime })).toMatchObject({
       status: 'fine',
       text: expect.stringContaining('heures de coucher inconnues'),
@@ -184,7 +190,7 @@ describe('the levers', () => {
     })
   })
 
-  it('reads the window lengths from the windows', () => {
+  test('reads the window lengths from the windows', () => {
     const fortnight = {
       days: { from: '2026-11-10', to: '2026-11-23' },
       nights: { from: '2026-11-11', to: TODAY },
@@ -196,17 +202,24 @@ describe('the levers', () => {
       plan: DEFAULT_PLAN,
       weight: null,
     })
-    expect(short.find((each) => each.key === 'rest-days')?.measured?.value).toBe(10)
-    expect(short.find((each) => each.key === 'strength')).toMatchObject({ status: 'fine' })
-    expect(short.find((each) => each.key === 'running')?.measured?.value).toBe(24)
+    expect(
+      Option.getOrUndefined(Arr.findFirst(short, (each) => each.key === 'rest-days'))?.measured
+        ?.value
+    ).toBe(10)
+    expect(
+      Option.getOrUndefined(Arr.findFirst(short, (each) => each.key === 'strength'))
+    ).toMatchObject({ status: 'fine' })
+    expect(
+      Option.getOrUndefined(Arr.findFirst(short, (each) => each.key === 'running'))?.measured?.value
+    ).toBe(24)
   })
 
-  it('ranks room first, then untracked, then fine, then no-data, the biggest effect first', () => {
+  test('ranks room first, then untracked, then fine, then no-data, the biggest effect first', () => {
     const ranked = levers(
       { strength_sessions: 0, running_km: 80, steps: [8_000], nights: nights(28, null) },
       null
     )
-    expect(ranked.map((each) => [each.key, each.status])).toEqual([
+    expect(Arr.map(ranked, (each) => [each.key, each.status])).toStrictEqual([
       // running 150 kcal a day, steps 100, strength none
       ['running', 'room'],
       ['steps', 'room'],

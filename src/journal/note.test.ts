@@ -1,5 +1,5 @@
 import { Option } from 'effect'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { decodeNote } from './note.ts'
 
@@ -15,19 +15,19 @@ const body = {
 }
 
 describe('a journal note', () => {
-  it('decodes an old note, without a body, unchanged', () => {
-    expect(decodeNote(note)).toEqual(Option.some(note))
+  test('decodes an old note, without a body, unchanged', () => {
+    expect(decodeNote(note)).toStrictEqual(Option.some(note))
   })
 
-  it('decodes a pinned pain; its point and its start are optional', () => {
-    expect(decodeNote({ ...note, body })).toEqual(Option.some({ ...note, body }))
+  test('decodes a pinned pain; its point and its start are optional', () => {
+    expect(decodeNote({ ...note, body })).toStrictEqual(Option.some({ ...note, body }))
     const { point: _point, since: _since, ...named } = body
-    expect(decodeNote({ ...note, body: { ...named, when: [] } })).toEqual(
+    expect(decodeNote({ ...note, body: { ...named, when: [] } })).toStrictEqual(
       Option.some({ ...note, body: { ...named, when: [] } })
     )
   })
 
-  it.each([
+  test.for([
     ['an intensity over 10', { pain: 11 }],
     ['a negative intensity', { pain: -1 }],
     ['a fractional intensity', { pain: 6.5 }],
@@ -40,7 +40,7 @@ describe('a journal note', () => {
     ['a point not a number', { point: [0, Number.NaN, 0] }],
     ['an id with a slash', { structure: '../vastus' }],
     ['a start not a day', { since: 'lundi' }],
-  ])('refuses %s', (_, change) => {
+  ] as const)('refuses %s', ([_, change]) => {
     expect(Option.isNone(decodeNote({ ...note, body: { ...body, ...change } }))).toBe(true)
   })
 })

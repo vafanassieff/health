@@ -2,7 +2,8 @@ import { Effect, Option } from 'effect'
 import { HttpRouter, HttpServerResponse } from 'effect/http'
 
 import { WithingsSession } from '../withings/session.ts'
-import { connectFromCallback, type WithingsSync } from '../withings/sync.ts'
+import { connectFromCallback } from '../withings/sync.ts'
+import type { WithingsSync } from '../withings/sync.ts'
 
 import { publicOrigin, seeOther, urlOf } from './request.ts'
 
