@@ -1,23 +1,33 @@
-/* The web app: one sheet, light and dark (the data-viz palette's chrome and series steps) */
+/* The classic theme: the app's own design, light and dark (the data-viz palette's chrome and
+   series steps), in the system's typeface: rounded cards on a quiet page, one blue. Complete on
+   its own, as paper.css is: src/ui/themes.test.ts holds the two to the same classes, and this
+   one's text at 4.5:1 and its fields' boundaries at 3:1 in both modes. */
 :root {
   color-scheme: light;
   --page: #f9f9f7;
   --surface: #fcfcfb;
+  /* A hover, a row under the pointer */
+  --wash: #f0efea;
   --ink: #0b0b0b;
   --ink-2: #52514e;
-  --muted: #898781;
+  --muted: #6c6a64;
   --grid: #e1e0d9;
   --axis: #c3c2b7;
+  /* A field's or a button's boundary */
+  --field: #8c8b84;
   --ring: rgba(11, 11, 11, 0.1);
-  --series-1: #2a78d6;
+  --series-1: #2671cd;
+  --series-1-ink: #ffffff;
   --series-2: #eb6834;
+  --series-2-ink: #0b0b0b;
   --series-3: #1baf7a;
+  --series-3-ink: #0b0b0b;
   --series-4: #eda100;
   --series-4-ink: #0b0b0b;
-  /* HR zones: one blue, ordinal, light to dark (validated, step 250 to 650) */
+  /* HR zones: one blue, ordinal, light to dark */
   --zone-1: #86b6ef;
   --zone-2: #5598e7;
-  --zone-3: #2a78d6;
+  --zone-3: #2671cd;
   --zone-4: #1c5cab;
   --zone-5: #104281;
   --zone-1-ink: #0b0b0b;
@@ -28,7 +38,17 @@
   --good: #006300;
   --critical: #d03b3b;
   --warning-ink: #8a5a00;
-  --accent: #2a78d6;
+  --accent: #2671cd;
+  --accent-ink: #ffffff;
+  /* The race map's ground: an altitude ramp, low to high, and the hillshade's shade and light.
+     Kept light: the course's marks sit on it */
+  --relief-1: #f4f3ef;
+  --relief-2: #eeede8;
+  --relief-3: #e9e7e1;
+  --relief-4: #e4e2da;
+  --relief-5: #dfddd4;
+  --relief-shade: #dcdad2;
+  --relief-light: #ffffff;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -36,18 +56,23 @@
     color-scheme: dark;
     --page: #0d0d0d;
     --surface: #1a1a19;
+    --wash: #262624;
     --ink: #f0efec;
     --ink-2: #c3c2b7;
-    --muted: #898781;
+    --muted: #939189;
     --grid: #2c2c2a;
     --axis: #383835;
+    --field: #70706b;
     --ring: rgba(255, 255, 255, 0.1);
     --series-1: #3987e5;
+    --series-1-ink: #0b0b0b;
     --series-2: #d95926;
+    --series-2-ink: #0b0b0b;
     --series-3: #199e70;
+    --series-3-ink: #0b0b0b;
     --series-4: #c98500;
     --series-4-ink: #0b0b0b;
-    /* On the dark surface the ramp runs the other way: more is lighter (step 600 to 150) */
+    /* On the dark surface the ramp runs the other way: more is lighter */
     --zone-1: #184f95;
     --zone-2: #256abf;
     --zone-3: #3987e5;
@@ -55,13 +80,22 @@
     --zone-5: #b7d3f6;
     --zone-1-ink: #ffffff;
     --zone-2-ink: #ffffff;
-    --zone-3-ink: #ffffff;
+    --zone-3-ink: #0b0b0b;
     --zone-4-ink: #0b0b0b;
     --zone-5-ink: #0b0b0b;
     --good: #0ca30c;
     --critical: #e66767;
     --warning-ink: #fab219;
     --accent: #3987e5;
+    --accent-ink: #0b0b0b;
+    /* The ground at night: higher is lighter, under marks that are lighter still */
+    --relief-1: #131312;
+    --relief-2: #191918;
+    --relief-3: #1f1f1d;
+    --relief-4: #252523;
+    --relief-5: #2b2b29;
+    --relief-shade: #070707;
+    --relief-light: #333331;
   }
 }
 
@@ -77,11 +111,18 @@ body {
 a {
   color: var(--accent);
 }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .shell {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 20px 20px 64px;
+  /* Clear of a notch in landscape (viewport-fit=cover); 20px everywhere else */
+  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 64px
+    max(20px, env(safe-area-inset-left));
 }
+/* The top bar: the name, the pages (on two rows once the optional ones are on), the way out */
 .top {
   display: flex;
   align-items: center;
@@ -97,7 +138,8 @@ a {
 }
 .top nav {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 2px 4px;
 }
 .top nav a {
   color: var(--ink-2);
@@ -105,7 +147,10 @@ a {
   padding: 6px 10px;
   border-radius: 8px;
 }
-.top nav a[data-status='active'] {
+.top nav a:hover {
+  color: var(--ink);
+}
+.top nav a.active {
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--ring);
@@ -117,6 +162,9 @@ a {
   cursor: pointer;
   font: inherit;
 }
+.top form button:hover {
+  color: var(--ink);
+}
 
 h1 {
   font-size: 22px;
@@ -124,6 +172,11 @@ h1 {
 }
 h2 {
   font-size: 15px;
+  margin: 0 0 2px;
+}
+h3 {
+  font-size: 14px;
+  font-weight: 600;
   margin: 0 0 2px;
 }
 .sub {
@@ -145,16 +198,45 @@ h2 {
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
 .cols-2 {
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
 }
-.card {
+/* A card, and a race page's panel: the same box. Its running text a step under its title */
+.card,
+.hud-panel {
   background: var(--surface);
   border-radius: 12px;
   box-shadow: 0 0 0 1px var(--ring);
   padding: 16px;
+  font-size: 14px;
 }
 section {
   margin-top: 26px;
+}
+.grid > section {
+  margin-top: 0;
+}
+/* Blocks stacked in a page: a row of cards under a section keeps a section's distance, under
+   another row the gap of its own cards */
+section + .grid {
+  margin-top: 26px;
+}
+.grid + .grid {
+  margin-top: 14px;
+}
+/* A title with no line under it keeps that line's distance to what it titles */
+:is(main > h1, section > h2) + :is(.card, .grid, .settings, .body-layout) {
+  margin-top: 14px;
+}
+ul,
+ol {
+  margin: 8px 0;
+  padding-left: 18px;
+}
+small {
+  font-size: 12px;
+}
+summary {
+  cursor: pointer;
 }
 
 .tile .label {
@@ -186,6 +268,7 @@ section {
 }
 .status::before {
   content: '';
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -199,6 +282,12 @@ section {
 }
 .status.wait {
   color: var(--warning-ink);
+}
+/* A status that leads a card is its headline: the page's size, not the card's */
+.card > span.status,
+.card > p:has(> .status),
+.verdict-text > .status {
+  font-size: 16px;
 }
 
 table {
@@ -237,21 +326,44 @@ label {
   font-size: 13px;
   color: var(--ink-2);
 }
-input {
+/* A field: the same box for a line, a choice in a list and a paragraph, at the page's size
+   wherever it sits */
+input,
+select,
+textarea {
   font: inherit;
+  font-size: 16px;
   padding: 9px 11px;
   border-radius: 8px;
-  border: 1px solid var(--axis);
+  border: 1px solid var(--field);
   background: var(--page);
   color: var(--ink);
 }
-input:focus {
+textarea {
+  resize: vertical;
+}
+:is(input, select, textarea):focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* A box to tick, a slider: the browser's own, in the accent */
+input:is([type='checkbox'], [type='radio']) {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+input[type='range'] {
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
 }
 button.primary,
 button.secondary {
   font: inherit;
+  font-size: 16px;
   font-weight: 550;
   padding: 9px 14px;
   border-radius: 8px;
@@ -260,16 +372,64 @@ button.secondary {
 }
 button.primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
+}
+button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 button.secondary {
   background: transparent;
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--axis);
+  box-shadow: inset 0 0 0 1px var(--field);
+}
+button.secondary:hover:not(:disabled) {
+  background: var(--wash);
+}
+button.small {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+/* A button that reads as a link (a quiet action under the page) */
+button.link {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 button:disabled {
   opacity: 0.55;
   cursor: progress;
+}
+/* A link that starts something, drawn as the filled button */
+a.cta {
+  display: inline-block;
+  font-size: 16px;
+  font-weight: 550;
+  padding: 9px 14px;
+  margin: 4px 0 8px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+a.cta:hover {
+  filter: brightness(1.08);
+}
+a.cta.quiet {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--field);
+}
+a.cta.quiet:hover {
+  filter: none;
+  background: var(--wash);
+}
+.row.starts {
+  gap: 8px;
 }
 .error {
   color: var(--critical);
@@ -278,6 +438,11 @@ button:disabled {
 .note {
   font-size: 13px;
   color: var(--ink-2);
+}
+/* What went wrong, wherever it is said */
+[role='alert'] {
+  color: var(--critical);
+  font-size: 13px;
 }
 ol.steps {
   padding-left: 18px;
@@ -408,7 +573,6 @@ details.table-view {
 }
 details.table-view summary {
   color: var(--muted);
-  cursor: pointer;
 }
 
 .tooltip .key.band {
@@ -479,6 +643,9 @@ details.table-view summary {
   color: var(--ink-2);
   text-decoration: none;
 }
+.periods a:hover {
+  color: var(--ink);
+}
 .periods a.on {
   background: var(--page);
   color: var(--ink);
@@ -491,6 +658,14 @@ details.table-view summary {
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
+}
+/* The distance under the title's line belongs to the heading: the periods wrapped under it on a
+   phone keep it too */
+.heading:has(.sub) {
+  padding-bottom: 14px;
+}
+.heading .sub {
+  margin-bottom: 0;
 }
 
 /* The page's one headline number */
@@ -567,3 +742,1416 @@ td a:hover {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* --- The settings (ui/pages/SettingsPage.ts): each choice a row, as a table's --- */
+.settings {
+  display: grid;
+  gap: 14px;
+  max-width: 640px;
+}
+.settings > section {
+  margin-top: 0;
+}
+.settings > [role='alert'] {
+  margin: 0;
+}
+.settings .card > .muted {
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.choices {
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+}
+.choices legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.choice {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--grid);
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+/* On the first line of its words */
+.choice input {
+  margin-top: 2px;
+}
+.choice span {
+  display: grid;
+  gap: 1px;
+}
+.choice strong {
+  font-weight: 600;
+}
+.choice small {
+  font-size: 13px;
+}
+/* --- end settings --- */
+
+/* --- / (the home page) --- */
+/* The Today verdict: the gauge beside its text */
+.gauge {
+  width: 96px;
+  flex: none;
+  overflow: visible;
+}
+.verdict {
+  align-items: flex-start;
+  gap: 16px;
+}
+.verdict-text {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+.verdict-text .note {
+  margin: 4px 0 8px;
+}
+.verdict .legend {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 8px 0 0;
+}
+/* This morning beside today, each a column of cards */
+.home-lead {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: 26px 14px;
+  align-items: start;
+}
+.home-lead > div {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+/* Under its title, as outside a grid */
+.home-lead > div > .sub {
+  margin: -14px 0 0;
+}
+.home-garmin {
+  justify-content: space-between;
+}
+.home-sub .status {
+  font-weight: 550;
+}
+/* A row of figures: four across, two in a column or on a phone */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.home-morning .figures {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.home-plan + .home-plan {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--grid);
+}
+.home-plan-title {
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.home-plan .place {
+  margin: 10px 0 2px;
+}
+.home-plan details {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.home-volume {
+  margin-top: 14px;
+}
+/* The races to come: how many days to go, large, over the race */
+.races-ahead {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 14px;
+}
+.race-ahead {
+  display: grid;
+  gap: 2px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.race-ahead:hover .race-ahead-name {
+  text-decoration: underline;
+}
+.race-ahead-count {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.race-ahead-name {
+  font-weight: 600;
+  font-size: 15px;
+  margin-top: 2px;
+}
+.race-ahead-facts {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+/* The latest activities: one card, a line each, the numbers aligned; two lines on a phone */
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.recent li + li {
+  border-top: 1px solid var(--grid);
+}
+.recent-row {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  align-items: baseline;
+  padding: 9px 16px;
+  font-size: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.recent-row:hover {
+  background: var(--wash);
+}
+.recent-day {
+  color: var(--muted);
+  font-size: 13px;
+}
+.recent-name {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.recent-name small {
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.recent-facts {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.home-totals {
+  margin-top: 26px;
+  color: var(--muted);
+}
+/* --- end / --- */
+
+/* --- Races (the race pages and the activity's 3D track): .hud and .race-* only --- */
+.hud-kicker {
+  color: var(--ink-2);
+  font-size: 13px;
+  margin: 0 0 4px;
+}
+.hud-title {
+  margin: 0 0 10px;
+}
+.hud-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px 18px;
+}
+.hud-fact .label {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.hud-fact .value {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* The map to the panel's edges, cut to its corners; its words keep the panel's margin */
+.hud-map {
+  padding: 0;
+  overflow: hidden;
+}
+.hud-panel.hud-map > :is(.race-area, .race-map-hint, .hud-readout) {
+  padding-inline: 16px;
+}
+/* In a card of its own (an activity's track): a frame inside the card's margin */
+.card > .hud-map {
+  margin-top: 10px;
+}
+.card > .hud-map .race-map-canvas {
+  border-radius: 8px;
+}
+.race-map {
+  position: relative;
+}
+.race-map-canvas {
+  height: min(68vh, 560px);
+  overflow: hidden;
+  background: var(--page);
+}
+.race-map-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  /* Clear of the map's controls on the right and its attribution at the bottom */
+  right: 56px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.race-map-hint {
+  margin: 0;
+  padding-block: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* A button over the map: the secondary one, small, on a ground of its own */
+.hud-button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--field);
+  cursor: pointer;
+}
+/* ↺ ↻: a glyph, not a word, so a size up on the same height */
+.hud-button.turn {
+  font-size: 16px;
+  padding: 4px 10px;
+}
+.hud-button:hover:not(:disabled) {
+  background: var(--wash);
+}
+/* Satellite | Relief: one control, the ground shown filled */
+.hud-toggle {
+  display: inline-flex;
+}
+.hud-toggle .hud-button {
+  border-radius: 0;
+}
+.hud-toggle .hud-button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.hud-toggle .hud-button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.hud-toggle .hud-button + .hud-button {
+  margin-left: -1px;
+}
+.hud-button[aria-pressed='true'],
+.hud-button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+.hud-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 5px 9px;
+  background: var(--surface);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.hud-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  margin-left: 6px;
+}
+.hud-readout {
+  margin: 0;
+  padding-block: 10px;
+  font-size: 13px;
+  color: var(--ink);
+  border-top: 1px solid var(--grid);
+  font-variant-numeric: tabular-nums;
+}
+.race-marker {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px var(--ring),
+    0 1px 4px rgba(0, 0, 0, 0.12);
+}
+.race-marker.cutoff {
+  color: var(--critical);
+  box-shadow: 0 0 0 1px var(--critical);
+}
+.hud-table td.num {
+  white-space: nowrap;
+}
+.hud-table .hud-notes {
+  color: var(--ink-2);
+  max-width: 280px;
+}
+/* A segment's kind in words, a dot of its color before them (the words keep the text's ink) */
+.hud-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.hud-kind::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.hud-kind.climb::before {
+  background: var(--warning-ink);
+}
+.hud-kind.descent::before {
+  background: var(--series-1);
+}
+.hud-kind.flat::before {
+  background: var(--series-3);
+}
+.hud-warnings {
+  color: var(--warning-ink);
+  font-size: 13px;
+}
+.hud-gels {
+  columns: 2;
+  font-size: 13px;
+  color: var(--ink-2);
+  margin: 0;
+}
+/* A map area's download from IGN: its button, its line and its progress */
+.race-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-block: 12px;
+}
+.race-area .note {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.race-area-bar {
+  flex: 1 0 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--grid);
+}
+.race-area-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* --- end Races --- */
+
+/* --- /body: the body map. Only .body-* classes. --- */
+.body-page .body-label,
+.body-page legend,
+.body-page .body-readout,
+.body-tip {
+  font-size: 12px;
+}
+.body-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.body-layout > section {
+  margin-top: 0;
+}
+@media (max-width: 820px) {
+  .body-layout {
+    grid-template-columns: 1fr;
+  }
+}
+/* The 3D view: the page's ground (the model is drawn for it), framed as a card */
+.body-stage {
+  position: sticky;
+  top: 12px;
+  height: min(78vh, 720px);
+  min-height: 420px;
+  overflow: hidden;
+  background: var(--page);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--ring);
+  /* A drag turns the model: it never selects the readout */
+  user-select: none;
+}
+.body-stage canvas {
+  cursor: crosshair;
+}
+.body-stage-note {
+  padding: 16px;
+}
+.body-readout {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  margin: 0;
+  color: var(--ink);
+  pointer-events: none;
+}
+.body-readout .body-label {
+  color: var(--muted);
+}
+/* What is under the pointer: a chart's tooltip */
+.body-tip {
+  white-space: nowrap;
+  padding: 4px 8px;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--ring),
+    0 4px 14px rgba(0, 0, 0, 0.12);
+  transform: translate(10px, -50%);
+}
+.body-side {
+  display: grid;
+  gap: 14px;
+}
+.body-side .card {
+  margin: 0;
+}
+.body-page fieldset {
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.body-page legend {
+  color: var(--ink-2);
+  padding: 0;
+  margin-bottom: 6px;
+}
+.body-page label.body-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.body-page form.stack {
+  max-width: none;
+}
+.body-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.body-panel-head h2 {
+  margin: 0;
+}
+/* A list to pick from: a table's rows, each a button */
+.body-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.body-list button {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--grid);
+  padding: 7px 8px;
+  cursor: pointer;
+}
+.body-list li:last-child button {
+  border-bottom: 0;
+}
+.body-list button:hover {
+  background: var(--wash);
+}
+.body-list button:focus-visible {
+  outline-offset: -2px;
+}
+.body-structures {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.body-credits {
+  margin-top: 26px;
+}
+.body-credits p {
+  margin: 2px 0;
+}
+/* --- end /body --- */
+
+/* --- The Renfo page: the body map's stage, shorter; what to regress, in the warning's ink --- */
+.renfo-stage {
+  /* Not sticky as on /body: nothing to click beside it */
+  position: relative;
+  top: 0;
+  height: min(64vh, 600px);
+  min-height: 380px;
+}
+.renfo-warn {
+  color: var(--warning-ink);
+}
+p.renfo-warn {
+  font-size: 13px;
+  margin: 4px 0 0;
+}
+.renfo-slots,
+.renfo-flags {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.renfo-slots li,
+.renfo-flags li {
+  padding: 9px 0;
+  border-top: 1px solid var(--grid);
+}
+.renfo-legend {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.renfo-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin: 0 4px 0 8px;
+  vertical-align: -1px;
+}
+.renfo-swatch.primary {
+  background: var(--series-2);
+}
+.renfo-swatch.secondary {
+  background: var(--series-3);
+}
+.renfo-swatch.pain-low {
+  background: var(--good);
+}
+.renfo-swatch.pain-mid {
+  background: var(--warning-ink);
+}
+.renfo-swatch.pain-high {
+  background: var(--critical);
+}
+.renfo-session {
+  margin-top: 14px;
+}
+.renfo-progress {
+  margin-top: 14px;
+}
+.renfo-empty .hero {
+  margin: 0;
+  color: var(--muted);
+}
+.renfo-home .cta {
+  margin-top: 12px;
+}
+.renfo-home-list,
+.renfo-log {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.renfo-home-list li {
+  padding: 6px 0;
+  border-top: 1px solid var(--grid);
+}
+.renfo-log > li {
+  padding: 10px 0;
+  border-top: 1px solid var(--grid);
+}
+.renfo-log ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+/* --- end Renfo --- */
+
+/* --- The session player: one column, the clock as the page's headline number --- */
+.seance-page .player {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.player h1 {
+  margin-bottom: 8px;
+}
+.player-block {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 20px 0 6px;
+}
+.player-name {
+  font-size: clamp(26px, 6vw, 34px);
+  line-height: 1.15;
+}
+.player-target {
+  font-size: 18px;
+  color: var(--ink-2);
+  margin: 0 0 12px;
+}
+.player-clock {
+  font-size: clamp(64px, 20vw, 112px);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0 16px;
+}
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.player-progress {
+  flex: 1 0 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--grid);
+}
+.player-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.player-tools {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+  font-size: 13px;
+}
+.player-plan {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 24px;
+  font-size: 14px;
+}
+.player-plan li {
+  padding: 10px 0;
+  border-top: 1px solid var(--grid);
+}
+.player-start {
+  margin: 12px 0 24px;
+  min-width: 200px;
+}
+.player-inputs {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--grid);
+}
+.player-actions {
+  margin: 16px 0 8px;
+}
+.player-actions button.primary {
+  min-width: 160px;
+}
+.player-next {
+  margin-top: 26px;
+}
+.player-more {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.player-totals {
+  /* Three short figures in the player's narrow column: one row */
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  margin: 16px 0 24px;
+}
+/* The saved session's word, on a line of its own above the way back */
+.player > p.status {
+  display: flex;
+  margin: 0 0 14px;
+}
+.player label {
+  margin: 0 0 14px;
+}
+.stepper {
+  display: grid;
+  gap: 6px;
+}
+.stepper-label {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stepper-row input {
+  width: 96px;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 8px;
+}
+.stepper-row button.secondary {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  font-size: 22px;
+}
+.stepper-unit {
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 28px;
+}
+/* How the set felt: one control, the choice filled as a map's ground is */
+.effort {
+  display: flex;
+  gap: 0;
+}
+.effort button.secondary {
+  flex: 1;
+  border-radius: 0;
+}
+.effort button.secondary:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.effort button.secondary:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.effort button.secondary + button.secondary {
+  margin-left: -1px;
+}
+.effort button[aria-pressed='true'],
+.effort button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+.machine summary {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.machine label {
+  margin-top: 10px;
+}
+/* An exercise's animation: Garmin's white stage (white in the dark too: the film is), framed by
+   a hairline, its angles as stills */
+.demo {
+  margin: 16px 0 0;
+}
+.demo video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #fff;
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+}
+.demo.compact video {
+  max-width: 320px;
+  margin: 4px 0 8px;
+}
+.demo-angles {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.demo-angles button {
+  flex: 0 1 72px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  line-height: 0;
+}
+.demo-angles button[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.demo-angles img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.demo figcaption {
+  margin-top: 6px;
+}
+.demo-search {
+  margin: 16px 0 0;
+}
+.player-plan li.with-still {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  column-gap: 12px;
+  align-items: start;
+}
+.player-plan .still {
+  width: 96px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #fff;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+}
+.place strong {
+  font-weight: 600;
+}
+/* An animation until tapped (the exercises' page): its still and a play mark */
+.demo-start {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+}
+.demo-start img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #fff;
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+}
+.demo-play {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* A drawn move: the 3D mannequin on the same white stage */
+.move3d {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #fff;
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+}
+.demo.compact .move3d {
+  max-width: 320px;
+  margin: 4px 0 8px;
+}
+.player-plan div.still {
+  line-height: 0;
+  border: 0;
+  background: none;
+}
+/* --- end player --- */
+
+/* --- Café (the caffeine card and its page) --- */
+.cafe-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.cafe p {
+  margin: 6px 0;
+}
+.cafe-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+.cafe-quick button.secondary {
+  display: grid;
+  gap: 2px;
+  min-height: 52px;
+  font-size: 14px;
+  text-align: left;
+}
+.cafe-quick small {
+  font-weight: 400;
+  color: var(--muted);
+}
+/* What opens a form: a link's words, a 44px target */
+.cafe-other summary,
+.meal-other summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.cafe-other form.stack {
+  max-width: none;
+}
+/* A day's entries: a table's rows */
+.cafe-list,
+.meal-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.cafe-list li,
+.meal-list li {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--grid);
+}
+.cafe-list li:last-child,
+.meal-list li:last-child {
+  border-bottom: 0;
+}
+.cafe-list li {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.meal-list li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.cafe-list button.secondary,
+.meal-last button.secondary,
+.meal-list button.secondary {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.cafe-page figure {
+  margin: 0;
+}
+/* --- end Café --- */
+/* --- /sleep's meal card --- */
+.meals p {
+  margin: 6px 0;
+}
+.meal-actions {
+  margin: 14px 0 6px;
+}
+.meal-actions button.primary {
+  min-height: 48px;
+  min-width: 160px;
+}
+.meal-last {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+/* --- end meals --- */
+/* --- /nutrition: the supplements by moment and the peak weight's levers --- */
+.moments {
+  display: grid;
+  gap: 0;
+  margin: 0 0 12px;
+}
+.moments div {
+  display: grid;
+  grid-template-columns: 9.5em 1fr;
+  gap: 2px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--grid);
+}
+.moments div:last-child {
+  border-bottom: 0;
+}
+.moments dt {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.moments dd {
+  grid-column: 2;
+  margin: 0;
+}
+.levers {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 14px;
+}
+.levers li::marker {
+  color: var(--muted);
+}
+.lever-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.lever-head h3 {
+  margin: 0;
+}
+.levers .note {
+  margin: 4px 0 0;
+}
+@media (max-width: 480px) {
+  .moments div {
+    grid-template-columns: 1fr;
+  }
+  .moments dd {
+    grid-column: 1;
+  }
+}
+/* --- end /nutrition --- */
+
+/* --- Phones (ui/App.ts's tab bar and sheet): the layout by width, the touch by pointer. Last in
+   the sheet, so each rule here wins over the one it adjusts. --- */
+/* /body and /renfo in one column: the stage scrolls with the page */
+@media (max-width: 820px) {
+  .body-stage {
+    position: relative;
+    top: auto;
+  }
+}
+/* MapLibre's CSS fullscreen (iPhones have no element fullscreen) covers the whole screen, under
+   the status bar and the notch since viewport-fit=cover: its controls clear them */
+.maplibregl-pseudo-fullscreen :is(.maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right) {
+  top: env(safe-area-inset-top);
+}
+.maplibregl-pseudo-fullscreen :is(.maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right) {
+  bottom: env(safe-area-inset-bottom);
+}
+.maplibregl-pseudo-fullscreen :is(.maplibregl-ctrl-top-left, .maplibregl-ctrl-bottom-left) {
+  left: env(safe-area-inset-left);
+}
+.maplibregl-pseudo-fullscreen :is(.maplibregl-ctrl-top-right, .maplibregl-ctrl-bottom-right) {
+  right: env(safe-area-inset-right);
+}
+.tabs,
+.sheet,
+.hint-touch {
+  display: none;
+}
+@media (max-width: 720px) {
+  :root {
+    --tab-bar: 56px;
+  }
+  /* Focus and anchor scrolls stop above the tab bar */
+  html {
+    scroll-padding-bottom: calc(var(--tab-bar) + env(safe-area-inset-bottom));
+  }
+  .shell {
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      calc(var(--tab-bar) + 24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .top {
+    margin-bottom: 16px;
+  }
+  .top nav,
+  .top form {
+    display: none;
+  }
+  /* The tab bar: a card along the bottom edge, above the 3D view's labels (z-index ≤ 10), the
+     charts' tooltips and the map's controls; under MapLibre's fullscreen */
+  .tabs {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 11;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    min-height: calc(var(--tab-bar) + env(safe-area-inset-bottom));
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom))
+      max(6px, env(safe-area-inset-left));
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--ring);
+  }
+  .tabs :is(a, button),
+  .sheet :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--ink-2);
+    text-decoration: none;
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  /* The page shown: the period filter's chosen pill */
+  .tabs :is(.active, [data-status='active']),
+  .sheet .active {
+    color: var(--ink);
+    font-weight: 600;
+    background: var(--page);
+    box-shadow: 0 0 0 1px var(--ring);
+  }
+  /* The other pages: a card that rises over the tab bar */
+  .sheet:popover-open {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    position: fixed;
+    inset: auto max(8px, env(safe-area-inset-right))
+      calc(var(--tab-bar) + 8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    width: auto;
+    max-height: calc(100vh - var(--tab-bar) - 32px - env(safe-area-inset-bottom));
+    margin: 0;
+    padding: 8px;
+    overflow-y: auto;
+    color: var(--ink);
+    background: var(--surface);
+    border: 0;
+    border-radius: 12px;
+    box-shadow:
+      0 0 0 1px var(--ring),
+      0 8px 28px rgba(0, 0, 0, 0.18);
+  }
+  .sheet::backdrop {
+    background: rgba(0, 0, 0, 0.3);
+  }
+  .sheet a,
+  .sheet button {
+    justify-content: flex-start;
+    padding: 0 12px;
+    font-size: 15px;
+  }
+  .sheet form {
+    grid-column: 1 / -1;
+    display: grid;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--grid);
+  }
+  .sheet form button {
+    color: var(--muted);
+  }
+  /* Tables and the charts' table views scroll in their own frame; a shadow on the side that
+     hides more (the covers scroll with the content, the shadows stay) */
+  .table-wrap,
+  details.table-view {
+    overflow-x: auto;
+    background:
+      linear-gradient(to right, var(--surface) 40%, transparent) left center / 28px 100% no-repeat
+        local,
+      linear-gradient(to left, var(--surface) 40%, transparent) right center / 28px 100% no-repeat
+        local,
+      radial-gradient(
+          farthest-side at 0 50%,
+          color-mix(in srgb, var(--ink) 18%, transparent),
+          transparent
+        )
+        left center / 12px 100% no-repeat scroll,
+      radial-gradient(
+          farthest-side at 100% 50%,
+          color-mix(in srgb, var(--ink) 18%, transparent),
+          transparent
+        )
+        right center / 12px 100% no-repeat scroll;
+  }
+  code,
+  .body-credits {
+    overflow-wrap: anywhere;
+  }
+  /* Readable on a phone: no text under 13px (the charts' ticks at 12, in a drawn axis) */
+  small,
+  .tile .delta,
+  .legend,
+  .tooltip,
+  details.table-view,
+  .segmented .part,
+  .facts .label,
+  .facts .value small,
+  code,
+  .hud-fact .label,
+  .hud-legend,
+  .hud-kind,
+  .race-map-hint,
+  .race-marker,
+  .body-page .body-label,
+  .body-page legend,
+  .body-page .body-readout,
+  .body-tip,
+  .renfo-legend,
+  .player-block,
+  .moments dt,
+  .maplibregl-ctrl-attrib {
+    font-size: 13px;
+  }
+  .chart .tick,
+  .chart .endlabel {
+    font-size: 12px;
+  }
+  .legend {
+    flex-wrap: wrap;
+  }
+  .hud-fact .value {
+    font-size: 18px;
+  }
+  /* A date stays on one line; the table scrolls instead */
+  .table-wrap :is(th, td):first-child {
+    white-space: nowrap;
+  }
+  /* A date or time field's own width never pushes past its column */
+  :is(input, select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* The map's buttons under it, not over a small map */
+  .race-map-bar {
+    position: static;
+    padding: 10px 0 0;
+  }
+  .hud-panel.hud-map .race-map-bar {
+    padding-inline: 16px;
+  }
+  .race-map-canvas {
+    height: min(60vh, 480px);
+    height: min(60svh, 480px);
+    /* MapLibre's "two fingers" overlay (z-index 99999) stays inside the map, under the tab bar */
+    isolation: isolate;
+  }
+  .body-stage {
+    height: min(62vh, 560px);
+    height: min(62svh, 560px);
+    min-height: 320px;
+  }
+  .renfo-stage {
+    height: min(56vh, 480px);
+    height: min(56svh, 480px);
+    min-height: 300px;
+  }
+  /* The home page: figures two by two, a race on a row, an activity on two lines */
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .race-ahead {
+    grid-template-columns: 5.2rem minmax(0, 1fr);
+    gap: 2px 12px;
+    align-items: baseline;
+  }
+  .race-ahead-count {
+    grid-row: span 3;
+    font-size: 22px;
+  }
+  .race-ahead-name {
+    margin-top: 0;
+  }
+  .recent-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .recent-facts {
+    flex-wrap: wrap;
+    gap: 2px 14px;
+  }
+}
+@media (pointer: coarse) {
+  /* iOS zooms into a field under 16px (the stepper's figure is over it already) */
+  :is(input, select, textarea):not(.stepper-row input) {
+    font-size: 16px;
+  }
+  :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    min-height: 44px;
+  }
+  /* Fingers: 44px targets */
+  .top .brand,
+  .top nav a,
+  .sheet a,
+  .periods a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .top form button,
+  .sheet button,
+  .hud-button,
+  button.primary,
+  button.secondary,
+  a.cta,
+  .body-list button,
+  .cafe-list button.secondary,
+  .meal-list button.secondary,
+  .meal-last button.secondary,
+  .body-page label.body-check,
+  .choice,
+  details > summary:not(.maplibregl-ctrl-attrib-button) {
+    min-height: 44px;
+  }
+  /* Its words in the middle of the target, the marker kept */
+  details > summary:not(.maplibregl-ctrl-attrib-button) {
+    align-content: center;
+  }
+  .hud-button.turn,
+  .body-page label.body-check {
+    min-width: 44px;
+  }
+  /* min-*: maplibre-gl.css comes later, with the same specificity */
+  .maplibregl-ctrl-group button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* One finger scrolls the page past the 3D view (the orbit controls set an inline `none`), two
+     turn and zoom it; a tap still picks */
+  .body-stage div:has(> div > canvas) {
+    touch-action: pan-y !important;
+  }
+  /* The keyboard is up: the tab bar out of its way */
+  body:has(
+      input:not([type='checkbox'], [type='radio'], [type='range']):focus,
+      textarea:focus,
+      select:focus
+    )
+    .tabs {
+    display: none;
+  }
+  .hint-touch {
+    display: inline;
+  }
+  .hint-mouse {
+    display: none;
+  }
+}
+/* --- end phones --- */

@@ -79,6 +79,10 @@ export const AppNoDeps = Html.component({
       HtmlHead.lang('fr'),
       HtmlHead.htmlData('data-theme', theme),
       HtmlHead.link({ rel: 'stylesheet', href: `/themes/${theme}.css` }),
+      // The browser's and the home screen's colour: paper's --page (ui/themes.test.ts holds them
+      // equal). Classic has two, light and dark, and a head's meta carries no `media`: without
+      // the tag a browser takes the page's own background, right in both.
+      ...(theme === 'paper' ? [HtmlHead.meta({ name: 'theme-color', content: '#f5f5f3' })] : []),
     ]
   },
   view: (h, { route }) => {
