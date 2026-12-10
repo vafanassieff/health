@@ -1,5 +1,6 @@
-import { Effect, Option, Schema } from 'effect'
-import { type HttpClient, HttpClientRequest } from 'effect/http'
+import { Effect, Option, Schema, String as Str } from 'effect'
+import { HttpClientRequest } from 'effect/http'
+import type { HttpClient } from 'effect/http'
 
 import { json } from '../http-body.ts'
 
@@ -45,9 +46,12 @@ const checked = (
     )
   }
   const { status, body } = decoded.value
-  if (status === 0) return Effect.succeed(body)
-  if (status === 401)
+  if (status === 0) {
+    return Effect.succeed(body)
+  }
+  if (status === 401) {
     return Effect.fail(new WithingsRejected({ message: `${what}: token refused` }))
+  }
   return Effect.fail(
     new WithingsError({
       message: `${what}: ${status === RATE_LIMITED ? 'Withings is rate limiting' : `status ${status}`}`,
@@ -62,7 +66,7 @@ export const withingsPost = (
   params: Readonly<Record<string, string>>,
   token?: string
 ): Effect.Effect<unknown, WithingsError | WithingsRejected> => {
-  const what = `${new URL(url).pathname} ${params['action'] ?? ''}`.trim()
+  const what = Str.trim(`${new URL(url).pathname} ${params['action'] ?? ''}`)
   return http
     .execute(
       HttpClientRequest.post(url).pipe(

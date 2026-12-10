@@ -1,5 +1,5 @@
-import { Option } from 'effect'
-import { describe, expect, it } from 'vitest'
+import { Option, Array as Arr } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import { apiSummary, dailyFile } from '../test/fixtures.ts'
 
@@ -11,10 +11,11 @@ import {
   exportBody,
   exportDaily,
   plannedFromCalendar,
+  plannedFromMonths,
 } from './connect.ts'
 
 describe('activities', () => {
-  it("reads the API's summary", () => {
+  test("reads the API's summary", () => {
     expect(Option.getOrThrow(apiActivity(apiSummary(1)))).toMatchObject({
       id: 1,
       name: 'Morning Run - Easy 20',
@@ -30,7 +31,7 @@ describe('activities', () => {
     expect(Option.isNone(apiActivity({ activityId: 1 }))).toBe(true)
   })
 
-  it("reads the export's summaries in its units: ms, cm, cm/ms", () => {
+  test("reads the export's summaries in its units: ms, cm, cm/ms", () => {
     const [summary] = exportActivities([
       {
         summarizedActivitiesExport: [
@@ -68,7 +69,7 @@ describe('activities', () => {
 })
 
 describe('days', () => {
-  it("reads the sync's daily file; readiness is the morning's", () => {
+  test("reads the sync's daily file; readiness is the morning's", () => {
     expect(apiDaily(dailyFile('2026-10-31'))).toMatchObject({
       day: '2026-10-31',
       sleep_s: 26_400,
@@ -82,13 +83,15 @@ describe('days', () => {
       steps: 8420,
       readiness: 88,
       readiness_level: 'HIGH',
+      // Garmin's 360 minutes
+      recovery_time_h: 6,
       acute_load: 61,
       vo2max: 51.3,
       race_half_s: 6440,
     })
   })
 
-  it("reads the export's records, nested stress and body battery included", () => {
+  test("reads the export's records, nested stress and body battery included", () => {
     const rows = exportDaily([
       {
         calendarDate: '2024-03-01',
@@ -108,7 +111,7 @@ describe('days', () => {
       },
       { calendarDate: { date: '2024-03-02' }, vo2MaxValue: 47, sport: 'RUNNING' },
     ])
-    expect(rows).toEqual([
+    expect(rows).toStrictEqual([
       expect.objectContaining({
         day: '2024-03-01',
         steps: 9000,
@@ -125,7 +128,7 @@ describe('days', () => {
 })
 
 describe('weigh-ins', () => {
-  it('turns grams into kilograms, zeros into nothing', () => {
+  test('turns grams into kilograms, zeros into nothing', () => {
     const month = apiBody({
       startDate: '2026-10-01',
       endDate: '2026-10-31',
@@ -141,7 +144,7 @@ describe('weigh-ins', () => {
         },
       ],
     })
-    expect(month?.rows).toEqual([
+    expect(month?.rows).toStrictEqual([
       {
         time: '2026-10-31T06:40:10.000Z',
         day: '2026-10-31',
@@ -161,7 +164,7 @@ describe('weigh-ins', () => {
   })
 })
 
-it("describes a calendar's workouts step by step", () => {
+test("describes a calendar's workouts step by step", () => {
   const workout = {
     workoutId: 7,
     workoutName: "Tempo 3x10'",
@@ -212,7 +215,7 @@ it("describes a calendar's workouts step by step", () => {
       { id: null, itemType: 'weight' },
     ],
   }
-  expect(plannedFromCalendar(calendar, (id) => (id === 7 ? workout : undefined))).toEqual([
+  expect(plannedFromCalendar(calendar, (id) => (id === 7 ? workout : undefined))).toStrictEqual([
     {
       id: 1,
       day: '2026-11-04',
@@ -225,4 +228,30 @@ it("describes a calendar's workouts step by step", () => {
       steps: 'warmup 15:00 HR 120-145\n3× [interval 10:00 pace 5:20/km-5:30/km, recovery 400 m]',
     },
   ])
+})
+
+test("takes a day's entries from its own month's file, a neighbour's only without one", () => {
+  const entry = (id: number, date: string) => ({ id, itemType: 'workout', title: `W${id}`, date })
+  const days = (months: Parameters<typeof plannedFromMonths>[0]) =>
+    Arr.map(
+      plannedFromMonths(months, () => undefined),
+      (row) => `${row.id} ${row.day}`
+    )
+  // November refreshed after 29/11's entry (1) was deleted; December's file, older, still has it.
+  // December's own 02/12 entry (3) was moved off November's grid, which still showed it as 2
+  const november = { month: '2026-11', json: { calendarItems: [entry(2, '2026-12-01')] } }
+  const december = {
+    month: '2026-12',
+    json: { calendarItems: [entry(1, '2026-11-29'), entry(3, '2026-12-02')] },
+  }
+  expect(days([november, december])).toStrictEqual(['3 2026-12-02'])
+  // Without December's file, November's grid is all there is of its first days
+  expect(days([november])).toStrictEqual(['2 2026-12-01'])
+  // An entry moved across months, each file dating it in its own month: one row (the id is the key)
+  const moved = days([
+    { month: '2026-11', json: { calendarItems: [entry(4, '2026-11-30')] } },
+    { month: '2026-12', json: { calendarItems: [entry(4, '2026-12-02')] } },
+  ])
+  expect(moved).toHaveLength(1)
+  expect(moved[0]).toMatch(/^4 /u)
 })

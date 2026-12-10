@@ -1,31 +1,27 @@
-import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
-
 import {
   Clock,
   Config,
   Context,
+  DateTime,
   Effect,
   FileSystem,
   Layer,
   Option,
+  Path,
   Redacted,
   Ref,
   Schema,
   Semaphore,
+  Array as Arr,
 } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { HttpClient } from 'effect/http'
 
 import { writeAtomic } from '../files.ts'
 
 import { TOKEN_URL, WithingsError, WithingsLoggedOut, withingsPost } from './client.ts'
-import {
-  authorizeUrl,
-  expiresSoon,
-  tokensOf,
-  type WithingsTokens,
-  WithingsTokensJson,
-} from './measures.ts'
+import { authorizeUrl, expiresSoon, tokensOf, WithingsTokensJson } from './measures.ts'
+import type { WithingsTokens } from './measures.ts'
 
 // The Withings account, connected with OAuth 2 from /garmin: the app's Withings developer app
 // (WITHINGS_CLIENT_ID, WITHINGS_CLIENT_SECRET; without them Withings is off) and the user's tokens,
@@ -36,7 +32,9 @@ import {
 const SavedJson = Schema.Struct({ ...WithingsTokensJson.fields, saved_at: Schema.String })
 export type Saved = typeof SavedJson.Type
 
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(SavedJson))
+const SavedFile = Schema.fromJsonString(SavedJson)
+const decode = Schema.decodeUnknownOption(SavedFile)
+const encode = Schema.encodeEffect(SavedFile)
 
 const CONNECT_HINT = 'connect Withings again on the web app (/garmin)'
 // Withings' code lives 30 seconds, the user's consent a few minutes
@@ -73,8 +71,9 @@ export class WithingsSession extends Context.Service<
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const http = yield* HttpClient.HttpClient
+      const random = yield* SecureRandom.SecureRandom
       const path = yield* Config.String('WITHINGS_SESSION_PATH').pipe(
-        Config.withDefault(join('.tokens', 'withings.json'))
+        Config.withDefault((yield* Path.Path).join('.tokens', 'withings.json'))
       )
       const credentials = yield* Config.option(
         Config.all({
@@ -94,11 +93,8 @@ export class WithingsSession extends Context.Service<
 
       const save = Effect.fn('WithingsSession.save')(
         function* (tokens: WithingsTokens) {
-          const saved: Saved = {
-            ...tokens,
-            saved_at: new Date(yield* Clock.currentTimeMillis).toISOString(),
-          }
-          yield* writeAtomic(fs, path, JSON.stringify(saved), { mode: 0o600, dirMode: 0o700 })
+          const saved: Saved = { ...tokens, saved_at: DateTime.formatIso(yield* DateTime.now) }
+          yield* writeAtomic(fs, path, yield* encode(saved), { mode: 0o600, dirMode: 0o700 })
           return saved
         },
         Effect.mapError(
@@ -141,13 +137,13 @@ export class WithingsSession extends Context.Service<
         })
 
         const authorize = Effect.fn('WithingsSession.authorize')(function* (redirectUri: string) {
-          const state = randomUUID()
+          const state = yield* random.uuidV4()
           const now = yield* Clock.currentTimeMillis
           yield* Ref.update(
             pending,
             (map) =>
               new Map([
-                ...[...map].filter(([, entry]) => entry.until > now),
+                ...Arr.filter([...map], ([, entry]) => entry.until > now),
                 [state, { redirectUri, until: now + PENDING_FOR_MS }],
               ])
           )
@@ -213,7 +209,9 @@ export class WithingsSession extends Context.Service<
           readonly rejected?: string
         }) {
           const saved = yield* load
-          if (Option.isNone(saved)) return yield* loggedOut('no Withings session')
+          if (Option.isNone(saved)) {
+            return yield* loggedOut('no Withings session')
+          }
           const rejected = options?.rejected === saved.value.access_token
           if (!rejected && !expiresSoon(saved.value, yield* Clock.currentTimeMillis)) {
             return saved.value.access_token
@@ -237,5 +235,5 @@ export class WithingsSession extends Context.Service<
 
       return WithingsSession.of({ load, clear, app })
     })
-  )
+  ).pipe(Layer.provide(SecureRandom.layerWebCrypto))
 }

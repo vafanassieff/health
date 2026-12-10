@@ -1,17 +1,19 @@
 {
-  "$schema": "https://json.schemastore.org/tsconfig.json",
-  "include": [
-    "src/**/*",
-    "test/**/*",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "drizzle.config.ts",
-    "drizzle.auth.config.ts"
-  ],
-  "exclude": ["node_modules", ".output", "data"],
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
+  "include": ["src/**/*", "test/**/*", "scripts/**/*.ts", "*.config.ts", "knip.ts"],
+  "exclude": ["node_modules", "dist", "data"],
   "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false
+      }
+    ],
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "checkJs": true,
     "target": "esnext",
     "allowJs": true,
     "resolveJsonModule": true,
@@ -21,10 +23,12 @@
     "forceConsistentCasingInFileNames": true,
     "allowSyntheticDefaultImports": true,
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "alwaysStrict": true,
-    "noImplicitReturns": false,
+    "noImplicitReturns": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitAny": true,
+    "noImplicitOverride": true,
     "noImplicitThis": true,
     "strictNullChecks": true,
     "useUnknownInCatchVariables": true,
@@ -41,7 +45,6 @@
     "module": "NodeNext",
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   }
 }

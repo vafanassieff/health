@@ -1,4 +1,4 @@
-import { DateTime, Option, Schema } from 'effect'
+import { DateTime, Option, Order, Schema, String as Str, Array as Arr, pipe } from 'effect'
 
 import type { BodyRow } from '../connect.ts'
 import { addDays, monthEnd, monthOf, months } from '../days.ts'
@@ -44,10 +44,9 @@ export const authorizeUrl = ({
 // today's
 export const syncMonths = (newestMonth: string | null, today: string) => {
   // A weigh-in edited, deleted or attributed in the app: last month's too
-  const lastMonth = monthOf(addDays(monthOf(today), -1)).slice(0, 7)
-  const from =
-    newestMonth === null ? FIRST_MONTH : newestMonth < lastMonth ? newestMonth : lastMonth
-  return months(`${from}-01`, today).map((month) => month.slice(0, 7))
+  const lastMonth = Str.slice(monthOf(addDays(monthOf(today), -1)), 0, 7)
+  const from = newestMonth === null ? FIRST_MONTH : Order.min(Order.String)(newestMonth, lastMonth)
+  return Arr.map(months(`${from}-01`, today), (month) => Str.slice(month, 0, 7))
 }
 
 // getmeas' span for these months (unix seconds): a day before the first one at 00:00 UTC (its
@@ -66,7 +65,7 @@ const localDay = (epochS: number, timeZone: string) =>
   DateTime.makeZoned(epochS * 1000, { timeZone }).pipe(
     Option.orElse(() => DateTime.makeZoned(epochS * 1000, { timeZone: TIME_ZONE })),
     Option.map(DateTime.formatIsoDate),
-    Option.getOrElse(() => new Date(epochS * 1000).toISOString().slice(0, 10))
+    Option.getOrElse(() => DateTime.formatIsoDateUtc(DateTime.makeUnsafe(epochS * 1000)))
   )
 
 const Dated = Schema.Struct({ date: Schema.Finite })
@@ -85,13 +84,15 @@ export const monthFiles = (
   timezone: string,
   wanted: ReadonlyArray<string>
 ): ReadonlyArray<MonthFile> => {
-  const byMonth = new Map<string, Array<unknown>>(wanted.map((month) => [month, []]))
+  const byMonth = new Map<string, Array<unknown>>(Arr.map(wanted, (month) => [month, []]))
   for (const group of groups) {
     const dated = decodeDated(group)
-    if (Option.isNone(dated)) continue
-    byMonth.get(localDay(dated.value.date, timezone).slice(0, 7))?.push(group)
+    if (Option.isNone(dated)) {
+      continue
+    }
+    byMonth.get(Str.slice(localDay(dated.value.date, timezone), 0, 7))?.push(group)
   }
-  return wanted.map((month) => ({ month, timezone, measuregrps: byMonth.get(month) ?? [] }))
+  return Arr.map(wanted, (month) => ({ month, timezone, measuregrps: byMonth.get(month) ?? [] }))
 }
 
 const MeasureGroup = Schema.Struct({
@@ -106,12 +107,12 @@ const MeasureGroup = Schema.Struct({
 type Group = typeof MeasureGroup.Type
 const decodeGroup = Schema.decodeUnknownOption(MeasureGroup)
 
-const File = Schema.Struct({
+export const MonthFileJson = Schema.Struct({
   month: Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])$/u)),
   timezone: Schema.String,
   measuregrps: Schema.Array(Schema.Unknown),
 })
-const decodeFile = Schema.decodeUnknownOption(File)
+const decodeFile = Schema.decodeUnknownOption(MonthFileJson)
 
 const isUsers = (group: Group) => group.category === 1 && group.attrib !== 1
 
@@ -123,9 +124,11 @@ const scaled = ({ value, unit }: { readonly value: number; readonly unit: number
 // modified last winning a type both have
 const measuresByInstant = (groups: ReadonlyArray<Group>) => {
   const byDate = new Map<number, Map<number, number>>()
-  for (const group of groups.toSorted((a, b) => (a.modified ?? 0) - (b.modified ?? 0))) {
+  for (const group of Arr.sortWith(groups, (group) => group.modified ?? 0, Order.Number)) {
     const values = byDate.get(group.date) ?? new Map<number, number>()
-    for (const m of group.measures) values.set(m.type, scaled(m))
+    for (const m of group.measures) {
+      values.set(m.type, scaled(m))
+    }
     byDate.set(group.date, values)
   }
   return byDate
@@ -137,10 +140,12 @@ const bodyRow = (
   timezone: string
 ): BodyRow | null => {
   const weight = values.get(1)
-  if (weight === undefined || weight <= 0) return null
+  if (weight === undefined || weight <= 0) {
+    return null
+  }
   const water = values.get(77)
   return {
-    time: new Date(date * 1000).toISOString(),
+    time: DateTime.formatIso(DateTime.makeUnsafe(date * 1000)),
     day: localDay(date, timezone),
     weight_kg: round(weight, 2),
     bmi: null,
@@ -159,12 +164,16 @@ export const withingsBody = (json: unknown) =>
   Option.match(decodeFile(json), {
     onNone: () => null,
     onSome: (file) => {
-      const groups = file.measuregrps
-        .flatMap((raw) => Option.toArray(decodeGroup(raw)))
-        .filter((group) => isUsers(group))
-      const rows = [...measuresByInstant(groups)]
-        .map(([date, values]) => bodyRow(date, values, file.timezone))
-        .filter((row): row is BodyRow => row !== null && row.day.startsWith(file.month))
+      const groups = pipe(
+        file.measuregrps,
+        Arr.flatMap((raw) => Option.toArray(decodeGroup(raw))),
+        Arr.filter((group) => isUsers(group))
+      )
+      const rows = pipe(
+        [...measuresByInstant(groups)],
+        Arr.map(([date, values]) => bodyRow(date, values, file.timezone)),
+        Arr.filter((row): row is BodyRow => row !== null && Str.startsWith(row.day, file.month))
+      )
       const start = `${file.month}-01`
       return { start, end: monthEnd(start), rows }
     },
@@ -195,7 +204,7 @@ export const tokensOf = (body: unknown, nowMs: number): WithingsTokens | null =>
       access_token: answer.access_token,
       refresh_token: answer.refresh_token,
       user_id: String(answer.userid),
-      expires_at: new Date(nowMs + answer.expires_in * 1000).toISOString(),
+      expires_at: DateTime.formatIso(DateTime.makeUnsafe(nowMs + answer.expires_in * 1000)),
     }),
   })
 

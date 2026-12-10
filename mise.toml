@@ -2,9 +2,14 @@ min_version = "2026.7.11"
 
 [tools]
 jq = "1.8.2"
-gh = "2.104.0"
-actionlint = "1.7.12"
+gh = "2.106.1"
+jactionlint = "2.7.1"
+shellcheck = "0.11.0"
 gitleaks = "8.30.1"
+# The aqua registry names no SLSA signer for osv-scanner, so mise skips the
+# provenance check unless we supply it (match the release's generator tag).
+osv-scanner = { version = "2.7.1", slsa_signer_identity = "https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@refs/tags/v2.1.0", slsa_signer_issuer = "https://token.actions.githubusercontent.com" }
+zizmor = "1.33.1"
 
 [env]
 _.path = ["node_modules/.bin"]

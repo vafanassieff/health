@@ -1,12 +1,24 @@
-import { randomUUID } from 'node:crypto'
-
-import { Clock, Context, Effect, Layer, Option, Ref } from 'effect'
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  String as Str,
+  Array as Arr,
+} from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { HttpClient } from 'effect/http'
 
 import { GarminApi } from './api.ts'
-import { type GarminError, LoginRefused, type NotLoggedIn, type RateLimited } from './errors.ts'
-import { type Account, GarminSession } from './session.ts'
-import { expiresAt, login, type PendingMfa, type Tokens, verifyMfa } from './sso.ts'
+import { LoginRefused } from './errors.ts'
+import type { GarminError, NotLoggedIn, RateLimited } from './errors.ts'
+import { GarminSession } from './session.ts'
+import type { Account } from './session.ts'
+import { expiresAt, login, verifyMfa } from './sso.ts'
+import type { PendingMfa, Tokens } from './sso.ts'
 import { GarminSync } from './sync.ts'
 
 // Logging the Garmin account in, for the web app (/garmin) and the CLI: the email and password,
@@ -42,7 +54,7 @@ export class GarminLogin extends Context.Service<
     readonly status: Effect.Effect<SessionStatus>
     readonly logout: Effect.Effect<void, GarminError>
   }
->()('garmin/GarminLogin') {
+>()('health/GarminLogin') {
   static readonly layer = Layer.effect(
     GarminLogin,
     Effect.gen(function* () {
@@ -50,6 +62,7 @@ export class GarminLogin extends Context.Service<
       const session = yield* GarminSession
       const api = yield* GarminApi
       const sync = yield* GarminSync
+      const random = yield* SecureRandom.SecureRandom
       const pending = yield* Ref.make(
         new Map<string, { readonly mfa: PendingMfa; readonly until: number }>()
       )
@@ -79,7 +92,7 @@ export class GarminLogin extends Context.Service<
         readonly email: string
         readonly password: string
       }) {
-        const email = credentials.email.trim()
+        const email = Str.trim(credentials.email)
         if (email === '' || credentials.password === '') {
           return yield* new LoginRefused({ message: 'the email and the password are required' })
         }
@@ -89,11 +102,11 @@ export class GarminLogin extends Context.Service<
         if (step._tag === 'LoggedIn') {
           return { _tag: 'LoggedIn', account: yield* adopt(step.tokens) } satisfies LoginStart
         }
-        const id = randomUUID()
+        const id = yield* random.uuidV4()
         const now = yield* Clock.currentTimeMillis
         yield* Ref.update(pending, (map) => {
           return new Map([
-            ...[...map].filter(([, entry]) => entry.until > now),
+            ...Arr.filter([...map], ([, entry]) => entry.until > now),
             [id, { mfa: step.mfa, until: now + PENDING_FOR_MS }],
           ])
         })
@@ -108,7 +121,7 @@ export class GarminLogin extends Context.Service<
             message: 'this login expired (10 minutes): start again with the email and password',
           })
         }
-        if (!/^\d{4,8}$/u.test(code.trim())) {
+        if (!/^\d{4,8}$/u.test(Str.trim(code))) {
           return yield* new LoginRefused({ message: 'the MFA code is the 6 digits Garmin sent' })
         }
         const tokens = yield* verifyMfa(entry.mfa, code).pipe(
@@ -134,7 +147,10 @@ export class GarminLogin extends Context.Service<
           onSome: (value) => ({
             logged_in: true,
             account: value.account ?? null,
-            expires_at: expiresAt(value.di_token)?.toISOString() ?? null,
+            expires_at: expiresAt(value.di_token).pipe(
+              Option.map(DateTime.formatIso),
+              Option.getOrNull
+            ),
             saved_at: value.saved_at ?? null,
             refreshable: value.di_refresh_token !== null,
           }),
@@ -143,7 +159,7 @@ export class GarminLogin extends Context.Service<
 
       return GarminLogin.of({ start, mfa, status, logout: session.clear })
     })
-  )
+  ).pipe(Layer.provide(SecureRandom.layerWebCrypto))
 }
 
 // A failure as a sentence for the user (the web app and the CLI speak French; Garmin's details stay
@@ -163,15 +179,19 @@ const REFUSALS: Record<string, string> = {
 
 export const explain = (error: LoginFailure) => {
   switch (error._tag) {
-    case 'LoginRefused':
+    case 'LoginRefused': {
       return REFUSALS[error.message] ?? error.message
-    case 'RateLimited':
+    }
+    case 'RateLimited': {
       return `Garmin limite les connexions depuis cette adresse : réessaie dans quelques minutes (une heure au pire). (${error.message})`
-    case 'NotLoggedIn':
+    }
+    case 'NotLoggedIn': {
       return `Garmin a accepté la connexion mais son API refuse la session : réessaie. (${error.message})`
-    case 'GarminError':
+    }
+    case 'GarminError': {
       return /429|rate limit|Cloudflare|captcha/iu.test(error.message)
         ? `Garmin bloque les connexions depuis cette adresse pour l’instant : réessaie plus tard, ou depuis le serveur. (${error.message})`
         : `La connexion à Garmin n’a pas abouti. (${error.message})`
+    }
   }
 }

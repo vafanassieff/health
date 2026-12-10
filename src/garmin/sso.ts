@@ -1,5 +1,18 @@
-import { Duration, Effect, Predicate, Random, Ref, Schema } from 'effect'
-import { type Cookies, HttpClient, HttpClientRequest, type HttpClientResponse } from 'effect/http'
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Random,
+  Ref,
+  Schema,
+  String as Str,
+  Array as Arr,
+  pipe,
+} from 'effect'
+import { HttpClient, HttpClientRequest } from 'effect/http'
+import type { Cookies, HttpClientResponse } from 'effect/http'
 
 import * as Body from '../http-body.ts'
 
@@ -82,29 +95,33 @@ export const TokensJson = Schema.Struct({
 })
 export type Tokens = typeof TokensJson.Type
 
+const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))
+
 // A JWT's claims, unverified (only read for its expiry and client id)
 const claims = (token: string): Record<string, unknown> => {
-  const payload = token.split('.')[1]
-  if (payload === undefined) return {}
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    return Predicate.isObject(parsed) ? parsed : {}
-  } catch {
+  const payload = Str.split(token, '.')[1]
+  if (payload === undefined) {
     return {}
   }
+  return pipe(
+    decodeJson(Buffer.from(payload, 'base64url').toString('utf8')),
+    Option.filter(Predicate.isObject),
+    Option.getOrElse(() => ({}))
+  )
 }
 
-// When the access token expires, null when it does not say
-export const expiresAt = (token: string): Date | null => {
+// When the access token expires, none when it does not say
+export const expiresAt = (token: string): Option.Option<DateTime.Utc> => {
   const exp = claims(token)['exp']
-  return typeof exp === 'number' ? new Date(exp * 1000) : null
+  return typeof exp === 'number' ? DateTime.make(exp * 1000) : Option.none()
 }
 
 // Refreshed 15 minutes before it expires
-export const expiresSoon = (tokens: Tokens, now: Date) => {
-  const expiry = expiresAt(tokens.di_token)
-  return expiry !== null && expiry.getTime() - now.getTime() < 15 * 60 * 1000
-}
+export const expiresSoon = (tokens: Tokens, now: DateTime.Utc) =>
+  Option.exists(
+    expiresAt(tokens.di_token),
+    (expiry) => DateTime.toEpochMillis(expiry) - DateTime.toEpochMillis(now) < 15 * 60 * 1000
+  )
 
 const clientIdOf = (token: string) => {
   const id = claims(token)['client_id']
@@ -118,7 +135,7 @@ export interface PendingMfa {
   readonly cookies: Ref.Ref<ReadonlyArray<Cookies.Cookie>>
 }
 
-export type LoginStep =
+type LoginStep =
   | { readonly _tag: 'LoggedIn'; readonly tokens: Tokens }
   | { readonly _tag: 'NeedsMfa'; readonly mfa: PendingMfa }
 
@@ -256,9 +273,13 @@ const exchangeTicket = Effect.fnUntraced(function* (ticket: string, flow: Flow) 
     if (response.status === 429) {
       return yield* new RateLimited({ message: 'token exchange: Garmin is rate limiting' })
     }
-    if (response.status < 200 || response.status >= 300) continue
+    if (response.status < 200 || response.status >= 300) {
+      continue
+    }
     const tokens = yield* tokensOf(response, clientId, null).pipe(Effect.option)
-    if (tokens._tag === 'Some') return tokens.value
+    if (tokens._tag === 'Some') {
+      return tokens.value
+    }
   }
   return yield* new GarminError({ message: 'token exchange: refused for every DI client id' })
 })
@@ -400,7 +421,7 @@ export const verifyMfa = Effect.fn('Garmin.verifyMfa')(function* (mfa: PendingMf
   for (const flow of [mfa.flow, other]) {
     const answer = yield* post(mfa.cookies, 'MFA', `${SSO}/${flow}/api/mfa/verifyCode`, flow, {
       mfaMethod: mfa.method,
-      mfaVerificationCode: code.trim(),
+      mfaVerificationCode: Str.trim(code),
       rememberMyBrowser: true,
       reconsentList: [],
       mfaSetup: false,
@@ -409,17 +430,26 @@ export const verifyMfa = Effect.fn('Garmin.verifyMfa')(function* (mfa: PendingMf
       failures.push(answer.failure)
       continue
     }
-    if (answer.success.responseStatus?.type === 'SUCCESSFUL' && answer.success.serviceTicketId) {
+    const ticket = answer.success.serviceTicketId
+    if (
+      answer.success.responseStatus?.type === 'SUCCESSFUL' &&
+      typeof ticket === 'string' &&
+      ticket !== ''
+    ) {
       // The ticket is for the service of the flow that logged in
-      return yield* exchangeTicket(answer.success.serviceTicketId, mfa.flow)
+      return yield* exchangeTicket(ticket, mfa.flow)
     }
     return yield* new LoginRefused({ message: 'Garmin refused the MFA code' })
   }
-  if (failures.every((failure) => failure._tag === 'RateLimited')) {
+  if (Arr.every(failures, (failure) => failure._tag === 'RateLimited')) {
     return yield* new RateLimited({ message: 'MFA: Garmin is rate limiting' })
   }
   return yield* new GarminError({
-    message: `MFA: ${failures.map((failure) => failure.message).join('; ')}`,
+    message: `MFA: ${pipe(
+      failures,
+      Arr.map((failure) => failure.message),
+      Arr.join('; ')
+    )}`,
   })
 })
 

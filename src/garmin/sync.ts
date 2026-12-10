@@ -1,39 +1,46 @@
-import { join } from 'node:path'
-
-import { desc, eq } from 'drizzle-orm'
 import {
   Cause,
-  Clock,
   Config,
   Context,
-  Duration,
+  DateTime,
   Effect,
   FileSystem,
   Layer,
+  Number as Num,
   Option,
+  Order,
+  Path,
   Predicate,
   Queue,
   Ref,
   Schema,
   Semaphore,
+  pipe,
+  String as Str,
+  Array as Arr,
 } from 'effect'
+import type { Duration } from 'effect'
+import type { SqlError } from 'effect/sql'
 import yauzl from 'yauzl'
 
 import { addDays, daysBetween, earlierDay, monthEnd, monthOf, months, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 import { describe as describeIngest, Ingest } from '../ingest.ts'
-import { syncRuns } from '../schema.ts'
+import type { SyncRunRow } from '../tables.ts'
 
-import { type ApiFailure, GarminApi } from './api.ts'
+import { GarminApi } from './api.ts'
+import type { ApiFailure } from './api.ts'
 import { GarminError } from './errors.ts'
-import { type Account, GarminSession } from './session.ts'
+import { GarminSession } from './session.ts'
+import type { Account } from './session.ts'
 
 // Garmin Connect → data/ → SQLite. Each run writes the raw files (each atomically: the ingest never
 // reads half of one), then ingests them, and is recorded in sync_runs:
 //
 //   fit/YYYY/<activityId>.fit              the activity's original FIT file, once
 //   connect/activities/YYYY/<id>.json      its summary (+ gear), again while it may still change
+//   connect/strength/YYYY/<id>.json        a strength session's exercise sets, the same way
 //   connect/daily/YYYY/<date>.json         stats, sleep, HRV, readiness, max metrics, predictions
 //   connect/body/YYYY-MM.json              weigh-ins
 //   connect/calendar/YYYY-MM.json          scheduled workouts, and connect/workouts/<id>.json
@@ -70,7 +77,7 @@ export interface SyncOutcome {
   readonly error: string | null
 }
 
-export type SyncRun = typeof syncRuns.$inferSelect
+export type SyncRun = SyncRunRow
 
 // The first .fit file of an "original" download (a zip)
 const MAX_FIT_BYTES = 256 * 1024 * 1024
@@ -86,7 +93,7 @@ export const fitOfZip = (zip: Uint8Array) =>
       archive.on('error', fail)
       archive.on('end', () => resume(Effect.succeed(null)))
       archive.on('entry', (entry: yauzl.Entry) => {
-        if (!entry.fileName.toLowerCase().endsWith('.fit')) {
+        if (!pipe(entry.fileName, Str.toLowerCase, Str.endsWith('.fit'))) {
           archive.readEntry()
           return
         }
@@ -114,13 +121,20 @@ export const fitOfZip = (zip: Uint8Array) =>
     })
   })
 
-const ActivityItem = Schema.Struct({ activityId: Schema.Number, startTimeLocal: Schema.String })
+const ActivityItem = Schema.Struct({
+  activityId: Schema.Finite,
+  startTimeLocal: Schema.String,
+  activityType: Schema.optional(Schema.NullOr(Schema.Struct({ typeKey: Schema.String }))),
+})
 const CalendarItem = Schema.Struct({
   itemType: Schema.optional(Schema.NullOr(Schema.String)),
-  workoutId: Schema.optional(Schema.NullOr(Schema.Number)),
+  workoutId: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 const decodeActivity = Schema.decodeUnknownOption(ActivityItem)
 const decodeCalendarItem = Schema.decodeUnknownOption(CalendarItem)
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+const encodeWarnings = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)))
 
 const record = (value: unknown): Record<string, unknown> => (Predicate.isObject(value) ? value : {})
 
@@ -141,38 +155,42 @@ export class GarminSync extends Context.Service<
     // planned_workouts reads back a change made on Garmin (see workouts.ts)
     readonly refreshCalendar: (
       months: ReadonlyArray<string>
-    ) => Effect.Effect<void, ApiFailure | DatabaseError>
-    readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SyncRun>, DatabaseError>
-    // Every SYNC_EVERY_HOURS (3 by default), or when triggered; while logged out it waits for a
+    ) => Effect.Effect<void, ApiFailure | SqlError.SqlError>
+    readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SyncRun>, SqlError.SqlError>
+    // Every SYNC_EVERY_HOURS (1 by default), or when triggered; while logged out it waits for a
     // new session (checked every minute: a CLI login is another process)
     readonly loop: Effect.Effect<never>
   }
->()('garmin/GarminSync') {
+>()('health/GarminSync') {
   static readonly layer = Layer.effect(
     GarminSync,
     Effect.gen(function* () {
       const api = yield* GarminApi
       const session = yield* GarminSession
       const ingest = yield* Ingest
-      const { use } = yield* Database
+      const { sql, transaction } = yield* Database
       const fs = yield* FileSystem.FileSystem
+      const { join } = yield* Path.Path
       const dataDir = yield* Config.String('DATA_DIR')
-      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(3))
+      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(1))
       const lock = yield* Semaphore.make(1)
       const busy = yield* Ref.make(false)
-      const wake = yield* Queue.sliding<void>(1)
+      const wake = yield* Queue.sliding<'now'>(1)
 
-      const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString())
+      const now = Effect.map(DateTime.now, DateTime.formatIso)
 
       // A file of data/, beside its target then renamed: the ingest never reads half a file
-      const writeData = (path: string, data: unknown) =>
-        writeAtomic(
-          fs,
-          join(dataDir, path),
-          data instanceof Uint8Array ? data : JSON.stringify(data)
-        ).pipe(
-          Effect.mapError((error) => new GarminError({ message: `${path}: ${error.message}` }))
-        )
+      const writeData = Effect.fnUntraced(
+        function* (path: string, data: unknown) {
+          const content = data instanceof Uint8Array ? data : yield* encodeJson(data)
+          yield* writeAtomic(fs, join(dataDir, path), content)
+        },
+        (effect, path) =>
+          Effect.mapError(
+            effect,
+            (error) => new GarminError({ message: `${path}: ${error.message}` })
+          )
+      )
 
       // One month (YYYY-MM) of the calendar into data/, and each workout it schedules, once in
       // `seen` (the months overlap, a routine is scheduled under one id). `fetch` answers null
@@ -183,24 +201,32 @@ export class GarminSync extends Context.Service<
         fetch: (what: string, path: string) => Effect.Effect<unknown, E>,
         write: (path: string, data: unknown) => Effect.Effect<void, GarminError>
       ) {
-        const year = Number(month.slice(0, 4))
+        const year = Number(Str.slice(month, 0, 4))
         // Garmin's months count from 0
-        const index = Number(month.slice(5, 7)) - 1
+        const index = Number(Str.slice(month, 5, 7)) - 1
         const calendar = yield* fetch(
           `calendar ${month}`,
           `/calendar-service/year/${year}/month/${index}`
         )
-        if (calendar === null) return
+        if (calendar === null) {
+          return
+        }
         yield* write(`connect/calendar/${month}.json`, calendar)
         const items = record(calendar)['calendarItems']
-        for (const raw of Array.isArray(items) ? items : []) {
+        for (const raw of Arr.isArray(items) ? items : []) {
           const item = decodeCalendarItem(raw)
-          const id = Option.isSome(item) ? item.value.workoutId : null
-          if (Option.isNone(item) || item.value.itemType !== 'workout' || !id) continue
-          if (seen.has(id)) continue
+          const id = Option.isSome(item) ? (item.value.workoutId ?? 0) : 0
+          if (Option.isNone(item) || item.value.itemType !== 'workout' || id === 0) {
+            continue
+          }
+          if (seen.has(id)) {
+            continue
+          }
           seen.add(id)
           const workout = yield* fetch(`workout ${id}`, `/workout-service/workout/${id}`)
-          if (workout !== null) yield* write(`connect/workouts/${id}.json`, workout)
+          if (workout !== null) {
+            yield* write(`connect/workouts/${id}.json`, workout)
+          }
         }
       })
 
@@ -212,7 +238,7 @@ export class GarminSync extends Context.Service<
         const exists = (path: string) =>
           fs.exists(join(dataDir, path)).pipe(Effect.orElseSucceed(() => false))
         const write = (path: string, data: unknown) =>
-          writeData(path, data).pipe(Effect.andThen(Ref.update(written, (n) => n + 1)))
+          writeData(path, data).pipe(Effect.andThen(Ref.update(written, Num.increment)))
         // The day of the account's oldest activity (the activity list, to its end), else the
         // default span
         const oldestActivityDay = Effect.fnUntraced(function* (today: string) {
@@ -222,14 +248,18 @@ export class GarminSync extends Context.Service<
               start: offset,
               limit: PAGE,
             })
-            const list = Array.isArray(items) ? items : []
+            const list = Arr.isArray(items) ? items : []
             for (const raw of list) {
-              const day = Option.getOrUndefined(decodeActivity(raw))?.startTimeLocal.slice(0, 10)
-              if (day !== undefined && /^\d{4}-\d{2}-\d{2}$/u.test(day)) {
-                oldest = oldest === undefined ? day : earlierDay(oldest, day)
+              const day = Option.map(decodeActivity(raw), (item) =>
+                Str.slice(item.startTimeLocal, 0, 10)
+              )
+              if (Option.isSome(day) && /^\d{4}-\d{2}-\d{2}$/u.test(day.value)) {
+                oldest = oldest === undefined ? day.value : earlierDay(oldest, day.value)
               }
             }
-            if (list.length < PAGE) break
+            if (list.length < PAGE) {
+              break
+            }
           }
           return oldest ?? addDays(today, -DEFAULT_BACK_DAYS)
         })
@@ -265,161 +295,225 @@ export class GarminSync extends Context.Service<
           daysBetween(start, today) > BACKFILL_DAYS ? Effect.sleep(BACKFILL_PAUSE) : Effect.void
         yield* Effect.logInfo(`syncing ${accountName(account)} from ${start}`)
 
-        // Activities, newest first, until one starts before `start`
-        for (let offset = 0; offset < MAX_OFFSET; offset += PAGE) {
-          const page = yield* call(
-            'activities',
-            api.json('/activitylist-service/activities/search/activities', {
-              start: offset,
-              limit: PAGE,
-            })
-          )
-          const items = Array.isArray(page) ? page : []
-          let past = false
-          for (const raw of items) {
-            const item = decodeActivity(raw)
-            if (Option.isNone(item)) continue
-            const { activityId: id, startTimeLocal } = item.value
-            const day = startTimeLocal.slice(0, 10)
-            // The day names the files: a date or nothing
-            if (!/^\d{4}-\d{2}-\d{2}$/u.test(day) || !Number.isSafeInteger(id)) continue
-            if (day < start) {
-              past = true
-              break
-            }
-            const year = day.slice(0, 4)
-            const fit = `fit/${year}/${id}.fit`
-            const summary = `connect/activities/${year}/${id}.json`
-            if (!(yield* exists(fit))) {
-              const zip = yield* call(
-                `FIT of ${id}`,
-                api.bytes(`/download-service/files/activity/${id}`)
+        // One activity: its FIT file once, its summary and a strength session's sets (as Connect
+        // has them: the user corrects them there) again while they may still change
+        const activity = Effect.fnUntraced(function* (
+          raw: unknown,
+          { activityId: id, activityType }: typeof ActivityItem.Type,
+          day: string
+        ) {
+          const year = Str.slice(day, 0, 4)
+          const fit = `fit/${year}/${id}.fit`
+          const summary = `connect/activities/${year}/${id}.json`
+          const fresh = daysBetween(day, today) <= ACTIVITY_FRESH_DAYS
+          if (!(yield* exists(fit))) {
+            const zip = yield* call(
+              `FIT of ${id}`,
+              api.bytes(`/download-service/files/activity/${id}`)
+            )
+            yield* pause
+            if (zip !== null) {
+              const bytes = yield* fitOfZip(zip).pipe(
+                Effect.catchTag('GarminError', (error) => {
+                  warnings.push(`FIT of ${id}: ${error.message}`)
+                  return Effect.succeed(null)
+                })
               )
-              yield* pause
-              if (zip !== null) {
-                const bytes = yield* fitOfZip(zip).pipe(
-                  Effect.catchTag('GarminError', (error) => {
-                    warnings.push(`FIT of ${id}: ${error.message}`)
-                    return Effect.succeed(null)
-                  })
-                )
-                if (bytes === null) {
-                  yield* Effect.logInfo(`activity ${id} has no FIT file`)
-                } else {
-                  yield* write(fit, bytes)
-                }
+              if (bytes === null) {
+                yield* Effect.logInfo(`activity ${id} has no FIT file`)
+              } else {
+                yield* write(fit, bytes)
               }
             }
-            if (!(yield* exists(summary)) || daysBetween(day, today) <= ACTIVITY_FRESH_DAYS) {
-              const gear = yield* call(
-                `gear of ${id}`,
-                api.json('/gear-service/gear/filterGear', { activityId: id })
-              )
-              yield* pause
-              yield* write(summary, { ...record(raw), gear: gear ?? [] })
+          }
+          if (!(yield* exists(summary)) || fresh) {
+            const gear = yield* call(
+              `gear of ${id}`,
+              api.json('/gear-service/gear/filterGear', { activityId: id })
+            )
+            yield* pause
+            yield* write(summary, { ...record(raw), gear: gear ?? [] })
+          }
+          const strength = `connect/strength/${year}/${id}.json`
+          if (
+            activityType?.typeKey === 'strength_training' &&
+            (!(yield* exists(strength)) || fresh)
+          ) {
+            const sets = yield* call(
+              `exercise sets of ${id}`,
+              api.json(`/activity-service/activity/${id}/exerciseSets`)
+            )
+            yield* pause
+            if (sets !== null) {
+              yield* write(strength, sets)
             }
           }
-          if (past || items.length < PAGE) break
-        }
+        })
+
+        // Activities, newest first, until one starts before `start`
+        const activities = Effect.gen(function* () {
+          for (let offset = 0; offset < MAX_OFFSET; offset += PAGE) {
+            const page = yield* call(
+              'activities',
+              api.json('/activitylist-service/activities/search/activities', {
+                start: offset,
+                limit: PAGE,
+              })
+            )
+            const items = Arr.isArray(page) ? page : []
+            let past = false
+            for (const raw of items) {
+              const item = decodeActivity(raw)
+              if (Option.isNone(item)) {
+                continue
+              }
+              const day = Str.slice(item.value.startTimeLocal, 0, 10)
+              // The day names the files: a date or nothing
+              if (
+                !/^\d{4}-\d{2}-\d{2}$/u.test(day) ||
+                !Number.isSafeInteger(item.value.activityId)
+              ) {
+                continue
+              }
+              if (day < start) {
+                past = true
+                break
+              }
+              yield* activity(raw, item.value, day)
+            }
+            if (past || items.length < PAGE) {
+              break
+            }
+          }
+        })
 
         // Days: the race predictions by month, then each day's endpoints
-        const predictions = new Map<string, unknown>()
-        for (const month of months(start, today)) {
-          const rows = yield* call(
-            `race predictions ${month.slice(0, 7)}`,
-            api.json(`/metrics-service/metrics/racepredictions/daily/${name}`, {
-              fromCalendarDate: month,
-              toCalendarDate: earlierDay(monthEnd(month), today),
-            })
-          )
-          for (const row of Array.isArray(rows) ? rows : []) {
-            const date = record(row)['calendarDate']
-            if (typeof date === 'string') predictions.set(date, row)
+        const days = Effect.gen(function* () {
+          const predictions = new Map<string, unknown>()
+          for (const month of months(start, today)) {
+            const rows = yield* call(
+              `race predictions ${Str.slice(month, 0, 7)}`,
+              api.json(`/metrics-service/metrics/racepredictions/daily/${name}`, {
+                fromCalendarDate: month,
+                toCalendarDate: earlierDay(monthEnd(month), today),
+              })
+            )
+            for (const row of Arr.isArray(rows) ? rows : []) {
+              const date = record(row)['calendarDate']
+              if (typeof date === 'string') {
+                predictions.set(date, row)
+              }
+            }
           }
-        }
-        for (let day = start; day <= today; day = addDays(day, 1)) {
-          const path = `connect/daily/${day.slice(0, 4)}/${day}.json`
-          if ((yield* exists(path)) && daysBetween(day, today) >= FRESH_DAYS) continue
-          const failedBefore = warnings.length
-          const fetched = yield* Effect.all(
-            {
-              stats: call(
-                `stats ${day}`,
-                api.json(`/usersummary-service/usersummary/daily/${name}`, { calendarDate: day })
-              ),
-              sleep: call(
-                `sleep ${day}`,
-                api.json(`/wellness-service/wellness/dailySleepData/${name}`, {
-                  date: day,
-                  nonSleepBufferMinutes: 60,
-                })
-              ),
-              hrv: call(`hrv ${day}`, api.json(`/hrv-service/hrv/${day}`)),
-              training_readiness: call(
-                `readiness ${day}`,
-                api.json(`/metrics-service/metrics/trainingreadiness/${day}`)
-              ),
-              training_status: call(
-                `training status ${day}`,
-                api.json(`/metrics-service/metrics/trainingstatus/aggregated/${day}`)
-              ),
-              max_metrics: call(
-                `max metrics ${day}`,
-                api.json(`/metrics-service/metrics/maxmet/daily/${day}/${day}`)
-              ),
-            },
-            { concurrency: 3 }
-          )
-          yield* pause
-          // A call failed: not written, so the next run (or backfill) fetches the day again
-          if (warnings.length > failedBefore) continue
-          yield* write(path, {
-            date: day,
-            fetched_at: yield* now,
-            ...fetched,
-            race_predictions: predictions.get(day) ?? null,
-          })
-        }
+          for (let day = start; day <= today; day = addDays(day, 1)) {
+            const path = `connect/daily/${Str.slice(day, 0, 4)}/${day}.json`
+            if ((yield* exists(path)) && daysBetween(day, today) >= FRESH_DAYS) {
+              continue
+            }
+            const failedBefore = warnings.length
+            const fetched = yield* Effect.all(
+              {
+                stats: call(
+                  `stats ${day}`,
+                  api.json(`/usersummary-service/usersummary/daily/${name}`, { calendarDate: day })
+                ),
+                sleep: call(
+                  `sleep ${day}`,
+                  api.json(`/wellness-service/wellness/dailySleepData/${name}`, {
+                    date: day,
+                    nonSleepBufferMinutes: 60,
+                  })
+                ),
+                hrv: call(`hrv ${day}`, api.json(`/hrv-service/hrv/${day}`)),
+                training_readiness: call(
+                  `readiness ${day}`,
+                  api.json(`/metrics-service/metrics/trainingreadiness/${day}`)
+                ),
+                training_status: call(
+                  `training status ${day}`,
+                  api.json(`/metrics-service/metrics/trainingstatus/aggregated/${day}`)
+                ),
+                max_metrics: call(
+                  `max metrics ${day}`,
+                  api.json(`/metrics-service/metrics/maxmet/daily/${day}/${day}`)
+                ),
+              },
+              { concurrency: 3 }
+            )
+            yield* pause
+            // A call failed: not written, so the next run (or backfill) fetches the day again
+            if (warnings.length > failedBefore) {
+              continue
+            }
+            yield* write(path, {
+              date: day,
+              fetched_at: yield* now,
+              ...fetched,
+              race_predictions: predictions.get(day) ?? null,
+            })
+          }
+        })
 
         // Weigh-ins, by month
-        for (const month of months(start, today)) {
-          const path = `connect/body/${month.slice(0, 7)}.json`
-          if ((yield* exists(path)) && monthEnd(month) < addDays(today, -FRESH_DAYS)) continue
-          const weighIns = yield* call(
-            `body ${month.slice(0, 7)}`,
-            api.json('/weight-service/weight/dateRange', {
-              startDate: month,
-              endDate: earlierDay(monthEnd(month), today),
-            })
-          )
-          if (weighIns !== null) yield* write(path, weighIns)
-        }
+        const weighIns = Effect.gen(function* () {
+          for (const month of months(start, today)) {
+            const path = `connect/body/${Str.slice(month, 0, 7)}.json`
+            if ((yield* exists(path)) && monthEnd(month) < addDays(today, -FRESH_DAYS)) {
+              continue
+            }
+            const body = yield* call(
+              `body ${Str.slice(month, 0, 7)}`,
+              api.json('/weight-service/weight/dateRange', {
+                startDate: month,
+                endDate: earlierDay(monthEnd(month), today),
+              })
+            )
+            if (body !== null) {
+              yield* write(path, body)
+            }
+          }
+        })
 
         // The calendar, last month (what was done) to two months ahead (the plan), and each
         // workout once (the months overlap, a routine is scheduled under one id)
-        const workouts = new Set<number>()
-        const calendarFrom = monthOf(addDays(monthOf(today), -1))
-        for (const month of months(calendarFrom, addDays(monthOf(today), 62))) {
-          yield* calendarMonth(
-            month.slice(0, 7),
-            workouts,
-            (what, path) => call(what, api.json(path)),
-            write
-          )
-        }
+        const calendar = Effect.gen(function* () {
+          const workouts = new Set<number>()
+          const calendarFrom = monthOf(addDays(monthOf(today), -1))
+          for (const month of months(calendarFrom, addDays(monthOf(today), 62))) {
+            yield* calendarMonth(
+              Str.slice(month, 0, 7),
+              workouts,
+              (what, path) => call(what, api.json(path)),
+              write
+            )
+          }
+        })
+
+        yield* activities
+        yield* days
+        yield* weighIns
+        yield* calendar
         return { account, since: start }
       })
 
       // The newest day in data/connect/daily/
       const newestDay = Effect.gen(function* () {
         const root = join(dataDir, 'connect', 'daily')
-        const years = (yield* fs.readDirectory(root)).filter((y) => /^\d{4}$/u.test(y)).toSorted()
-        for (const year of years.toReversed()) {
-          const days = (yield* fs.readDirectory(join(root, year)))
-            .filter((file) => /^\d{4}-\d{2}-\d{2}\.json$/u.test(file))
-            .toSorted()
+        const years = pipe(
+          yield* fs.readDirectory(root),
+          Arr.filter((y) => /^\d{4}$/u.test(y)),
+          Arr.sortBy(Order.flip(Order.String))
+        )
+        for (const year of years) {
+          const days = pipe(
+            yield* fs.readDirectory(join(root, year)),
+            Arr.filter((file) => /^\d{4}-\d{2}-\d{2}\.json$/u.test(file)),
+            Arr.sortBy(Order.String)
+          )
           const last = days.at(-1)
-          if (last !== undefined) return Option.some(last.slice(0, 10))
+          if (last !== undefined) {
+            return Option.some(Str.slice(last, 0, 10))
+          }
         }
         return Option.none<string>()
       }).pipe(Effect.orElseSucceed(() => Option.none<string>()))
@@ -441,17 +535,11 @@ export class GarminSync extends Context.Service<
           }
           yield* Ref.set(busy, true)
           const startedAt = yield* now
-          const [row] = yield* use((db) =>
-            db
-              .insert(syncRuns)
-              .values({
-                started_at: startedAt,
-                account: saved.value.account ? accountName(saved.value.account) : null,
-                since: options?.since ?? null,
-              })
-              .returning({ id: syncRuns.id })
-              .all()
-          )
+          const account = saved.value.account ? accountName(saved.value.account) : null
+          const [row] = yield* transaction(sql<Pick<SyncRun, 'id'>>`
+            INSERT INTO sync_runs (started_at, account, since)
+            VALUES (${startedAt}, ${account}, ${options?.since ?? null})
+            RETURNING id`)
           const warnings: Array<string> = []
           const written = yield* Ref.make(0)
           const result = yield* sync(options?.since, warnings, written).pipe(Effect.result)
@@ -459,12 +547,7 @@ export class GarminSync extends Context.Service<
           const outcome: SyncOutcome = {
             ok: failure === null,
             logged_out: failure?._tag === 'NotLoggedIn',
-            account:
-              result._tag === 'Success'
-                ? accountName(result.success.account)
-                : saved.value.account
-                  ? accountName(saved.value.account)
-                  : null,
+            account: result._tag === 'Success' ? accountName(result.success.account) : account,
             since: result._tag === 'Success' ? result.success.since : (options?.since ?? null),
             files_written: yield* Ref.get(written),
             warnings,
@@ -472,22 +555,15 @@ export class GarminSync extends Context.Service<
           }
           if (row !== undefined) {
             const finishedAt = yield* now
-            yield* use((db) =>
-              db
-                .update(syncRuns)
-                .set({
-                  finished_at: finishedAt,
-                  ok: outcome.ok,
-                  logged_out: outcome.logged_out,
-                  account: outcome.account,
-                  since: outcome.since,
-                  files_written: outcome.files_written,
-                  warnings: warnings.length === 0 ? null : JSON.stringify(warnings.slice(0, 20)),
-                  error: outcome.error,
-                })
-                .where(eq(syncRuns.id, row.id))
-                .run()
-            )
+            const warned =
+              warnings.length === 0 ? null : yield* encodeWarnings(Arr.take(warnings, 20))
+            // The booleans as 0/1: SQLite has none
+            yield* transaction(sql`
+              UPDATE sync_runs SET finished_at = ${finishedAt}, ok = ${outcome.ok ? 1 : 0},
+                logged_out = ${outcome.logged_out ? 1 : 0}, account = ${outcome.account},
+                since = ${outcome.since}, files_written = ${outcome.files_written},
+                warnings = ${warned}, error = ${outcome.error}
+              WHERE id = ${row.id}`)
           }
           if (outcome.ok) {
             yield* Effect.logInfo(
@@ -523,16 +599,42 @@ export class GarminSync extends Context.Service<
       const backfill = Effect.gen(function* () {
         yield* fs.makeDirectory(dataDir, { recursive: true })
         yield* fs.writeFileString(marker, `${yield* now}\n`)
-        yield* Queue.offer(wake, undefined)
+        yield* Queue.offer(wake, 'now')
       }).pipe(
         Effect.mapError((error) => new GarminError({ message: `the backfill: ${error.message}` }))
       )
 
+      // The last runs, newest first, their booleans read back from SQLite's 0/1
       const recent = (limit: number) =>
-        use((db) => db.select().from(syncRuns).orderBy(desc(syncRuns.id)).limit(limit).all())
+        Effect.map(
+          sql<
+            Omit<SyncRun, 'ok' | 'logged_out'> & {
+              readonly ok: number | null
+              readonly logged_out: number
+            }
+          >`
+            SELECT id, started_at, finished_at, ok, logged_out, account, since, files_written,
+              warnings, error
+            FROM sync_runs ORDER BY id DESC LIMIT ${limit}`,
+          (runs) =>
+            Arr.map(runs, (run): SyncRun => ({
+              ...run,
+              ok: run.ok === null ? null : run.ok === 1,
+              logged_out: run.logged_out === 1,
+            }))
+        )
 
       const waitFor = (duration: Duration.Input) =>
-        Effect.raceFirst(Effect.sleep(duration), Queue.take(wake))
+        Queue.take(wake).pipe(Effect.timeoutOrElse({ duration, orElse: () => Effect.void }))
+
+      // A refused session is looked at again in a minute; a backfill a rate limit stopped is
+      // resumed in half an hour
+      const pauseAfter = (outcome: SyncOutcome, pending: boolean): Duration.Input => {
+        if (outcome.logged_out) {
+          return '1 minute'
+        }
+        return pending && !outcome.ok ? '30 minutes' : `${everyHours * 60} minutes`
+      }
 
       const loop = Effect.gen(function* () {
         // The session Garmin refused (its saved_at), not tried again until a new one replaces it
@@ -545,20 +647,16 @@ export class GarminSync extends Context.Service<
           }
           const pending = yield* backfilling
           const outcome = yield* run(pending ? { since: ALL } : undefined)
-          // The whole history fetched: done; else (a rate limit) resumed in half an hour
-          if (pending && outcome.ok) yield* fs.remove(marker).pipe(Effect.ignore)
+          // The whole history fetched: done
+          if (pending && outcome.ok) {
+            yield* fs.remove(marker).pipe(Effect.ignore)
+          }
           // As saved after the run: a refresh during it may have saved it again
           const after = yield* session.load
           refused = outcome.logged_out
             ? Option.getOrUndefined(Option.map(after, (s) => s.saved_at))
             : undefined
-          yield* waitFor(
-            outcome.logged_out
-              ? '1 minute'
-              : pending && !outcome.ok
-                ? '30 minutes'
-                : `${everyHours * 60} minutes`
-          )
+          yield* waitFor(pauseAfter(outcome, pending))
         }
       })
 
@@ -567,7 +665,9 @@ export class GarminSync extends Context.Service<
       ) {
         const seen = new Set<number>()
         for (const month of new Set(wanted)) {
-          if (!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month)) continue
+          if (!/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(month)) {
+            continue
+          }
           yield* calendarMonth(month, seen, (_, path) => api.json(path), writeData)
         }
         yield* ingest.run()
@@ -579,7 +679,7 @@ export class GarminSync extends Context.Service<
         running: Ref.get(busy),
         backfill,
         backfilling,
-        trigger: Queue.offer(wake, undefined).pipe(Effect.asVoid),
+        trigger: Queue.offer(wake, 'now').pipe(Effect.asVoid),
         recent,
         loop,
       })

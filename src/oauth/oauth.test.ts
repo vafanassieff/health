@@ -1,21 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
+import * as NodeServices from '@effect/platform-node/NodeServices'
 import { expect, layer } from '@effect/vitest'
-import { ConfigProvider, Effect, Layer } from 'effect'
+import { ConfigProvider, Effect, FileSystem, Formatter, Layer, Path, Array as Arr } from 'effect'
+import { Digest, SecureRandom } from 'effect/crypto'
+import { Base64Url } from 'effect/encoding'
 import { TestClock } from 'effect/testing'
 
-import {
-  type Authorization,
-  OAuth,
-  type OAuthError,
-  pkceMatches,
-  redirectAllowed,
-  type RegisteredClient,
-  type TokenAnswer,
-} from './oauth.ts'
+import { OAuth, pkceMatches, redirectAllowed } from './oauth.ts'
+import type { Authorization, OAuthError, RegisteredClient, TokenAnswer } from './oauth.ts'
 
 const RESOURCE = 'https://garmin.test/mcp'
 const ISSUER = 'https://garmin.test'
@@ -23,22 +14,23 @@ const REDIRECT = 'http://localhost:4567/callback'
 
 // The OAuth database in a fresh directory, removed with the layer
 const authDir = Layer.unwrap(
-  Effect.acquireRelease(
-    Effect.sync(() => mkdtempSync(join(tmpdir(), 'garmin-oauth-'))),
-    (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
-  ).pipe(
-    Effect.map((directory) =>
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({ PASSWORD_PATH: join(directory, 'session', 'password') })
-      )
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'garmin-oauth-' })
+    return ConfigProvider.layer(
+      ConfigProvider.fromUnknown({ PASSWORD_PATH: path.join(directory, 'session', 'password') })
     )
-  )
+  })
 )
 
-const pkce = () => {
-  const verifier = randomBytes(32).toString('base64url')
-  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
-}
+const pkce = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom
+  const digest = yield* Digest.Digest
+  const verifier = Base64Url.encode(yield* random.randomBytes(32))
+  const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier))
+  return { verifier, challenge: Base64Url.encode(hash) }
+})
 
 const isError = (value: unknown): value is OAuthError =>
   typeof value === 'object' && value !== null && 'error' in value
@@ -50,7 +42,9 @@ let addresses = 0
 const register = (body: unknown = CLAUDE_CODE) =>
   OAuth.use((oauth) => oauth.register(body, `10.0.0.${(addresses += 1)}`)).pipe(
     Effect.map((client) => {
-      if (client === 'throttled' || isError(client)) throw new Error(JSON.stringify(client))
+      if (client === 'throttled' || isError(client)) {
+        throw new Error(Formatter.formatJson(client))
+      }
       return client
     })
   )
@@ -77,7 +71,9 @@ const authorize = (client: RegisteredClient, challenge: string, extra = {}) =>
     )
   ).pipe(
     Effect.map((answer) => {
-      if (typeof answer === 'string') throw new TypeError(answer)
+      if (typeof answer === 'string') {
+        throw new TypeError(answer)
+      }
       const url = new URL(answer.location)
       expect(url.origin + url.pathname).toBe(REDIRECT)
       expect(url.searchParams.get('state')).toBe('xyz')
@@ -102,15 +98,22 @@ const exchange = (client: RegisteredClient, code: string, verifier: string, extr
   )
 
 const tokens = (answer: TokenAnswer | OAuthError) => {
-  if (isError(answer)) throw new Error(answer.error)
+  if (isError(answer)) {
+    throw new Error(answer.error)
+  }
   return answer
 }
 
 const verify = (token: string, resource = RESOURCE) =>
   OAuth.use((oauth) => oauth.verify(token, resource))
 
-layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
-  it.effect('registers public clients with safe redirect URIs only', () =>
+layer(
+  Layer.mergeAll(OAuth.layer, Digest.layerWebCrypto, SecureRandom.layerWebCrypto).pipe(
+    Layer.provide(authDir),
+    Layer.provide(NodeServices.layer)
+  )
+)('OAuth', (test) => {
+  test.effect('registers public clients with safe redirect URIs only', () =>
     Effect.gen(function* () {
       const client = yield* register()
       expect(client).toMatchObject({
@@ -128,10 +131,12 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
         { redirect_uris: ['https://x.test/cb#frag'] },
         { redirect_uris: [REDIRECT], grant_types: ['client_credentials'] },
       ]) {
-        expect(isError(yield* oauth.register(body, 'bad')), JSON.stringify(body)).toBe(true)
+        expect(isError(yield* oauth.register(body, 'bad')), Formatter.formatJson(body)).toBe(true)
       }
       // Ten a minute per address
-      for (let i = 0; i < 3; i += 1) yield* oauth.register(CLAUDE_CODE, 'bad')
+      for (let i = 0; i < 3; i += 1) {
+        yield* oauth.register(CLAUDE_CODE, 'bad')
+      }
       expect(yield* oauth.register(CLAUDE_CODE, 'bad')).toBe('throttled')
       expect(yield* oauth.register(CLAUDE_CODE, 'good')).toMatchObject({
         client_name: 'Claude Code',
@@ -143,11 +148,11 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
     })
   )
 
-  it.effect('refuses to show a request it cannot trust', () =>
+  test.effect('refuses to show a request it cannot trust', () =>
     Effect.gen(function* () {
       const client = yield* register()
       const oauth = yield* OAuth
-      const { challenge } = pkce()
+      const { challenge } = yield* pkce
       const good = {
         response_type: 'code',
         client_id: client.client_id,
@@ -170,7 +175,9 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
       )
       // Denied: the client hears it
       const refused = yield* oauth.answer({ ...good, state: 's' }, RESOURCE, ISSUER, false)
-      if (typeof refused === 'string') throw new TypeError(refused)
+      if (typeof refused === 'string') {
+        throw new TypeError(refused)
+      }
       const denied = new URL(refused.location)
       expect(denied.searchParams.get('error')).toBe('access_denied')
       expect(denied.searchParams.get('state')).toBe('s')
@@ -178,13 +185,13 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
     })
   )
 
-  it.effect('trades a code once, with its PKCE verifier, for tokens of the MCP', () =>
+  test.effect('trades a code once, with its PKCE verifier, for tokens of the MCP', () =>
     Effect.gen(function* () {
       const client = yield* register()
-      const { verifier, challenge } = pkce()
+      const { verifier, challenge } = yield* pkce
       const code = yield* authorize(client, challenge)
       // The wrong verifier spends the code
-      expect(yield* exchange(client, code, pkce().verifier)).toMatchObject({
+      expect(yield* exchange(client, code, (yield* pkce).verifier)).toMatchObject({
         error: 'invalid_grant',
       })
       expect(yield* exchange(client, code, verifier)).toMatchObject({ error: 'invalid_grant' })
@@ -206,15 +213,15 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
       expect(yield* verify('gma_nope')).toBe(false)
       // Used: gone
       expect(yield* exchange(client, good, verifier)).toMatchObject({ error: 'invalid_grant' })
-      expect(pkceMatches('short', challenge)).toBe(false)
+      expect(yield* pkceMatches('short', challenge)).toBe(false)
     })
   )
 
-  it.effect('rotates the refresh token, expires tokens, revokes grants', () =>
+  test.effect('rotates the refresh token, expires tokens, revokes grants', () =>
     Effect.gen(function* () {
       const oauth = yield* OAuth
       const client = yield* register()
-      const { verifier, challenge } = pkce()
+      const { verifier, challenge } = yield* pkce
       const first = tokens(yield* exchange(client, yield* authorize(client, challenge), verifier))
       const refresh = (token: string, clientId = client.client_id) =>
         oauth.token(
@@ -233,7 +240,7 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
       expect(yield* verify(second.access_token)).toBe(false)
       const third = tokens(yield* refresh(second.refresh_token))
       expect(yield* verify(third.access_token)).toBe(true)
-      expect((yield* oauth.grants).map((grant) => grant.client_name)).toContain('Claude Code')
+      expect(Arr.map(yield* oauth.grants, (grant) => grant.client_name)).toContain('Claude Code')
 
       // Revoked by its refresh token: its access token with it
       yield* oauth.revoke(third.refresh_token)
@@ -247,12 +254,12 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
     })
   )
 
-  it.effect('revokes one grant from /access, or all of them on a new password', () =>
+  test.effect('revokes one grant from /access, or all of them on a new password', () =>
     Effect.gen(function* () {
       const oauth = yield* OAuth
       yield* oauth.revokeAll
       const client = yield* register()
-      const { verifier, challenge } = pkce()
+      const { verifier, challenge } = yield* pkce
       const a = tokens(yield* exchange(client, yield* authorize(client, challenge), verifier))
       const b = tokens(yield* exchange(client, yield* authorize(client, challenge), verifier))
       const listed = yield* oauth.grants
@@ -263,15 +270,15 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
       yield* oauth.revokeAll
       expect(yield* verify(a.access_token)).toBe(false)
       expect(yield* verify(b.access_token)).toBe(false)
-      expect(yield* oauth.grants).toEqual([])
+      expect(yield* oauth.grants).toStrictEqual([])
     })
   )
 
-  it.effect('revokes the grant when a spent refresh token comes back, but in a race', () =>
+  test.effect('revokes the grant when a spent refresh token comes back, but in a race', () =>
     Effect.gen(function* () {
       const oauth = yield* OAuth
       const client = yield* register()
-      const { verifier, challenge } = pkce()
+      const { verifier, challenge } = yield* pkce
       const refresh = (token: string) =>
         oauth.token(
           form({ grant_type: 'refresh_token', refresh_token: token, client_id: client.client_id })
@@ -289,11 +296,11 @@ layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
     })
   )
 
-  it.effect('keeps the newest registrations nothing was authorized for, and the young', () =>
+  test.effect('keeps the newest registrations nothing was authorized for, and the young', () =>
     Effect.gen(function* () {
       const oauth = yield* OAuth
       const client = yield* register()
-      const { verifier, challenge } = pkce()
+      const { verifier, challenge } = yield* pkce
       tokens(yield* exchange(client, yield* authorize(client, challenge), verifier))
       const shown = (id: string) =>
         oauth.check(

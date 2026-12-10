@@ -1,16 +1,26 @@
-import { createWriteStream } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
-import { pipeline } from 'node:stream/promises'
-import { promisify } from 'node:util'
 
-import { Config, Console, Effect, Predicate, Schema } from 'effect'
+import * as NodeStream from '@effect/platform-node/NodeStream'
+import {
+  Cause,
+  Config,
+  Console,
+  Effect,
+  FileSystem,
+  Path,
+  Predicate,
+  Schema,
+  Stream,
+  String as Str,
+  Array as Arr,
+  pipe,
+} from 'effect'
 import { Argument, Command } from 'effect/cli'
 import yauzl from 'yauzl'
 
-import { exportActivity, type ActivitySummary } from './connect.ts'
+import { exportActivity } from './connect.ts'
+import type { ActivitySummary } from './connect.ts'
+import { writeAtomic } from './files.ts'
 import { activityStart } from './fit.ts'
 import { describe as describeIngest, Ingest, Storage } from './ingest.ts'
 import { runMain } from './main.ts'
@@ -44,9 +54,9 @@ export interface ExportSummary {
 type Entry = {
   readonly name: string
   // In memory: a JSON or FIT file, refused past MAX_IN_MEMORY (a zip bomb)
-  readonly read: () => Promise<Buffer>
+  readonly read: Effect.Effect<Buffer, ExportError>
   // Streamed to a file, refused past MAX_ON_DISK: the inner zips of uploads
-  readonly saveTo: (path: string) => Promise<void>
+  readonly saveTo: (path: string) => Effect.Effect<void, ExportError>
 }
 
 // The biggest summaries file of an export is a few MB, a FIT file a few
@@ -54,65 +64,93 @@ const MAX_IN_MEMORY = 256 * 1024 * 1024
 // An inner zip of uploads is a few GB at most: past that it would only fill the disk
 const MAX_ON_DISK = 8 * 1024 * 1024 * 1024
 
-const openZip = promisify<string, yauzl.Options, yauzl.ZipFile>(yauzl.open)
+// What the zip library, a stream or the file system refused, by its message
+const failed = (cause: unknown) =>
+  new ExportError({ message: cause instanceof Error ? cause.message : String(cause) })
 
-// The next entry of a zip opened with lazyEntries, null at its end
+// A zip read entry by entry, closed with its scope
+const openZip = (path: string) =>
+  Effect.acquireRelease(
+    Effect.callback<yauzl.ZipFile, ExportError>((resume) => {
+      yauzl.open(path, { lazyEntries: true, autoClose: false }, (error, zip) => {
+        resume(error === null ? Effect.succeed(zip) : Effect.fail(failed(error)))
+      })
+    }),
+    (zip) =>
+      Effect.sync(() => {
+        zip.close()
+      })
+  )
+
+// The next entry of a zip opened with lazyEntries, done at its end
 const nextEntry = (zip: yauzl.ZipFile) =>
-  new Promise<yauzl.Entry | null>((resolve, reject) => {
-    const settle = (entry: yauzl.Entry | null, error?: Error) => {
+  Effect.callback<yauzl.Entry, ExportError | Cause.Done>((resume) => {
+    const forget = () => {
       zip.removeAllListeners('entry').removeAllListeners('end').removeAllListeners('error')
-      if (error === undefined) resolve(entry)
-      else reject(error)
     }
-    zip.once('entry', (entry: yauzl.Entry) => settle(entry))
-    zip.once('end', () => settle(null))
-    zip.once('error', (error: Error) => settle(null, error))
+    const settle = (result: Effect.Effect<yauzl.Entry, ExportError | Cause.Done>) => {
+      forget()
+      resume(result)
+    }
+    zip.once('entry', (entry: yauzl.Entry) => {
+      settle(Effect.succeed(entry))
+    })
+    zip.once('end', () => {
+      settle(Cause.done())
+    })
+    zip.once('error', (error: Error) => {
+      settle(Effect.fail(failed(error)))
+    })
     zip.readEntry()
+    return Effect.sync(forget)
   })
 
+// An entry's content as Node streams it, refused past `limit`: yauzl checks that the entry
+// inflates to the size it declares
+const contentOf = (zip: yauzl.ZipFile, entry: yauzl.Entry, limit: number) =>
+  entry.uncompressedSize > limit
+    ? Effect.fail(
+        new ExportError({
+          message: `${entry.fileName}: ${entry.uncompressedSize} bytes, too big`,
+        })
+      )
+    : Effect.callback<NodeJS.ReadableStream, ExportError>((resume) => {
+        zip.openReadStream(entry, (error, stream) => {
+          resume(error === null ? Effect.succeed(stream) : Effect.fail(failed(error)))
+        })
+      })
+
 // Every file of a zip, one at a time: an export is gigabytes, never read whole
-async function* entries(path: string): AsyncGenerator<Entry> {
-  const zip = await openZip(path, { lazyEntries: true, autoClose: false })
-  const openStream = promisify(zip.openReadStream.bind(zip))
-  try {
-    for (let entry = await nextEntry(zip); entry !== null; entry = await nextEntry(zip)) {
-      if (entry.fileName.endsWith('/')) continue
-      const current = entry
-      yield {
-        name: current.fileName,
-        read: async () => {
-          // yauzl checks that the entry inflates to the size it declares
-          if (current.uncompressedSize > MAX_IN_MEMORY) {
-            throw new Error(`${current.fileName}: ${current.uncompressedSize} bytes, too big`)
-          }
-          return Buffer.concat(await (await openStream(current)).toArray())
-        },
-        saveTo: async (path) => {
-          if (current.uncompressedSize > MAX_ON_DISK) {
-            throw new Error(`${current.fileName}: ${current.uncompressedSize} bytes, too big`)
-          }
-          return pipeline(await openStream(current), createWriteStream(path))
-        },
-      }
-    }
-  } finally {
-    zip.close()
-  }
-}
-
-// Beside the target, then renamed: the app's ingest never reads half a file
-const writeAtomically = async (path: string, data: Uint8Array | string) => {
-  await mkdir(dirname(path), { recursive: true })
-  const partial = join(dirname(path), `.${basename(path)}.partial`)
-  await writeFile(partial, data)
-  await rename(partial, path)
-}
-
-const exists = (path: string) =>
-  stat(path).then(
-    () => true,
-    () => false
+const entries = (path: string) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const zip = yield* openZip(path)
+      return Stream.fromEffectRepeat(nextEntry(zip)).pipe(
+        Stream.filter((entry) => !Str.endsWith(entry.fileName, '/')),
+        Stream.map((entry): Entry => ({
+          name: entry.fileName,
+          read: Effect.flatMap(contentOf(zip, entry, MAX_IN_MEMORY), (readable) =>
+            Effect.map(
+              NodeStream.toArrayBuffer(() => readable, { onError: failed }),
+              (bytes) => Buffer.from(bytes)
+            )
+          ),
+          saveTo: (target) =>
+            Effect.flatMap(contentOf(zip, entry, MAX_ON_DISK), (readable) =>
+              Stream.run(
+                NodeStream.fromReadable({ evaluate: () => readable, onError: failed }),
+                fs.sink(target)
+              )
+            ).pipe(Effect.mapError(failed)),
+        }))
+      )
+    })
   )
+
+const Json = Schema.fromJsonString(Schema.Unknown)
+const decodeJson = Schema.decodeUnknownEffect(Json)
+const encodeJson = Schema.encodeEffect(Json)
 
 const isSummaries = (name: string) =>
   /DI-Connect-Fitness\/[^/]*summarizedActivities[^/]*\.json$/u.test(name)
@@ -124,111 +162,144 @@ const isWellness = (name: string) =>
 
 // Activities by start second, to match FIT files: exact, else the nearest within a minute
 const matcher = (summaries: ReadonlyArray<ActivitySummary>) => {
-  const byStart = new Map(summaries.map((s) => [Math.round(Date.parse(s.start_time) / 1000), s]))
+  const byStart = new Map(
+    Arr.map(summaries, (s) => [Math.round(Date.parse(s.start_time) / 1000), s])
+  )
   return (start: string): ActivitySummary | undefined => {
     const second = Math.round(Date.parse(start) / 1000)
     for (let delta = 0; delta <= 60; delta += 1) {
       const found = byStart.get(second - delta) ?? byStart.get(second + delta)
-      if (found !== undefined) return found
+      if (found !== undefined) {
+        return found
+      }
     }
     return undefined
   }
 }
 
-export const importExport = (zipPath: string, dataDir: string) =>
-  Effect.tryPromise({
-    try: async (): Promise<ExportSummary> => {
-      const exportName = basename(zipPath).replace(/\.zip$/iu, '')
-      let wellnessFiles = 0
+export const importExport = (
+  zipPath: string,
+  dataDir: string
+): Effect.Effect<ExportSummary, ExportError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const exportName = Str.replace(paths.basename(zipPath), /\.zip$/iu, '')
+    let wellnessFiles = 0
 
-      // First the summaries (and the wellness files on the way): the FIT files are matched to them
-      const summaries: Array<ActivitySummary> = []
-      for await (const entry of entries(zipPath)) {
+    // First the summaries (and the wellness files on the way): the FIT files are matched to them
+    const summaries: Array<ActivitySummary> = []
+    yield* Stream.runForEach(
+      entries(zipPath),
+      Effect.fnUntraced(function* (entry) {
         if (isSummaries(entry.name)) {
-          const json: unknown = JSON.parse((await entry.read()).toString('utf8'))
-          const wrappers = Array.isArray(json) ? json : [json]
+          const bytes = yield* entry.read
+          const json = yield* decodeJson(bytes.toString('utf8'))
+          const wrappers = Arr.isArray(json) ? json : [json]
           for (const wrapper of wrappers) {
-            if (!Predicate.hasProperty(wrapper, 'summarizedActivitiesExport')) continue
+            if (!Predicate.hasProperty(wrapper, 'summarizedActivitiesExport')) {
+              continue
+            }
             const items = wrapper.summarizedActivitiesExport
-            if (!Array.isArray(items)) continue
+            if (!Arr.isArray(items)) {
+              continue
+            }
             for (const item of items) {
               const summary = exportActivity(item)
-              if (summary._tag === 'None') continue
+              if (summary._tag === 'None') {
+                continue
+              }
               summaries.push(summary.value)
               const { id, day } = summary.value
-              await writeAtomically(
-                join(
+              yield* writeAtomic(
+                fs,
+                paths.join(
                   dataDir,
                   'connect/activities',
-                  (day ?? '0000').slice(0, 4),
+                  Str.slice(day ?? '0000', 0, 4),
                   `${id}.export.json`
                 ),
-                JSON.stringify(item)
+                yield* encodeJson(item)
               )
             }
           }
         } else if (isWellness(entry.name)) {
-          await writeAtomically(join(dataDir, 'export', exportName, entry.name), await entry.read())
+          yield* writeAtomic(
+            fs,
+            paths.join(dataDir, 'export', exportName, entry.name),
+            yield* entry.read
+          )
           wellnessFiles += 1
         }
-      }
+      })
+    )
 
-      const match = matcher(summaries)
-      const counts = { fitMatched: 0, fitKept: 0, fitUnmatched: 0, fitSkipped: 0 }
-      const scratch = await mkdtemp(join(tmpdir(), 'garmin-export-'))
-      try {
-        for await (const entry of entries(zipPath)) {
-          if (!isUploads(entry.name)) continue
-          // An inner zip of uploads, read from disk like the outer one
-          const inner = join(scratch, basename(entry.name))
-          await entry.saveTo(inner)
-          for await (const upload of entries(inner)) {
-            if (!upload.name.toLowerCase().endsWith('.fit')) {
-              counts.fitSkipped += 1
-              continue
-            }
-            const bytes = await upload.read()
-            const start = activityStart(bytes)
-            if (start === null) {
-              counts.fitSkipped += 1
-              continue
-            }
-            const summary = match(start)
-            if (summary === undefined) {
-              await writeAtomically(join(dataDir, 'fit/unmatched', basename(upload.name)), bytes)
-              counts.fitUnmatched += 1
-              continue
-            }
-            const target = join(
-              dataDir,
-              'fit',
-              (summary.day ?? '0000').slice(0, 4),
-              `${summary.id}.fit`
-            )
-            if (await exists(target)) {
-              counts.fitKept += 1
-              continue
-            }
-            await writeAtomically(target, bytes)
-            counts.fitMatched += 1
-          }
-          await rm(inner, { force: true })
-        }
-      } finally {
-        await rm(scratch, { recursive: true, force: true })
+    const match = matcher(summaries)
+    const counts = { fitMatched: 0, fitKept: 0, fitUnmatched: 0, fitSkipped: 0 }
+    const importUpload = Effect.fnUntraced(function* (upload: Entry) {
+      if (!pipe(upload.name, Str.toLowerCase, Str.endsWith('.fit'))) {
+        counts.fitSkipped += 1
+        return
       }
-      return { summaries: summaries.length, wellnessFiles, ...counts }
-    },
-    catch: (error) =>
-      new ExportError({ message: error instanceof Error ? error.message : String(error) }),
-  })
+      const bytes = yield* upload.read
+      const start = yield* Effect.try({ try: () => activityStart(bytes), catch: failed })
+      if (start === null) {
+        counts.fitSkipped += 1
+        return
+      }
+      const summary = match(start)
+      if (summary === undefined) {
+        yield* writeAtomic(
+          fs,
+          paths.join(dataDir, 'fit/unmatched', paths.basename(upload.name)),
+          bytes
+        )
+        counts.fitUnmatched += 1
+        return
+      }
+      const target = paths.join(
+        dataDir,
+        'fit',
+        Str.slice(summary.day ?? '0000', 0, 4),
+        `${summary.id}.fit`
+      )
+      if (yield* Effect.isSuccess(fs.stat(target))) {
+        counts.fitKept += 1
+        return
+      }
+      yield* writeAtomic(fs, target, bytes)
+      counts.fitMatched += 1
+    })
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'garmin-export-' })
+        yield* Stream.runForEach(
+          entries(zipPath),
+          Effect.fnUntraced(function* (entry) {
+            if (!isUploads(entry.name)) {
+              return
+            }
+            // An inner zip of uploads, read from disk like the outer one
+            const inner = paths.join(scratch, paths.basename(entry.name))
+            yield* entry.saveTo(inner)
+            yield* Stream.runForEach(entries(inner), importUpload)
+            yield* fs.remove(inner, { force: true })
+          })
+        )
+      })
+    )
+    return { summaries: summaries.length, wellnessFiles, ...counts }
+  }).pipe(Effect.mapError(failed))
 
 const describeExport = (summary: ExportSummary) =>
-  [
-    `${summary.summaries} activity summaries`,
-    `FIT files: ${summary.fitMatched} new, ${summary.fitKept} already synced, ${summary.fitUnmatched} unmatched (fit/unmatched/), ${summary.fitSkipped} skipped (not an activity)`,
-    `${summary.wellnessFiles} wellness files`,
-  ].join('\n')
+  Arr.join(
+    [
+      `${summary.summaries} activity summaries`,
+      `FIT files: ${summary.fitMatched} new, ${summary.fitKept} already synced, ${summary.fitUnmatched} unmatched (fit/unmatched/), ${summary.fitSkipped} skipped (not an activity)`,
+      `${summary.wellnessFiles} wellness files`,
+    ],
+    '\n'
+  )
 
 const backfill = Command.make(
   'backfill',
@@ -243,8 +314,12 @@ const backfill = Command.make(
     yield* Console.log(describeExport(summary))
     const ingested = yield* Ingest.use((ingest) => ingest.run())
     yield* Console.log(`Ingested ${describeIngest(ingested)}`)
-    for (const error of ingested.errors) yield* Console.error(error)
-    if (ingested.errors.length > 0) process.exitCode = 1
+    for (const error of ingested.errors) {
+      yield* Console.error(error)
+    }
+    if (ingested.errors.length > 0) {
+      process.exitCode = 1
+    }
   })
 ).pipe(
   Command.withDescription(
@@ -253,5 +328,6 @@ const backfill = Command.make(
 )
 
 if (import.meta.main) {
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the entry point
   backfill.pipe(Command.run({ version: '1.0.0' }), Effect.provide(Storage), runMain)
 }

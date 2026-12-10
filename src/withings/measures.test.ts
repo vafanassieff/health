@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { Array as Arr, Record as Rec } from 'effect'
+import { describe, expect, test } from 'vitest'
 
 import {
   authorizeUrl,
@@ -23,7 +24,7 @@ const group = (
   modified: Date.parse(date) / 1000,
   category: 1,
   deviceid: 'scale',
-  measures: measures.map(([type, value, unit]) => ({ type, value, unit, algo: 0, fm: 3 })),
+  measures: Arr.map(measures, ([type, value, unit]) => ({ type, value, unit, algo: 0, fm: 3 })),
   ...extra,
 })
 
@@ -34,12 +35,12 @@ const file = (month: string, groups: ReadonlyArray<unknown>, timezone = 'Europe/
 })
 
 describe('authorizeUrl', () => {
-  it("asks Withings for the body measures, back to the app's callback", () => {
+  test("asks Withings for the body measures, back to the app's callback", () => {
     const url = new URL(
       authorizeUrl({ clientId: 'client', redirectUri: 'https://app/withings/callback', state: 's' })
     )
     expect(url.origin + url.pathname).toBe('https://account.withings.com/oauth2_user/authorize2')
-    expect(Object.fromEntries(url.searchParams)).toEqual({
+    expect(Rec.fromEntries(url.searchParams)).toStrictEqual({
       response_type: 'code',
       client_id: 'client',
       scope: 'user.metrics',
@@ -50,24 +51,24 @@ describe('authorizeUrl', () => {
 })
 
 describe('syncMonths', () => {
-  it('fetches the whole history when nothing is stored', () => {
+  test('fetches the whole history when nothing is stored', () => {
     const wanted = syncMonths(null, '2026-11-16')
     expect(wanted[0]).toBe('2009-01')
     expect(wanted.at(-1)).toBe('2026-11')
     expect(wanted).toHaveLength(17 * 12 + 11)
   })
 
-  it('fetches last month again, the user may still change it', () => {
-    expect(syncMonths('2026-11', '2026-11-16')).toEqual(['2026-10', '2026-11'])
-    expect(syncMonths('2026-11', '2026-11-30')).toEqual(['2026-10', '2026-11'])
-    expect(syncMonths('2027-01', '2027-01-02')).toEqual(['2026-12', '2027-01'])
+  test('fetches last month again, the user may still change it', () => {
+    expect(syncMonths('2026-11', '2026-11-16')).toStrictEqual(['2026-10', '2026-11'])
+    expect(syncMonths('2026-11', '2026-11-30')).toStrictEqual(['2026-10', '2026-11'])
+    expect(syncMonths('2027-01', '2027-01-02')).toStrictEqual(['2026-12', '2027-01'])
     // After a month shorter than 31 days
-    expect(syncMonths('2026-03', '2026-03-01')).toEqual(['2026-02', '2026-03'])
-    expect(syncMonths('2026-05', '2026-05-01')).toEqual(['2026-04', '2026-05'])
+    expect(syncMonths('2026-03', '2026-03-01')).toStrictEqual(['2026-02', '2026-03'])
+    expect(syncMonths('2026-05', '2026-05-01')).toStrictEqual(['2026-04', '2026-05'])
   })
 
-  it('resumes from the last month stored after a gap', () => {
-    expect(syncMonths('2026-08', '2026-11-16')).toEqual([
+  test('resumes from the last month stored after a gap', () => {
+    expect(syncMonths('2026-08', '2026-11-16')).toStrictEqual([
       '2026-08',
       '2026-09',
       '2026-10',
@@ -77,8 +78,8 @@ describe('syncMonths', () => {
 })
 
 describe('fetchRange', () => {
-  it('starts a day before the first month, to cover its local midnight', () => {
-    expect(fetchRange(['2026-10', '2026-11'], Date.parse('2026-11-16T10:00:00Z'))).toEqual({
+  test('starts a day before the first month, to cover its local midnight', () => {
+    expect(fetchRange(['2026-10', '2026-11'], Date.parse('2026-11-16T10:00:00Z'))).toStrictEqual({
       startdate: Date.parse('2026-09-30T00:00:00Z') / 1000,
       enddate: Date.parse('2026-11-16T10:00:00Z') / 1000,
     })
@@ -86,7 +87,7 @@ describe('fetchRange', () => {
 })
 
 describe('monthFiles', () => {
-  it('files each group under the month of its local day, every month wanted', () => {
+  test('files each group under the month of its local day, every month wanted', () => {
     // 23:30 UTC on Oct 31 is Nov 1 in Paris
     const late = group('2026-10-31T23:30:00Z', [[1, 70_100, -3]])
     const october = group('2026-10-15T07:00:00Z', [[1, 70_500, -3]])
@@ -96,7 +97,7 @@ describe('monthFiles', () => {
       '2026-11',
       '2026-12',
     ])
-    expect(files).toEqual([
+    expect(files).toStrictEqual([
       file('2026-10', [october]),
       file('2026-11', [late]),
       file('2026-12', []),
@@ -105,7 +106,7 @@ describe('monthFiles', () => {
 })
 
 describe('withingsBody', () => {
-  it('reads a weigh-in: value × 10^unit, hydration as a percentage, rounded', () => {
+  test('reads a weigh-in: value × 10^unit, hydration as a percentage, rounded', () => {
     const json = file('2026-11', [
       group('2026-11-16T06:12:00Z', [
         [1, 70_355, -3],
@@ -116,7 +117,7 @@ describe('withingsBody', () => {
         [170, 6, 0],
       ]),
     ])
-    expect(withingsBody(json)).toEqual({
+    expect(withingsBody(json)).toStrictEqual({
       start: '2026-11-01',
       end: '2026-11-30',
       rows: [
@@ -136,7 +137,7 @@ describe('withingsBody', () => {
     })
   })
 
-  it("keeps only the user's real weigh-ins of the month", () => {
+  test("keeps only the user's real weigh-ins of the month", () => {
     const json = file('2026-11', [
       group('2026-11-01T07:00:00Z', [[1, 70, 0]]),
       // a goal, someone else on the scale, no weight, last month's day in Paris
@@ -146,10 +147,10 @@ describe('withingsBody', () => {
       group('2026-10-31T22:30:00Z', [[1, 71, 0]]),
       { not: 'a group' },
     ])
-    expect(withingsBody(json)?.rows.map((row) => row.weight_kg)).toEqual([70])
+    expect(Arr.map(withingsBody(json)?.rows ?? [], (row) => row.weight_kg)).toStrictEqual([70])
   })
 
-  it('merges the groups of one instant, the last modified winning', () => {
+  test('merges the groups of one instant, the last modified winning', () => {
     const at = '2026-11-16T06:12:00Z'
     const modified = Date.parse(at) / 1000
     const json = file('2026-11', [
@@ -166,12 +167,12 @@ describe('withingsBody', () => {
     expect(withingsBody(json)?.rows).toMatchObject([{ weight_kg: 70.2, body_fat_pct: 19 }])
   })
 
-  it('takes the day in Paris when the time zone is not one', () => {
+  test('takes the day in Paris when the time zone is not one', () => {
     const json = file('2026-11', [group('2026-10-31T23:30:00Z', [[1, 70, 0]])], 'Not/AZone')
     expect(withingsBody(json)?.rows).toMatchObject([{ day: '2026-11-01' }])
   })
 
-  it('refuses a file that is not a month', () => {
+  test('refuses a file that is not a month', () => {
     expect(withingsBody({ month: '2026-13', timezone: 'UTC', measuregrps: [] })).toBeNull()
     expect(withingsBody([])).toBeNull()
   })
@@ -180,7 +181,7 @@ describe('withingsBody', () => {
 describe('tokens', () => {
   const now = Date.parse('2026-11-16T10:00:00Z')
 
-  it('reads requesttoken, a numeric userid as a string', () => {
+  test('reads requesttoken, a numeric userid as a string', () => {
     const tokens = tokensOf(
       {
         userid: 1234,
@@ -191,7 +192,7 @@ describe('tokens', () => {
       },
       now
     )
-    expect(tokens).toEqual({
+    expect(tokens).toStrictEqual({
       access_token: 'a',
       refresh_token: 'r',
       user_id: '1234',
@@ -200,7 +201,7 @@ describe('tokens', () => {
     expect(tokensOf({ access_token: 'a' }, now)).toBeNull()
   })
 
-  it('refreshes 15 minutes before the expiry', () => {
+  test('refreshes 15 minutes before the expiry', () => {
     const tokens = {
       access_token: 'a',
       refresh_token: 'r',

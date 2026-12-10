@@ -1,11 +1,11 @@
-import { expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { expect, it as test } from '@effect/vitest'
+import { Effect, Array as Arr } from 'effect'
 
 import { fitRun } from '../test/fixtures.ts'
 
 import { activityStart, parseFit } from './fit.ts'
 
-it.effect('reads an activity: summary, zones, laps, a sample a second', () =>
+test.effect('reads an activity: summary, zones, laps, a sample a second', () =>
   Effect.gen(function* () {
     const fit = yield* parseFit(fitRun({ seconds: 1200, lapSeconds: 500 }))
     expect(fit).toMatchObject({
@@ -28,7 +28,7 @@ it.effect('reads an activity: summary, zones, laps, a sample a second', () =>
       device: 'fr230',
       start_lat: 48.8556,
     })
-    expect(fit.laps.map((lap) => lap.moving_s)).toEqual([500, 500, 200])
+    expect(Arr.map(fit.laps, (lap) => lap.moving_s)).toStrictEqual([500, 500, 200])
     expect(fit.samples).toHaveLength(1201)
     expect(fit.samples[600]).toMatchObject({
       t: 600,
@@ -41,7 +41,7 @@ it.effect('reads an activity: summary, zones, laps, a sample a second', () =>
   })
 )
 
-it.effect('refuses what is not an activity, says what it is', () =>
+test.effect('refuses what is not an activity, says what it is', () =>
   Effect.gen(function* () {
     const settings = fitRun({ type: 'settings' })
     expect(activityStart(settings)).toBeNull()

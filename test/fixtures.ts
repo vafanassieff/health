@@ -1,11 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { Encoder, Profile } from '@garmin/fitsdk'
-import { sql, type SQL } from 'drizzle-orm'
-import { ConfigProvider, Effect, Layer } from 'effect'
+import {
+  ConfigProvider,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Array as Arr,
+} from 'effect'
 import { HttpClient } from 'effect/http'
 
 import { Database } from '../src/db.ts'
@@ -15,26 +19,24 @@ import type { Platform } from '../src/main.ts'
 
 // A fresh data/ and SQLite file, removed with the layer; the directory is in DATA_DIR
 const testConfig = Layer.unwrap(
-  Effect.acquireRelease(
-    Effect.sync(() => mkdtempSync(join(tmpdir(), 'garmin-'))),
-    (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
-  ).pipe(
-    Effect.map((directory) =>
-      ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          DATA_DIR: join(directory, 'data'),
-          DATABASE_PATH: join(directory, 'garmin.db'),
-          GARMIN_SESSION_PATH: join(directory, 'session', 'garmin.json'),
-          WITHINGS_SESSION_PATH: join(directory, 'session', 'withings.json'),
-          WITHINGS_CLIENT_ID: 'client',
-          WITHINGS_CLIENT_SECRET: 'secret',
-          PASSWORD_PATH: join(directory, 'session', 'password'),
-          AUTH_DATABASE_PATH: join(directory, 'session', 'auth.db'),
-        })
-      )
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* Effect.orDie(fs.makeTempDirectoryScoped({ prefix: 'garmin-' }))
+    return ConfigProvider.layer(
+      ConfigProvider.fromUnknown({
+        DATA_DIR: path.join(directory, 'data'),
+        DATABASE_PATH: path.join(directory, 'garmin.db'),
+        GARMIN_SESSION_PATH: path.join(directory, 'session', 'garmin.json'),
+        WITHINGS_SESSION_PATH: path.join(directory, 'session', 'withings.json'),
+        WITHINGS_CLIENT_ID: 'client',
+        WITHINGS_CLIENT_SECRET: 'secret',
+        PASSWORD_PATH: path.join(directory, 'session', 'password'),
+        AUTH_DATABASE_PATH: path.join(directory, 'session', 'auth.db'),
+      })
     )
-  )
-)
+  })
+).pipe(Layer.provide(NodeServices.layer))
 
 // No HTTP unless a test fakes it (test/garmin.ts's fakeGarmin)
 const noHttp = Layer.succeed(
@@ -48,62 +50,97 @@ export const testLayer = <ROut, E>(
   http: Layer.Layer<HttpClient.HttpClient> = noHttp
 ) => part.pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, http)), Layer.provide(testConfig))
 
-export const dataDir = Effect.map(Database, ({ path }) => join(dirname(path), 'data'))
+export const dataDir = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const database = yield* Database
+  return path.join(path.dirname(database.path), 'data')
+})
 
-export const put = (path: string, content: Uint8Array | string | object) =>
-  Effect.map(dataDir, (root) => {
-    const target = join(root, path)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(
-      target,
-      typeof content === 'string' || content instanceof Uint8Array
-        ? content
-        : JSON.stringify(content)
-    )
-  })
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
-export const rows = <A extends object = Record<string, unknown>>(query: SQL) =>
-  Effect.flatMap(Database, ({ use }) => use((db) => db.all<A>(query)))
-export { sql }
+export const put = Effect.fnUntraced(function* (
+  path: string,
+  content: Uint8Array | string | object
+) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const target = paths.join(yield* dataDir, path)
+  yield* fs.makeDirectory(paths.dirname(target), { recursive: true })
+  if (content instanceof Uint8Array) {
+    return yield* fs.writeFile(target, content)
+  }
+  yield* fs.writeFileString(
+    target,
+    typeof content === 'string' ? content : yield* encodeJson(content)
+  )
+}, Effect.orDie)
+
+// A statement and its parameters, as a test writes it: rows(sql`SELECT … WHERE id = ${id}`)
+export interface Query {
+  readonly text: string
+  readonly params: ReadonlyArray<unknown>
+}
+export const sql = (strings: TemplateStringsArray, ...params: ReadonlyArray<unknown>): Query => ({
+  text: Arr.join(strings, '?'),
+  params,
+})
+export const rows = <A extends object = Record<string, unknown>>(query: Query) =>
+  Effect.flatMap(Database, (database) => database.sql.unsafe<A>(query.text, query.params))
 
 // A message's number in the FIT profile
 const mesgNum = (name: string) => {
   const value = Profile.MesgNum[name]
-  if (value === undefined) throw new Error(`No FIT message ${name}`)
+  if (value === undefined) {
+    throw new Error(`No FIT message ${name}`)
+  }
   return value
 }
 
 // The FIT epoch in Unix seconds
 const fitEpoch = 631_065_600
 
+export interface FitSet {
+  readonly category: string
+  readonly subtype: number
+  readonly reps?: number
+  readonly weight?: number
+  readonly duration: number
+}
+
 // A run: one record a second at `speed` m/s, HR climbing from 130, laps of `lapSeconds`
 export const fitRun = ({
-  start = new Date('2026-10-31T06:12:40Z'),
+  start = '2026-10-31T06:12:40Z',
   seconds = 1200,
   speed = 3,
   sport = 'running',
   lapSeconds = 600,
   utcOffset = 3600,
   type = 'activity',
+  sets = [],
 }: {
-  readonly start?: Date
+  readonly start?: Date | DateTime.DateTime | string
   readonly seconds?: number
   readonly speed?: number
   readonly sport?: string
   readonly lapSeconds?: number
   readonly utcOffset?: number
   readonly type?: string
+  // A strength session's sets, as the watch writes them: its FIT category ('lunge') and the
+  // exercise's number in it, a rest between each
+  readonly sets?: ReadonlyArray<FitSet>
 } = {}) => {
   const encoder = new Encoder()
   // The profile's fields by name, strings for its enums (the decoder's own options)
   const write = (name: string, fields: object) => encoder.onMesg(mesgNum(name), fields)
-  const at = (s: number) => new Date(start.getTime() + s * 1000)
+  const startMillis = DateTime.toEpochMillis(DateTime.makeUnsafe(start))
+  // The encoder takes its timestamps as Dates
+  const at = (s: number) => DateTime.toDateUtc(DateTime.makeUnsafe(startMillis + s * 1000))
   write('FILE_ID', {
     type,
     manufacturer: 'garmin',
     product: 2157,
     garminProduct: 'fr230',
-    timeCreated: start,
+    timeCreated: at(0),
     serialNumber: 1,
   })
   write('WORKOUT', { wktName: 'Easy 20', sport })
@@ -139,9 +176,32 @@ export const fitRun = ({
       messageIndex: lap,
     })
   }
+  let clock = 60
+  for (const [index, set] of sets.entries()) {
+    write('SET', {
+      timestamp: at(clock + set.duration),
+      startTime: at(clock),
+      duration: set.duration,
+      repetitions: set.reps,
+      weight: set.weight,
+      setType: 'active',
+      category: [set.category],
+      categorySubtype: [set.subtype],
+      messageIndex: index * 2,
+    })
+    clock += set.duration
+    write('SET', {
+      timestamp: at(clock + 90),
+      startTime: at(clock),
+      duration: 90,
+      setType: 'rest',
+      messageIndex: index * 2 + 1,
+    })
+    clock += 90
+  }
   write('SESSION', {
     timestamp: at(seconds),
-    startTime: start,
+    startTime: at(0),
     sport,
     subSport: 'generic',
     totalElapsedTime: seconds,
@@ -201,12 +261,65 @@ export const apiSummary = (id: number, overrides: Record<string, unknown> = {}) 
   ...overrides,
 })
 
+// Garmin Connect's /activity-service/activity/{id}/exerciseSets, in the shape the community
+// clients document (python-garminconnect's get_activity_exercise_sets): never checked against a
+// live account here. The weight in grams, Connect's guesses with their probability.
+export const exerciseSetsAnswer = (activityId: number) => ({
+  activityId,
+  exerciseSets: [
+    {
+      exercises: [
+        { probability: 12.5, category: 'SQUAT', name: 'DUMBBELL_SPLIT_SQUAT' },
+        { probability: 87.5, category: 'LUNGE', name: 'DUMBBELL_BULGARIAN_SPLIT_SQUAT' },
+      ],
+      duration: 48.215,
+      repetitionCount: 10,
+      weight: 12_000,
+      setType: 'ACTIVE',
+      startTime: '2026-11-30T18:02:13.0',
+      wktStepIndex: 0,
+      messageIndex: 0,
+    },
+    {
+      exercises: [],
+      duration: 120,
+      repetitionCount: null,
+      weight: null,
+      setType: 'REST',
+      startTime: '2026-11-30T18:03:01.0',
+      wktStepIndex: 1,
+      messageIndex: 1,
+    },
+    {
+      exercises: [{ probability: 100, category: 'PLANK', name: 'SIDE_PLANK_WITH_FEET_ON_BENCH' }],
+      duration: 20.4,
+      repetitionCount: 0,
+      weight: -1,
+      setType: 'ACTIVE',
+      startTime: '2026-11-30T18:05:01.0',
+      wktStepIndex: 2,
+      messageIndex: 2,
+    },
+    {
+      exercises: [{ probability: 100, category: 'UNKNOWN', name: null }],
+      duration: 30,
+      repetitionCount: 8,
+      weight: 0,
+      setType: 'ACTIVE',
+      startTime: '2026-11-30T18:06:01.0',
+      wktStepIndex: 3,
+      messageIndex: 3,
+    },
+  ],
+})
+
 // The sync's daily file, trimmed to what the app reads
 export const dailyFile = (day: string) => ({
   date: day,
   stats: {
     calendarDate: day,
     totalSteps: 8420,
+    totalKilocalories: 2160,
     restingHeartRate: 58,
     averageStressLevel: 27,
     bodyBatteryAtWakeTime: 71,
@@ -254,7 +367,8 @@ export const dailyFile = (day: string) => ({
       score: 88,
       level: 'HIGH',
       feedbackShort: 'READY_FOR_ACTION',
-      recoveryTime: 6,
+      // Minutes
+      recoveryTime: 360,
       acuteLoad: 61,
       inputContext: 'AFTER_WAKEUP_RESET',
       hrvFactorPercent: 100,
@@ -270,3 +384,51 @@ export const dailyFile = (day: string) => ({
     timeMarathon: 13_720,
   },
 })
+
+// A few entries of data/anatomy/structures.json, as the asset writes them (with its `source`)
+const vastus = (side: 'left' | 'right') => ({
+  latin: 'Musculus vastus lateralis',
+  english: 'Vastus lateralis (quadriceps)',
+  french: 'vaste latéral (quadriceps)',
+  french_alt: 'vaste externe',
+  kind: 'muscle' as const,
+  side,
+  region: 'thigh',
+  source: `Vastus lateralis muscle.${side[0]}`,
+})
+const vastusTendon = (side: 'left' | 'right') => ({
+  latin: 'Tendo musculi vasti lateralis (proximalis)',
+  english: 'Vastus lateralis proximal tendon',
+  french: 'tendon proximal du vaste latéral',
+  french_alt: null,
+  kind: 'tendon' as const,
+  side,
+  region: 'hip',
+  source: `Vastus lateralis muscle.${side[0]} (proximal tendon)`,
+})
+export const anatomyCatalog = {
+  linea_alba: {
+    latin: 'Linea alba',
+    english: 'Linea alba',
+    french: 'ligne blanche',
+    french_alt: null,
+    kind: 'fascia',
+    side: 'midline',
+    region: 'core',
+    source: 'Linea alba',
+  },
+  patellar_ligament_r: {
+    latin: 'Ligamentum patellae',
+    english: 'Patellar tendon (patellar ligament)',
+    french: 'tendon rotulien',
+    french_alt: 'ligament patellaire',
+    kind: 'tendon',
+    side: 'right',
+    region: 'knee',
+    source: 'Patellar ligament.r',
+  },
+  vastus_lateralis_l: vastus('left'),
+  vastus_lateralis_proximal_tendon_l: vastusTendon('left'),
+  vastus_lateralis_proximal_tendon_r: vastusTendon('right'),
+  vastus_lateralis_r: vastus('right'),
+} as const

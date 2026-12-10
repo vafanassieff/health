@@ -1,54 +1,40 @@
-import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-
 // The OAuth server's state (see oauth.ts), in its own SQLite file beside the password
 // (AUTH_DATABASE_PATH): never in the app's database, which the MCP's SQL reads and which is
-// rebuilt from data/. `pnpm db:generate:auth <name>` writes its next migration into drizzle-auth/.
-// Tokens are kept as their SHA-256 only. Timestamps are ISO 8601 UTC text.
+// rebuilt from data/. Its tables are created by src/migrations/auth/; these are their rows, as
+// SQLite stores them. Tokens are kept as their SHA-256 only. Timestamps are ISO 8601 UTC text.
 
 // The applications that registered themselves (RFC 7591): public clients, PKCE, no secret
-export const clients = sqliteTable('clients', {
-  id: text().primaryKey(),
-  name: text().notNull(),
-  // Where the authorization may send the code back: exact matches only
-  redirect_uris: text({ mode: 'json' }).$type<ReadonlyArray<string>>().notNull(),
-  created_at: text().notNull(),
-})
+export interface ClientRow {
+  readonly id: string
+  readonly name: string
+  // Where the authorization may send the code back, a JSON array of strings: exact matches only
+  readonly redirect_uris: string
+  readonly created_at: string
+}
 
 // One authorization given on /authorize: its refresh token (rotated at each use: the previous one
 // presented again means it leaked, and revokes the grant), until revoked (on /access, or by a new
 // password)
-export const grants = sqliteTable(
-  'grants',
-  {
-    id: text().primaryKey(),
-    client_id: text()
-      .notNull()
-      .references(() => clients.id, { onDelete: 'cascade' }),
-    scope: text().notNull(),
-    // The MCP's URL the tokens are for (RFC 8707)
-    resource: text().notNull(),
-    created_at: text().notNull(),
-    used_at: text().notNull(),
-    refresh_hash: text().notNull().unique(),
-    refresh_expires_at: text().notNull(),
-    refreshed_at: text().notNull(),
-    previous_refresh_hash: text(),
-  },
-  (table) => [
-    index('grants_client').on(table.client_id),
-    index('grants_previous_refresh').on(table.previous_refresh_hash),
-  ]
-)
+export interface GrantRow {
+  readonly id: string
+  // Its client: the grant goes with it
+  readonly client_id: string
+  readonly scope: string
+  // The MCP's URL the tokens are for (RFC 8707)
+  readonly resource: string
+  readonly created_at: string
+  readonly used_at: string
+  // One grant a refresh token
+  readonly refresh_hash: string
+  readonly refresh_expires_at: string
+  readonly refreshed_at: string
+  readonly previous_refresh_hash: string | null
+}
 
 // The short-lived bearer tokens of a grant
-export const accessTokens = sqliteTable(
-  'access_tokens',
-  {
-    hash: text().primaryKey(),
-    grant_id: text()
-      .notNull()
-      .references(() => grants.id, { onDelete: 'cascade' }),
-    expires_at: text().notNull(),
-  },
-  (table) => [index('access_tokens_grant').on(table.grant_id)]
-)
+export interface AccessTokenRow {
+  readonly hash: string
+  // Its grant: the token goes with it
+  readonly grant_id: string
+  readonly expires_at: string
+}

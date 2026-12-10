@@ -1,21 +1,20 @@
-import { existsSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { expect, layer } from '@effect/vitest'
-import { Effect, Option } from 'effect'
+import { DateTime, Effect, FileSystem, Option, Path, String as Str, Array as Arr } from 'effect'
 import yazl from 'yazl'
 
 import {
   apiSummary,
   dailyFile,
   dataDir,
+  exerciseSetsAnswer,
   fitRun,
   rows,
   sql,
   testLayer,
 } from '../../test/fixtures.ts'
-import { fakeGarmin, inHours, json, jwt, type FakeRequest } from '../../test/garmin.ts'
+import { fakeGarmin, inHours, json, jwt } from '../../test/garmin.ts'
+import type { FakeRequest } from '../../test/garmin.ts'
 import { Garmin } from '../app.ts'
 import { addDays, monthEnd, months, parisToday } from '../days.ts'
 
@@ -23,24 +22,24 @@ import { GarminSession } from './session.ts'
 import { ALL, fitOfZip, GarminSync } from './sync.ts'
 
 const zipOf = (name: string, bytes: Uint8Array) =>
-  new Promise<Uint8Array>((resolve, reject) => {
+  Effect.callback<Uint8Array>((resume) => {
     const zip = new yazl.ZipFile()
     zip.addBuffer(Buffer.from(bytes), name)
     zip.end()
     const parts: Array<Buffer> = []
     zip.outputStream.on('data', (part: Buffer) => parts.push(part))
-    zip.outputStream.on('end', () => resolve(new Uint8Array(Buffer.concat(parts))))
-    zip.outputStream.on('error', reject)
+    zip.outputStream.on('end', () => resume(Effect.succeed(new Uint8Array(Buffer.concat(parts)))))
+    zip.outputStream.on('error', (error) => resume(Effect.die(error)))
   })
 
 const first = jwt({ exp: inHours(20), client_id: 'client' })
 const second = jwt({ exp: inHours(24), client_id: 'client' })
 
-// Garmin Connect for one day `today`: one run, its FIT file, the day's wellness, a workout planned.
-// The first API call is refused once (401): the token is refreshed, then the call made again.
-const connect = (today: string, fit: Uint8Array, refuse: 'once' | 'always') => {
+// Garmin Connect for one day `today`: one run, its FIT file (zipped), the day's wellness, a workout
+// planned. The first API call is refused once (401): the token is refreshed, then the call made again.
+const connect = (today: string, zip: Uint8Array, refuse: 'once' | 'always') => {
   let refused = false
-  return async ({ url, headers, body }: FakeRequest): Promise<Response> => {
+  return ({ url, headers, body }: FakeRequest): Response => {
     const path = url.pathname
     if (url.host === 'diauth.garmin.com') {
       expect(new URLSearchParams(body).get('refresh_token')).toBe('refresh-1')
@@ -67,27 +66,52 @@ const connect = (today: string, fit: Uint8Array, refuse: 'once' | 'always') => {
                 startTimeGMT: `${today} 06:12:40`,
                 gear: undefined,
               }),
+              // A strength session: its exercise sets too (no FIT file here)
+              apiSummary(43, {
+                activityName: 'Renfo A',
+                activityType: { typeId: 13, typeKey: 'strength_training' },
+                startTimeLocal: `${today} 06:00:00`,
+                startTimeGMT: `${today} 05:00:00`,
+                distance: null,
+                gear: undefined,
+              }),
             ]
           : []
       )
     }
     if (path === '/download-service/files/activity/42') {
-      return new Response(Buffer.from(await zipOf('42_ACTIVITY.fit', fit)))
+      return new Response(Buffer.from(zip))
     }
-    if (path === '/gear-service/gear/filterGear') return json([{ displayName: 'Road Shoes' }])
-    if (path === '/usersummary-service/usersummary/daily/runner-1') return json(day.stats)
-    if (path === '/wellness-service/wellness/dailySleepData/runner-1') return json(day.sleep)
-    if (path === `/hrv-service/hrv/${today}`) return json(day.hrv)
+    if (path === '/download-service/files/activity/43') {
+      return new Response(null, { status: 404 })
+    }
+    if (path === '/activity-service/activity/43/exerciseSets') {
+      return json(exerciseSetsAnswer(43))
+    }
+    if (path === '/gear-service/gear/filterGear') {
+      return json([{ displayName: 'Road Shoes' }])
+    }
+    if (path === '/usersummary-service/usersummary/daily/runner-1') {
+      return json(day.stats)
+    }
+    if (path === '/wellness-service/wellness/dailySleepData/runner-1') {
+      return json(day.sleep)
+    }
+    if (path === `/hrv-service/hrv/${today}`) {
+      return json(day.hrv)
+    }
     if (path === `/metrics-service/metrics/trainingreadiness/${today}`) {
       return json(day.training_readiness)
     }
     if (
-      path.startsWith('/hrv-service/') ||
-      path.startsWith('/metrics-service/metrics/trainingreadiness/')
+      Str.startsWith(path, '/hrv-service/') ||
+      Str.startsWith(path, '/metrics-service/metrics/trainingreadiness/')
     ) {
       return new Response(null, { status: 204 })
     }
-    if (path.startsWith('/metrics-service/')) return json([])
+    if (Str.startsWith(path, '/metrics-service/')) {
+      return json([])
+    }
     if (path === '/weight-service/weight/dateRange') {
       return json({
         startDate: url.searchParams.get('startDate'),
@@ -95,7 +119,7 @@ const connect = (today: string, fit: Uint8Array, refuse: 'once' | 'always') => {
         dateWeightList: [],
       })
     }
-    if (path.startsWith('/calendar-service/')) {
+    if (Str.startsWith(path, '/calendar-service/')) {
       return json({
         calendarItems: [
           { id: 1, itemType: 'workout', workoutId: 7, date: addDays(today, 1), title: 'Steady 30' },
@@ -103,16 +127,20 @@ const connect = (today: string, fit: Uint8Array, refuse: 'once' | 'always') => {
         ],
       })
     }
-    if (path === '/workout-service/workout/7')
+    if (path === '/workout-service/workout/7') {
       return json({ workoutName: 'Steady 30', workoutSegments: [] })
-    if (path.startsWith('/usersummary-service/') || path.startsWith('/wellness-service/')) {
+    }
+    if (
+      Str.startsWith(path, '/usersummary-service/') ||
+      Str.startsWith(path, '/wellness-service/')
+    ) {
       return json(null)
     }
     return new Response(`unexpected ${path}`, { status: 500 })
   }
 }
 
-const garminLayer = (handle: (request: FakeRequest) => Promise<Response>) => {
+const garminLayer = (handle: (request: FakeRequest) => Response | Promise<Response>) => {
   const garmin = fakeGarmin(handle)
   return {
     log: garmin.log,
@@ -128,17 +156,18 @@ const saveSession = GarminSession.use((session) =>
 )
 
 let today = ''
-let fit: Uint8Array = new Uint8Array()
+let zip: Uint8Array = new Uint8Array()
 const prepare = Effect.gen(function* () {
   today = yield* parisToday
-  fit = fitRun({ start: new Date(`${today}T06:12:40Z`) })
+  const start = DateTime.toDateUtc(DateTime.makeUnsafe(`${today}T06:12:40Z`))
+  zip = yield* zipOf('42_ACTIVITY.fit', fitRun({ start }))
 })
 
 // One handler per layer, made at its first request (once today is known)
 const lazily = (refuse: 'once' | 'always') => {
-  let handle: ((request: FakeRequest) => Promise<Response>) | undefined
+  let handle: ((request: FakeRequest) => Response) | undefined
   return (request: FakeRequest) => {
-    handle ??= connect(today, fit, refuse)
+    handle ??= connect(today, zip, refuse)
     return handle(request)
   }
 }
@@ -146,8 +175,8 @@ const lazily = (refuse: 'once' | 'always') => {
 const ok = garminLayer(lazily('once'))
 
 // The real clock: the sync's days are today's
-layer(ok.layer, { excludeTestServices: true })('GarminSync', (it) => {
-  it.effect('syncs Garmin Connect into data/ and SQLite, refreshing a refused token', () =>
+layer(ok.layer, { excludeTestServices: true })('GarminSync', (test) => {
+  test.effect('syncs Garmin Connect into data/ and SQLite, refreshing a refused token', () =>
     Effect.gen(function* () {
       yield* prepare
       const sync = yield* GarminSync
@@ -161,48 +190,81 @@ layer(ok.layer, { excludeTestServices: true })('GarminSync', (it) => {
         since: today,
         warnings: [],
       })
-      // FIT, summary, the day, a body month, the calendar's months, the workout once
+      // FIT, 2 summaries, the strength session's sets, the day, a body month, the calendar's
+      // months, the workout once
       const calendarMonths = months(
-        `${addDays(`${today.slice(0, 7)}-01`, -1).slice(0, 7)}-01`,
-        addDays(`${today.slice(0, 7)}-01`, 62)
+        `${Str.slice(addDays(`${Str.slice(today, 0, 7)}-01`, -1), 0, 7)}-01`,
+        addDays(`${Str.slice(today, 0, 7)}-01`, 62)
       ).length
-      expect(outcome.files_written).toBe(5 + calendarMonths)
+      expect(outcome.files_written).toBe(7 + calendarMonths)
 
-      const [activity] = yield* rows(sql`SELECT id, day, sport, gear, distance_m FROM activities`)
+      const [activity] = yield* rows(
+        sql`SELECT id, day, sport, gear, distance_m FROM activities WHERE id = 42`
+      )
       expect(activity).toMatchObject({ id: 42, day: today, sport: 'running', gear: 'Road Shoes' })
-      expect((yield* rows(sql`SELECT count(*) AS n FROM samples`))[0]).toEqual({ n: 1201 })
+      expect((yield* rows(sql`SELECT count(*) AS n FROM samples`))[0]).toStrictEqual({ n: 1201 })
+      expect(
+        yield* rows(sql`SELECT activity_id, exercise_name, weight_kg, source FROM strength_sets
+          WHERE idx = 0`)
+      ).toStrictEqual([
+        {
+          activity_id: 43,
+          exercise_name: 'DUMBBELL_BULGARIAN_SPLIT_SQUAT',
+          weight_kg: 12,
+          source: 'connect',
+        },
+      ])
       const [night] = yield* rows(sql`SELECT day, hrv, sleep_s, readiness FROM daily`)
-      expect(night).toEqual({ day: today, hrv: 52, sleep_s: 26_400, readiness: 88 })
-      expect(yield* rows(sql`SELECT day, name FROM planned_workouts ORDER BY day`)).toEqual([
+      expect(night).toStrictEqual({ day: today, hrv: 52, sleep_s: 26_400, readiness: 88 })
+      expect(yield* rows(sql`SELECT day, name FROM planned_workouts ORDER BY day`)).toStrictEqual([
         { day: addDays(today, 1), name: 'Steady 30' },
         { day: addDays(today, 2), name: 'Steady 30' },
       ])
-      expect(yield* rows(sql`SELECT ok, logged_out, account FROM sync_runs`)).toEqual([
+      expect(yield* rows(sql`SELECT ok, logged_out, account FROM sync_runs`)).toStrictEqual([
         { ok: 1, logged_out: 0, account: 'Test Runner' },
       ])
+      // Read back: SQLite's 0/1 as booleans
+      expect(yield* sync.recent(5)).toMatchObject([
+        {
+          id: 1,
+          ok: true,
+          logged_out: false,
+          account: 'Test Runner',
+          since: today,
+          warnings: null,
+          error: null,
+        },
+      ])
       expect(
-        ok.log.filter((request) => request.url.pathname === '/workout-service/workout/7')
+        Arr.filter(ok.log, (request) => request.url.pathname === '/workout-service/workout/7')
       ).toHaveLength(1)
 
       // The refreshed session, saved 0600
       const session = yield* GarminSession
       const saved = Option.getOrThrow(yield* session.load)
       expect(saved).toMatchObject({ di_token: second, di_refresh_token: 'refresh-2' })
-      expect(statSync(session.path).mode & 0o777).toBe(0o600)
+      const fs = yield* FileSystem.FileSystem
+      expect((yield* fs.stat(session.path)).mode & 0o777).toBe(0o600)
 
       // Again: the FIT file is not downloaded twice
       yield* sync.run({ since: today })
       expect(
-        ok.log.filter((request) => request.url.pathname.startsWith('/download-service/'))
+        Arr.filter(
+          ok.log,
+          (request) => request.url.pathname === '/download-service/files/activity/42'
+        )
       ).toHaveLength(1)
+      // The runs, newest first
+      expect(Arr.map(yield* sync.recent(5), (run) => run.id)).toStrictEqual([2, 1])
+      expect(yield* sync.recent(1)).toHaveLength(1)
     })
   )
 })
 
 const refused = garminLayer(lazily('always'))
 
-layer(refused.layer, { excludeTestServices: true })('GarminSync, logged out', (it) => {
-  it.effect('says so when Garmin refuses the session', () =>
+layer(refused.layer, { excludeTestServices: true })('GarminSync, logged out', (test) => {
+  test.effect('says so when Garmin refuses the session', () =>
     Effect.gen(function* () {
       yield* prepare
       yield* saveSession
@@ -210,8 +272,11 @@ layer(refused.layer, { excludeTestServices: true })('GarminSync, logged out', (i
       expect(outcome.ok).toBe(false)
       expect(outcome.logged_out).toBe(true)
       expect(outcome.error).toContain('log in again')
-      expect(yield* rows(sql`SELECT ok, logged_out FROM sync_runs`)).toEqual([
+      expect(yield* rows(sql`SELECT ok, logged_out FROM sync_runs`)).toStrictEqual([
         { ok: 0, logged_out: 1 },
+      ])
+      expect(yield* GarminSync.use((sync) => sync.recent(5))).toMatchObject([
+        { ok: false, logged_out: true },
       ])
     })
   )
@@ -240,16 +305,19 @@ const history = (request: FakeRequest): Promise<Response> => {
   if (path === `/hrv-service/hrv/${addDays(today, -1)}`) {
     return Promise.resolve(new Response('bad request', { status: 400 }))
   }
-  if (path.startsWith('/download-service/'))
+  if (Str.startsWith(path, '/download-service/')) {
     return Promise.resolve(new Response(null, { status: 404 }))
-  if (path.startsWith('/calendar-service/')) return Promise.resolve(json({ calendarItems: [] }))
+  }
+  if (Str.startsWith(path, '/calendar-service/')) {
+    return Promise.resolve(json({ calendarItems: [] }))
+  }
   return Promise.resolve(json(null))
 }
 
 const whole = garminLayer(history)
 
-layer(whole.layer, { excludeTestServices: true })('GarminSync, the whole history', (it) => {
-  it.effect('starts at the oldest activity, leaves a failed day to fetch again', () =>
+layer(whole.layer, { excludeTestServices: true })('GarminSync, the whole history', (test) => {
+  test.effect('starts at the oldest activity, leaves a failed day to fetch again', () =>
     Effect.gen(function* () {
       yield* prepare
       yield* saveSession
@@ -259,31 +327,34 @@ layer(whole.layer, { excludeTestServices: true })('GarminSync, the whole history
       expect(yield* sync.backfilling).toBe(true)
       const outcome = yield* sync.run({ since: ALL })
       expect(outcome).toMatchObject({ ok: true, since: addDays(today, -3) })
-      expect(outcome.warnings).toEqual([expect.stringContaining(`hrv ${addDays(today, -1)}`)])
+      expect(outcome.warnings).toStrictEqual([expect.stringContaining(`hrv ${addDays(today, -1)}`)])
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
       const root = yield* dataDir
       const written = (day: string) =>
-        existsSync(join(root, 'connect/daily', day.slice(0, 4), `${day}.json`))
-      expect([-3, -2, -1, 0].map((days) => written(addDays(today, days)))).toEqual([
-        true,
-        true,
-        false,
-        true,
-      ])
+        fs.exists(path.join(root, 'connect/daily', Str.slice(day, 0, 4), `${day}.json`))
+      expect(
+        yield* Effect.forEach([-3, -2, -1, 0], (days) => written(addDays(today, days)))
+      ).toStrictEqual([true, true, false, true])
     })
   )
 })
 
-layer(NodeServices.layer)('sync helpers', (it) => {
-  it('steps through months', () => {
-    expect(months('2026-11-15', '2027-01-02')).toEqual(['2026-11-01', '2026-12-01', '2027-01-01'])
+layer(NodeServices.layer)('sync helpers', (test) => {
+  test('steps through months', () => {
+    expect(months('2026-11-15', '2027-01-02')).toStrictEqual([
+      '2026-11-01',
+      '2026-12-01',
+      '2027-01-01',
+    ])
     expect(monthEnd('2028-02-01')).toBe('2028-02-29')
   })
 
-  it.effect('takes the FIT file out of a download', () =>
+  test.effect('takes the FIT file out of a download', () =>
     Effect.gen(function* () {
-      const zip = yield* Effect.promise(() => zipOf('1_ACTIVITY.fit', new Uint8Array([1, 2, 3])))
-      expect(yield* fitOfZip(zip)).toEqual(new Uint8Array([1, 2, 3]))
-      const other = yield* Effect.promise(() => zipOf('1.gpx', new Uint8Array([1])))
+      const fit = yield* zipOf('1_ACTIVITY.fit', new Uint8Array([1, 2, 3]))
+      expect(yield* fitOfZip(fit)).toStrictEqual(new Uint8Array([1, 2, 3]))
+      const other = yield* zipOf('1.gpx', new Uint8Array([1]))
       expect(yield* fitOfZip(other)).toBeNull()
     })
   )

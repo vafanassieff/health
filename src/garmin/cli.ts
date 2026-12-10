@@ -60,7 +60,9 @@ const status = Command.make(
     function* () {
       const garmin = yield* GarminLogin
       const current = yield* garmin.status
-      if (!current.logged_in) return yield* fail('Not logged in: `pnpm garmin login`.')
+      if (!current.logged_in) {
+        return yield* fail('Not logged in: `pnpm garmin login`.')
+      }
       // Asks Garmin, so a revoked session shows
       const account = yield* GarminApi.use((api) => api.profile)
       yield* Console.log(
@@ -98,8 +100,12 @@ const sync = Command.make(
     const outcome = yield* GarminSync.use((service) =>
       service.run(Option.isSome(since) ? { since: since.value } : {})
     )
-    for (const warning of outcome.warnings) yield* Console.error(`warning: ${warning}`)
-    if (!outcome.ok) return yield* fail(`Sync failed: ${outcome.error ?? ''}`)
+    for (const warning of outcome.warnings) {
+      yield* Console.error(`warning: ${warning}`)
+    }
+    if (!outcome.ok) {
+      return yield* fail(`Sync failed: ${outcome.error ?? ''}`)
+    }
     yield* Console.log(
       `Synced ${outcome.account ?? '?'} from ${outcome.since ?? '?'}: ${outcome.files_written} file(s) written.`
     )
@@ -112,5 +118,6 @@ const garmin = Command.make('garmin').pipe(
 )
 
 if (import.meta.main) {
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the entry point
   garmin.pipe(Command.run({ version: '1.0.0' }), Effect.provide(Garmin), runMain)
 }

@@ -1,10 +1,23 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- effect/crypto has no guaranteed constant-time compare
+import { timingSafeEqual } from 'node:crypto'
 
-import { Clock, Config, Context, Effect, Layer, Predicate, Semaphore } from 'effect'
+import {
+  Clock,
+  Config,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Semaphore,
+  Array as Arr,
+  String as Str,
+  pipe,
+} from 'effect'
+import { Digest, Mac, SecureRandom } from 'effect/crypto'
+import { Base64Url } from 'effect/encoding'
 
-import { MIN_PASSWORD_LENGTH } from './password-length.ts'
 import { hashPassword, verifyPassword } from './password.ts'
 
 // The single user's password: the MCP's bearer token, and the web app's login, which sets a signed
@@ -12,7 +25,7 @@ import { hashPassword, verifyPassword } from './password.ts'
 // /password; only its scrypt hash is kept (see password.ts), in a file of its own beside the
 // Garmin session (PASSWORD_PATH, 0600 in a 0700 directory), never in SQLite nor data/.
 
-export const SESSION_COOKIE = 'garmin_web'
+export const SESSION_COOKIE = 'health_web'
 const SESSION_DAYS = 30
 const SESSION_MS = SESSION_DAYS * 86_400_000
 
@@ -25,31 +38,39 @@ const AT_ONCE = 2
 
 export type Verdict = 'ok' | 'wrong' | 'throttled'
 
-const isCode = (error: unknown, code: string) =>
-  Predicate.hasProperty(error, 'code') && error.code === code
-
 export type Session = { readonly value: string; readonly maxAge: number }
 // Why a new password was refused
-export type Refusal = 'short' | 'exists' | 'wrong' | 'throttled'
+export type Refusal = 'empty' | 'exists' | 'wrong' | 'throttled'
 
 // The times of the last minute's wrong passwords, per client and in all ('')
 export const failureLog = () => {
   const times = new Map<string, Array<number>>()
   const recent = (key: string, now: number) =>
-    (times.get(key) ?? []).filter((time) => time > now - WINDOW_MS)
+    Arr.filter(times.get(key) ?? [], (time) => time > now - WINDOW_MS)
   return {
     blocked: (client: string, now: number) =>
       recent(client, now).length >= PER_CLIENT || recent('', now).length >= IN_ALL,
     record: (client: string, now: number) => {
-      for (const key of [client, '']) times.set(key, [...recent(key, now), now])
+      for (const key of [client, '']) {
+        times.set(key, [...recent(key, now), now])
+      }
       // The clients without a failure in the last minute are forgotten
       for (const [key, list] of times) {
-        if (list.every((time) => time <= now - WINDOW_MS)) times.delete(key)
+        if (Arr.every(list, (time) => time <= now - WINDOW_MS)) {
+          times.delete(key)
+        }
       }
     },
     size: () => times.size,
   }
 }
+
+const encoder = new TextEncoder()
+
+// SHA-256, HMAC and random ids: Web Crypto's, which Node has too
+const WebCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto).pipe(
+  Layer.provideMerge(SecureRandom.layerWebCrypto)
+)
 
 export class Auth extends Context.Service<
   Auth,
@@ -79,71 +100,82 @@ export class Auth extends Context.Service<
       client: string
     ) => Effect.Effect<Session | Refusal>
   }
->()('garmin/Auth') {
+>()('health/Auth') {
   static readonly layer = Layer.effect(
     Auth,
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
+      const digests = yield* Digest.Digest
+      const mac = yield* Mac.Mac
+      const random = yield* SecureRandom.SecureRandom
       const path = yield* Config.String('PASSWORD_PATH').pipe(
-        Config.withDefault(join('.tokens', 'password'))
+        Config.withDefault(paths.join('.tokens', 'password'))
       )
-      // No file: no password yet. Any other error (a mis-owned volume) stops the app rather than
-      // offering /setup again.
-      let hash = yield* Effect.promise(() =>
-        readFile(path, 'utf8').then(
-          (text) => text.trim() || undefined,
-          (error: unknown) => {
-            if (isCode(error, 'ENOENT')) return undefined
-            throw error
-          }
+      const directory = paths.dirname(path)
+      // A file's text, none without the file. Any other error (a mis-owned volume) stops the app
+      // rather than offering /setup again.
+      const read = (file: string): Effect.Effect<Option.Option<string>> =>
+        fs.readFileString(file).pipe(
+          Effect.asSome,
+          Effect.catchTag('PlatformError', (error) =>
+            error.reason._tag === 'NotFound' ? Effect.succeedNone : Effect.die(error)
+          )
         )
+      // No file, or an empty one: no password yet
+      let hash = pipe(
+        yield* read(path),
+        Option.map(Str.trim),
+        Option.filter(Str.isNonEmpty),
+        Option.getOrUndefined
       )
-      const digest = (token: string) => createHash('sha256').update(token).digest()
+      const sha256 = (text: string) => digests.digest(Digest.sha256, encoder.encode(text))
       const keyOf = (of: string) =>
-        createHash('sha256').update(`garmin web session\0${of}`).digest()
+        sha256(`garmin web session\0${of}`).pipe(
+          Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
+          Effect.orDie
+        )
       // When the browsers were last logged out (ms), kept beside the password: a session issued
       // until then (its expiry less SESSION_MS) is refused, even a copy of its cookie
-      const loggedOutPath = join(dirname(path), 'logged-out')
-      let loggedOutAt = yield* Effect.promise(() =>
-        readFile(loggedOutPath, 'utf8').then(
-          (text) => Number(text.trim()) || Number.NEGATIVE_INFINITY,
-          (error: unknown) => {
-            if (isCode(error, 'ENOENT')) return Number.NEGATIVE_INFINITY
-            throw error
-          }
-        )
+      const loggedOutPath = paths.join(directory, 'logged-out')
+      let loggedOutAt = pipe(
+        yield* read(loggedOutPath),
+        Option.map((text) => Number(Str.trim(text))),
+        Option.filter((at) => at !== 0 && !Number.isNaN(at)),
+        Option.getOrElse(() => Number.NEGATIVE_INFINITY)
       )
-      let sessionKey = hash === undefined ? undefined : keyOf(hash)
-      const sign = (key: Buffer, expiry: string) =>
-        createHmac('sha256', key).update(expiry).digest('base64url')
-      let accepted: Buffer | undefined
-      const adopt = (next: string) => {
-        hash = next
-        sessionKey = keyOf(next)
-        accepted = undefined
-      }
+      let sessionKey = hash === undefined ? undefined : yield* keyOf(hash)
+      const sign = (key: Mac.Key, expiry: string) =>
+        mac.sign(key, encoder.encode(expiry)).pipe(Effect.map(Base64Url.encode), Effect.orDie)
+      let accepted: Uint8Array | undefined
+      // The key first: the hash and its key change together
+      const adopt = (next: string) =>
+        Effect.map(keyOf(next), (key) => {
+          hash = next
+          sessionKey = key
+          accepted = undefined
+        })
       // Beside the target then moved over it: never half a hash. `link` refuses an existing
       // target, so only one first password can win.
-      const store = (next: string, { replace }: { readonly replace: boolean }) =>
-        Effect.promise(async () => {
-          await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-          const partial = join(dirname(path), `.password.${randomUUID()}`)
-          await writeFile(partial, `${next}\n`, { mode: 0o600 })
-          try {
-            if (replace) {
-              await rename(partial, path)
-              return true
-            }
-            return await link(partial, path).then(
-              () => true,
-              (error: unknown) => {
-                if (isCode(error, 'EEXIST')) return false
-                throw error
-              }
+      const store = Effect.fnUntraced(function* (
+        next: string,
+        { replace }: { readonly replace: boolean }
+      ) {
+        yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+        const partial = paths.join(directory, `.password.${yield* random.uuidV4()}`)
+        yield* fs.writeFileString(partial, `${next}\n`, { mode: 0o600 })
+        const placed = replace
+          ? Effect.as(fs.rename(partial, path), true)
+          : fs.link(partial, path).pipe(
+              Effect.as(true),
+              Effect.catchTag('PlatformError', (error) =>
+                error.reason._tag === 'AlreadyExists' ? Effect.succeed(false) : Effect.fail(error)
+              )
             )
-          } finally {
-            await rm(partial, { force: true })
-          }
-        })
+        return yield* Effect.ensuring(placed, Effect.orDie(fs.remove(partial, { force: true })))
+      }, Effect.orDie)
+      const hashed = (password: string) =>
+        Effect.provideService(hashPassword(password), SecureRandom.SecureRandom, random)
       const failures = failureLog()
       let checking = 0
       // One setup or change at a time: the file and the memory stay the same password
@@ -155,9 +187,11 @@ export class Auth extends Context.Service<
           return 'throttled' satisfies Verdict
         }
         const current = hash
-        if (current === undefined) return 'wrong' satisfies Verdict
+        if (current === undefined) {
+          return 'wrong' satisfies Verdict
+        }
         checking += 1
-        const ok = yield* Effect.promise(() => verifyPassword(current, password)).pipe(
+        const ok = yield* verifyPassword(current, password).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               checking -= 1
@@ -165,30 +199,42 @@ export class Auth extends Context.Service<
           )
         )
         // Changed meanwhile: the password checked is no longer the one
-        if (ok) return hash === current ? ('ok' satisfies Verdict) : ('wrong' satisfies Verdict)
+        if (ok) {
+          return hash === current ? ('ok' satisfies Verdict) : ('wrong' satisfies Verdict)
+        }
         failures.record(client, now)
         yield* Effect.sleep('1 second')
         return 'wrong' satisfies Verdict
       })
 
-      // No password yet: no session either (an empty key would sign anything)
-      const issueSession = Effect.map(Clock.currentTimeMillis, (now): Session => {
-        const expiry = String(now + SESSION_MS)
-        const key = sessionKey ?? keyOf(randomUUID())
-        return { value: `${expiry}.${sign(key, expiry)}`, maxAge: SESSION_DAYS * 86_400 }
+      const issueSession = Effect.gen(function* () {
+        const expiry = String((yield* Clock.currentTimeMillis) + SESSION_MS)
+        // No password yet: no session either (an empty key would sign anything)
+        const key = sessionKey ?? (yield* keyOf(yield* random.uuidV4()))
+        return {
+          value: `${expiry}.${yield* sign(key, expiry)}`,
+          maxAge: SESSION_DAYS * 86_400,
+        } satisfies Session
       })
 
       const setup = Effect.fn('Auth.setup')(function* (password: string) {
-        if (hash !== undefined) return 'exists' satisfies Refusal
-        if (password.length < MIN_PASSWORD_LENGTH) return 'short' satisfies Refusal
-        const next = yield* Effect.promise(() => hashPassword(password))
-        if (!(yield* store(next, { replace: false }))) {
-          // Chosen meanwhile by another process: that one stands
-          const other = yield* Effect.promise(() => readFile(path, 'utf8').catch(() => ''))
-          if (other.trim() !== '') adopt(other.trim())
+        if (hash !== undefined) {
           return 'exists' satisfies Refusal
         }
-        adopt(next)
+        // Any length but none: the password is the MCP's bearer token too
+        if (password === '') {
+          return 'empty' satisfies Refusal
+        }
+        const next = yield* hashed(password)
+        if (!(yield* store(next, { replace: false }))) {
+          // Chosen meanwhile by another process: that one stands
+          const other = yield* Effect.orElseSucceed(fs.readFileString(path), () => '')
+          if (Str.trim(other) !== '') {
+            yield* adopt(Str.trim(other))
+          }
+          return 'exists' satisfies Refusal
+        }
+        yield* adopt(next)
         return yield* issueSession
       }, writing.withPermits(1))
 
@@ -198,11 +244,15 @@ export class Auth extends Context.Service<
         client: string
       ) {
         const verdict = yield* verify(current, client)
-        if (verdict !== 'ok') return verdict
-        if (next.length < MIN_PASSWORD_LENGTH) return 'short' satisfies Refusal
-        const stored = yield* Effect.promise(() => hashPassword(next))
+        if (verdict !== 'ok') {
+          return verdict
+        }
+        if (next === '') {
+          return 'empty' satisfies Refusal
+        }
+        const stored = yield* hashed(next)
         yield* store(stored, { replace: true })
-        adopt(stored)
+        yield* adopt(stored)
         return yield* issueSession
       }, writing.withPermits(1))
 
@@ -211,216 +261,49 @@ export class Auth extends Context.Service<
         hasPassword: Effect.sync(() => hash !== undefined),
         setup,
         change,
-        verifyBearer: (token, client) =>
-          accepted !== undefined && timingSafeEqual(accepted, digest(token))
-            ? Effect.succeed<Verdict>('ok')
-            : verify(token, client).pipe(
-                Effect.tap((verdict) =>
-                  Effect.sync(() => {
-                    if (verdict === 'ok') accepted = digest(token)
-                  })
-                )
-              ),
+        verifyBearer: Effect.fnUntraced(function* (token: string, client: string) {
+          const given = yield* sha256(token)
+          if (accepted !== undefined && timingSafeEqual(accepted, given)) {
+            return 'ok' satisfies Verdict
+          }
+          const verdict = yield* verify(token, client)
+          if (verdict === 'ok') {
+            accepted = given
+          }
+          return verdict
+        }),
         issueSession,
-        verifySession: (value) =>
-          Effect.map(Clock.currentTimeMillis, (now) => {
-            const parts = value.split('.')
-            const [expiry, signature] = parts
-            if (
-              parts.length !== 2 ||
-              sessionKey === undefined ||
-              expiry === undefined ||
-              signature === undefined ||
-              !/^\d+$/u.test(expiry)
-            ) {
-              return false
-            }
-            const expected = Buffer.from(sign(sessionKey, expiry))
-            const given = Buffer.from(signature)
-            return (
-              expected.length === given.length &&
-              timingSafeEqual(expected, given) &&
-              Number(expiry) > now &&
-              Number(expiry) - SESSION_MS > loggedOutAt
-            )
-          }),
+        verifySession: Effect.fnUntraced(function* (value: string) {
+          const now = yield* Clock.currentTimeMillis
+          const parts = Str.split(value, '.')
+          const [expiry, signature] = parts
+          const key = sessionKey
+          if (
+            parts.length !== 2 ||
+            key === undefined ||
+            signature === undefined ||
+            !/^\d+$/u.test(expiry)
+          ) {
+            return false
+          }
+          const expected = encoder.encode(yield* sign(key, expiry))
+          const given = encoder.encode(signature)
+          return (
+            expected.length === given.length &&
+            timingSafeEqual(expected, given) &&
+            Number(expiry) > now &&
+            Number(expiry) - SESSION_MS > loggedOutAt
+          )
+        }),
         logout: Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
-          yield* Effect.promise(async () => {
-            await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-            const partial = join(dirname(path), `.logged-out.${randomUUID()}`)
-            await writeFile(partial, `${now}\n`, { mode: 0o600 })
-            await rename(partial, loggedOutPath)
-          })
+          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+          const partial = paths.join(directory, `.logged-out.${yield* random.uuidV4()}`)
+          yield* fs.writeFileString(partial, `${now}\n`, { mode: 0o600 })
+          yield* fs.rename(partial, loggedOutPath)
           loggedOutAt = now
-        }),
+        }).pipe(Effect.orDie),
       }
     })
-  )
-}
-
-const text = (body: string, status: number, headers: Record<string, string> = {}) =>
-  new Response(body, {
-    status,
-    headers: { 'content-type': 'text/plain; charset=utf-8', ...headers },
-  })
-
-const cookieOf = (request: Request, name: string) => {
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const [key, ...value] = part.trim().split('=')
-    if (key === name) return value.join('=')
-  }
-  return undefined
-}
-
-// Who is guessing: the address the reverse proxy saw, the last of X-Forwarded-For, which a
-// client cannot forge; without a proxy, one bucket for all
-export const clientOf = (request: Request) => {
-  const last = (request.headers.get('x-forwarded-for') ?? '').split(',').at(-1)?.trim()
-  return last === undefined || last === '' ? 'direct' : last
-}
-
-const LOCAL = ['localhost', '127.0.0.1', '[::1]']
-
-// The session cookie is Secure but on http://localhost (the app behind a TLS proxy sees http)
-export const secureCookie = (request: Request) =>
-  LOCAL.includes(new URL(request.url).hostname) ? '' : '; Secure'
-
-// The app's address as its clients see it: https behind the TLS proxy, as is on localhost. The
-// MCP's URL (`${origin}/mcp`) is the resource OAuth tokens are for.
-export const publicOrigin = (request: Request) => {
-  const url = new URL(request.url)
-  return LOCAL.includes(url.hostname) ? url.origin : `https://${url.host}`
-}
-
-// The OAuth server's open endpoints (see oauth/oauth.ts): its metadata, the registration, the
-// token and revocation endpoints. They take no cookie: no CSRF.
-const OAUTH_OPEN: ReadonlySet<string> = new Set([
-  '/.well-known/oauth-protected-resource',
-  '/.well-known/oauth-protected-resource/mcp',
-  '/.well-known/oauth-authorization-server',
-  '/oauth/register',
-  '/oauth/token',
-  '/oauth/revoke',
-])
-
-// The session cookie for a browser
-export const sessionCookie = (request: Request, session: Session) =>
-  `${SESSION_COOKIE}=${session.value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${session.maxAge}${secureCookie(request)}`
-
-// A small form's fields (a password or two and a path), or 413 past MAX_FORM bytes, unread
-const MAX_FORM = 4096
-export const readForm = async (request: Request) => {
-  const length = Number(request.headers.get('content-length'))
-  if (!Number.isInteger(length) || length <= 0 || length > MAX_FORM) {
-    return new Response('Payload too large\n', { status: 413 })
-  }
-  const form = await request.formData()
-  return (name: string) => {
-    const value = form.get(name)
-    return typeof value === 'string' ? value : null
-  }
-}
-
-export const seeOther = (location: string, headers: Record<string, string> = {}) =>
-  new Response(null, { status: 303, headers: { location, ...headers } })
-
-// Where to go back after the login: a path of this site only. Printable ASCII only (a browser
-// drops a tab, so `/<tab>/evil.test` would be `//evil.test`), and what it resolves to stays here.
-const HERE = 'http://garmin.invalid'
-export const safeNext = (next: string | null | undefined) => {
-  if (typeof next !== 'string' || !/^\/[\u0021-\u007E]*$/u.test(next)) return '/'
-  const url = new URL(next, HERE)
-  // `/..//evil.test` resolves to the path `//evil.test`: another site again
-  const path = `${url.pathname}${url.search}${url.hash}`
-  return url.origin === HERE && /^\/(?![/\\])/u.test(path) ? path : '/'
-}
-
-// A state-changing request from another site (CSRF): browsers say where it comes from with
-// Sec-Fetch-Site, older ones with Origin. Without either, not a browser: it needs the cookie.
-const crossSite = (request: Request, url: URL) => {
-  const site = request.headers.get('sec-fetch-site')
-  if (site !== null) return site !== 'same-origin' && site !== 'none'
-  const origin = request.headers.get('origin')
-  if (origin === null) return false
-  try {
-    return new URL(origin).host !== url.host
-  } catch {
-    return true
-  }
-}
-
-// The health check is open; the MCP takes an OAuth access token or the password as a bearer
-// token, its 401 pointing to the OAuth metadata; the OAuth endpoints are open once a password
-// exists; the API (/rpc, /api) takes a bearer token too, or else the web session; a POST (or any other method that changes something) from another site is refused; the
-// login page, its form and the built assets are open; everything else (pages, /authorize, server
-// functions) needs the web session, a page redirecting to the login. Undefined lets the request
-// through.
-export const gate = async (
-  request: Request,
-  {
-    hasPassword,
-    verifyBearer,
-    verifySession,
-  }: {
-    readonly hasPassword: () => Promise<boolean>
-    readonly verifyBearer: (token: string, client: string, resource: string) => Promise<Verdict>
-    readonly verifySession: (value: string) => Promise<boolean>
-  }
-): Promise<Response | undefined> => {
-  const url = new URL(request.url)
-  const path = url.pathname
-  const page =
-    request.method === 'GET' && (request.headers.get('accept') ?? '').includes('text/html')
-  const redirect = (location: string) => new Response(null, { status: 302, headers: { location } })
-  if (path === '/healthz') return undefined
-  // As the router matches it: any case, trailing slash
-  if (/^\/mcp\/?$/iu.test(path)) {
-    const token = /^Bearer (.+)$/iu.exec(request.headers.get('authorization') ?? '')?.[1]
-    const origin = publicOrigin(request)
-    const verdict =
-      token === undefined || !(await hasPassword())
-        ? 'wrong'
-        : await verifyBearer(token, clientOf(request), `${origin}/mcp`)
-    if (verdict === 'ok') return undefined
-    if (verdict === 'throttled') {
-      return text('Too many wrong passwords: try again in a minute\n', 429, { 'retry-after': '60' })
-    }
-    // RFC 9728: where the client finds how to get a token
-    const metadata = `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`
-    return text('Unauthorized\n', 401, {
-      'www-authenticate': `Bearer ${token === undefined ? '' : 'error="invalid_token", '}${metadata}, scope="mcp"`,
-    })
-  }
-  if (OAUTH_OPEN.has(path)) {
-    return (await hasPassword()) ? undefined : text('No password yet: choose it at /setup\n', 401)
-  }
-  // The API (RPC, OpenAPI) with a bearer token, as the MCP: a script's. Without one, the web
-  // session below (a page's calls). A bearer is no CSRF: another site cannot send one.
-  const bearer = /^Bearer (.+)$/iu.exec(request.headers.get('authorization') ?? '')?.[1]
-  if (/^\/(?:rpc|api)\//iu.test(path) && bearer !== undefined) {
-    const verdict = (await hasPassword())
-      ? await verifyBearer(bearer, clientOf(request), `${publicOrigin(request)}/mcp`)
-      : 'wrong'
-    if (verdict === 'ok') return undefined
-    return verdict === 'throttled'
-      ? text('Too many wrong passwords: try again in a minute\n', 429, { 'retry-after': '60' })
-      : text('Unauthorized\n', 401, { 'www-authenticate': 'Bearer error="invalid_token"' })
-  }
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && crossSite(request, url)) {
-    return text('Forbidden: a request from another site\n', 403)
-  }
-  if (path.startsWith('/assets/')) return undefined
-  const setup = path === '/setup' || path === '/auth/setup'
-  // No password yet: only the page that chooses it
-  if (!(await hasPassword())) {
-    if (setup) return undefined
-    return page ? redirect('/setup') : text('No password yet: choose it at /setup\n', 401)
-  }
-  if (setup) return page ? redirect('/login') : text('The password is already chosen\n', 403)
-  if (path === '/login' || path === '/auth/login') return undefined
-  const session = cookieOf(request, SESSION_COOKIE)
-  if (session !== undefined && (await verifySession(session))) return undefined
-  if (page) return redirect(`/login?next=${encodeURIComponent(path + url.search)}`)
-  return text('Unauthorized: log in at /login\n', 401)
+  ).pipe(Layer.provide(WebCrypto))
 }

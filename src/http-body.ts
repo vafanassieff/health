@@ -20,7 +20,7 @@ export const body = (
 ) =>
   Stream.runFoldEffect(
     response.stream,
-    () => ({ chunks: [] as Array<Uint8Array>, size: 0 }),
+    (): { readonly chunks: Array<Uint8Array>; size: number } => ({ chunks: [], size: 0 }),
     (read, chunk) => {
       read.size += chunk.length
       if (read.size > max) {
@@ -45,11 +45,10 @@ export const body = (
 export const text = (what: string, response: HttpClientResponse.HttpClientResponse) =>
   Effect.map(body(what, response), (bytes) => new TextDecoder().decode(bytes))
 
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
+
 // The body as JSON
 export const json = (what: string, response: HttpClientResponse.HttpClientResponse) =>
   Effect.flatMap(text(what, response), (content) =>
-    Effect.try({
-      try: (): unknown => JSON.parse(content),
-      catch: () => new BodyError({ message: `${what}: not JSON` }),
-    })
+    Effect.mapError(decodeJson(content), () => new BodyError({ message: `${what}: not JSON` }))
   )

@@ -1,9 +1,23 @@
 allowBuilds:
   esbuild: true
 
+autoDedupe: true
 autoInstallPeers: false
-strictPeerDependencies: false
-savePrefix: ''
-verifyDepsBeforeRun: false
 trustLockfile: true
+lockfileIncludeTarballUrl: true
+lockfile:
+  includeResolutionSettings: true
+
 minimumReleaseAge: 1440 # minutes (1 day)
+
+trustPolicy: no-downgrade
+
+trustPolicyExcludePrune: true
+
+savePrefix: ''
+
+saveTypes: true
+
+strictPeerDependencies: false
+
+verifyDepsBeforeRun: false

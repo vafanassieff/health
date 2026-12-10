@@ -1,0 +1,13 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local data and build output"
+paths = [
+  # local-only dirs (gitignored, but `gitleaks dir` sees them)
+  '''^data/''',
+  '''^\.tokens/''',
+  '''^\.claude/''',
+  '''\.pnpm-store/''',
+  '''(^|/)dist/''',
+]
