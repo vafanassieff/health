@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 
 import {
   arrowKey,

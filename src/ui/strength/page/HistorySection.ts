@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { dayLabel, fmt, longDay } from '../../../components/format.ts'
+import { dayLabel, fmt, longDay } from '../../../format.ts'
 import type { LastSession, Progression } from '../../../strength/history.ts'
 import type { LoggedView, StrengthView } from '../../../strength/strength.ts'
 import { LineChart } from '../../charts/LineChart.ts'

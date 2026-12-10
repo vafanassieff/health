@@ -36,7 +36,7 @@ import { Strength, type StrengthToday } from './strength/strength.ts'
 import { type Burn, plannedBurn, type Reading, verdict, type Verdict } from './today.ts'
 import { decoupling, kmSplits, type SamplePoint, type Split } from './tools.ts'
 
-// The web pages' numbers (routes/): plain JSON, computed in SQLite
+// The web pages' numbers (ui/pages/): plain JSON, computed in SQLite
 
 export interface Totals {
   readonly activities: number
@@ -136,7 +136,7 @@ export interface Dashboard {
   readonly recent: ReadonlyArray<RecentActivity>
 }
 
-// Running (routes/runs.tsx)
+// Running (ui/pages/RunsPage.ts)
 
 export interface RunRow {
   readonly id: number
@@ -205,7 +205,7 @@ export interface RunsView {
   readonly runs: ReadonlyArray<RunRow>
 }
 
-// Every activity, any sport (routes/activities.index.tsx)
+// Every activity, any sport (ui/pages/ActivitiesPage.ts)
 export interface ActivityRow extends RunRow {
   readonly on_foot: boolean
   readonly speed_kmh: number | null
@@ -218,7 +218,7 @@ export interface ActivitiesView {
   readonly sports: ReadonlyArray<{ readonly sport: string; readonly count: number }>
 }
 
-// One activity (routes/activities.$id.tsx)
+// One activity (ui/pages/ActivityPage.ts)
 
 export interface Minute {
   readonly minute: number
@@ -284,7 +284,7 @@ export interface ActivityView {
   readonly laps: ReadonlyArray<Lap>
 }
 
-// Sleep (routes/sleep.tsx)
+// Sleep (ui/pages/SleepPage.ts)
 
 export interface SleepNight {
   readonly day: string

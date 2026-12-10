@@ -4,7 +4,7 @@ import { Command, Component, UiRpc, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { WebRpcs } from '../../api/rpcs.ts'
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 import type { AreaPhase, AreaProgress } from '../../races/areas.ts'
 import { SlugSchema } from '../../races/slug.ts'
 import { GetArea } from '../queries/GetArea.ts'

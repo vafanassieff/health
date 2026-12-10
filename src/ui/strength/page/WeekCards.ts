@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { dayLabel, fmt, longDay } from '../../../components/format.ts'
+import { dayLabel, fmt, longDay } from '../../../format.ts'
 import { PLACE_LABEL } from '../../../strength/dose.ts'
 import type { Place } from '../../../strength/program.ts'
 import type { NextSession, WeekProposal } from '../../../strength/strength.ts'

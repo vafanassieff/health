@@ -1,5 +1,5 @@
 // An activity's map and its minute charts on one cursor, without I/O: a track point (its seconds
-// from the start, components/race-map.tsx's TrackPoint[4]) to a chart's minute and back.
+// from the start, track.ts's TrackPoint[4]) to a chart's minute and back.
 
 type Timed = readonly [number, number, number, number, number | null]
 

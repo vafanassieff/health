@@ -1,7 +1,7 @@
 import type { Html } from 'effect/ui/html'
 
-import { dayLabel, fmt, numericDay } from '../../components/format.ts'
 import { daysBetween } from '../../days.ts'
+import { dayLabel, fmt, numericDay } from '../../format.ts'
 import type { Classified } from '../../nutrition/day-type.ts'
 import type { NutritionView } from '../../nutrition/nutrition.ts'
 import type { Phase } from '../../nutrition/plan.ts'

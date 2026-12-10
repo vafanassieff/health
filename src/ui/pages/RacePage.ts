@@ -4,7 +4,7 @@ import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import type { RaceView } from '../../api/views.ts'
-import { duration, fmt, longDay, pace } from '../../components/format.ts'
+import { duration, fmt, longDay, pace } from '../../format.ts'
 import type { SegmentView } from '../../races/race.ts'
 import { SlugSchema } from '../../races/slug.ts'
 import { LineChart, type LinePoint } from '../charts/LineChart.ts'

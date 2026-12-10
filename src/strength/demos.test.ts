@@ -5,7 +5,7 @@ import { describe, it } from 'vitest'
 import { testLayer } from '../../test/fixtures.ts'
 import { fakeGarmin, json } from '../../test/garmin.ts'
 
-import { DemoMedia, demoFile, demoResponse, orderClips, rangeOf } from './demo-media.ts'
+import { DemoMedia, demoFile, orderClips, rangeOf } from './demo-media.ts'
 import { DEMOS, DRILL_DEMOS, demoOf, drillDemo, isAnimated } from './demos.ts'
 import { runId } from './dose.ts'
 import { HOME_SESSIONS } from './home.ts'
@@ -112,12 +112,6 @@ describe('the animations’ files', () => {
     expect(rangeOf('bytes=-10', 100)).toEqual({ start: 90, end: 99 })
     expect(rangeOf('bytes=50-500', 100)).toEqual({ start: 50, end: 99 })
     expect(rangeOf('bytes=200-', 100)).toBe('unsatisfiable')
-    const bytes = Uint8Array.from({ length: 100 }, (_, i) => i)
-    const partial = demoResponse(Option.some({ bytes, type: 'video/mp4' }), 'bytes=10-19')
-    expect(partial.status).toBe(206)
-    expect(partial.headers.get('content-range')).toBe('bytes 10-19/100')
-    expect(demoResponse(Option.some({ bytes, type: 'video/mp4' }), null).status).toBe(200)
-    expect(demoResponse(Option.none(), null).status).toBe(404)
   })
 })
 

@@ -6,7 +6,7 @@ import { Effect, Fiber, Layer } from 'effect'
 
 import { rows, sql, testLayer } from '../test/fixtures.ts'
 
-import { capRows } from './api/garmin.ts'
+import { capRows } from './api/public.ts'
 import { Database } from './db.ts'
 import { Reader } from './reader.ts'
 

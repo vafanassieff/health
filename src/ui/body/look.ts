@@ -8,7 +8,7 @@ import {
 } from '../../anatomy/catalog.ts'
 
 // What the body map's scene decides without three.js: each structure's look, what a pointer's
-// hits mean (fiber's events, as the React scene had them), where the label goes.
+// hits mean, where the label goes.
 
 // One material's look: its colour, its strength (how much it covers what is behind) and its fill
 // (how much the faces seen straight on are tinted, against the contour's full strength)

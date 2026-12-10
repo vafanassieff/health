@@ -1,4 +1,4 @@
-import type { Part } from './charts.tsx'
+import type { Part } from './SegmentedBar.ts'
 
 // The parts of the segmented bars: an activity's time per HR zone (ordinal: one cyan, more is
 // lighter), a night's stages (categorical, slots 1 to 4)

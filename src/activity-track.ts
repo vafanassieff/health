@@ -3,7 +3,7 @@ import { advancing, cumulative, interpolate, positions, profileOf, STEP_M } from
 import { type Bounds, boundsOf } from './races/terrarium.ts'
 import type { SamplePoint } from './tools.ts'
 
-// A past activity's route for the 3D map (components/race-map.tsx), without I/O: its stored route
+// A past activity's route for the 3D map (ui/map/RaceMap.ts), without I/O: its stored route
 // (lat/lon only, simplified) resampled every STEP_M as a race's course is, each point given the
 // metres, the altitude and the time the watch recorded at that distance. The samples carry no
 // position and the route no distance: the route is measured, then stretched onto the samples'

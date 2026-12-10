@@ -7,7 +7,7 @@ import type { BodyNote } from './journal/history.ts'
 import type { NoteBody } from './journal/note.ts'
 import { clock, mean, present, round } from './numbers.ts'
 
-// The typed MCP tools' answers (see api/garmin.ts): plain rows, in the units Garmin Connect shows
+// The typed MCP tools' answers (see api/public.ts): plain rows, in the units Garmin Connect shows
 
 type Row = Record<string, unknown>
 

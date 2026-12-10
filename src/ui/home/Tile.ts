@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 
 // A figure of the home page: its label, its value and unit; what the caller adds sits under them
 export const Tile = <M>(

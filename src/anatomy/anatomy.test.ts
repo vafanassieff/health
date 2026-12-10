@@ -5,7 +5,7 @@ import { describe, it } from 'vitest'
 import { anatomyCatalog, put, testLayer } from '../../test/fixtures.ts'
 import { Storage } from '../ingest.ts'
 
-import { Anatomy, anatomyFile, anatomyResponse, readableCatalog } from './anatomy.ts'
+import { Anatomy, anatomyFile, readableCatalog } from './anatomy.ts'
 
 describe('the anatomy files', () => {
   it('serves only its two files, whatever the name asked', () => {
@@ -25,29 +25,6 @@ describe('the anatomy files', () => {
     ]) {
       expect(anatomyFile(name), name).toBeNull()
     }
-  })
-
-  it('answers a file, then 304 for the copy the browser has, every answer revalidated', async () => {
-    const bytes = new Uint8Array([103, 108, 84, 70])
-    const found = anatomyResponse({
-      _tag: 'Found',
-      etag: '"4-1"',
-      type: 'model/gltf-binary',
-      bytes,
-    })
-    expect(found.status).toBe(200)
-    expect(Object.fromEntries(found.headers)).toMatchObject({
-      'content-type': 'model/gltf-binary',
-      etag: '"4-1"',
-      'cache-control': 'private, no-cache',
-    })
-    expect(new Uint8Array(await found.arrayBuffer())).toEqual(bytes)
-    const same = anatomyResponse({ _tag: 'NotModified', etag: '"4-1"' })
-    expect(same.status).toBe(304)
-    expect(same.headers.get('etag')).toBe('"4-1"')
-    expect(same.headers.get('cache-control')).toBe('private, no-cache')
-    expect(anatomyResponse({ _tag: 'Missing' }).status).toBe(404)
-    expect(anatomyResponse({ _tag: 'Broken', message: 'kind' }).status).toBe(500)
   })
 })
 

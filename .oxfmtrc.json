@@ -7,15 +7,7 @@
   "tabWidth": 2,
   "trailingComma": "es5",
   "useTabs": false,
-  "ignorePatterns": [
-    "**/dist",
-    "**/.output",
-    "**/tree.gen.ts",
-    ".claude/**",
-    "data/**",
-    "drizzle/**/snapshot.json",
-    "drizzle-auth/**/snapshot.json"
-  ],
+  "ignorePatterns": ["**/dist", ".claude/**", "data/**"],
   "experimentalSortImports": {
     "groups": [
       ["side_effect"],

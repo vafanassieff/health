@@ -4,7 +4,7 @@ import { Html } from 'effect/ui/html'
 
 import { Json, WebRpcs } from '../../api/rpcs.ts'
 import { instantOf } from '../../caffeine/intake.ts'
-import { duration, fmt } from '../../components/format.ts'
+import { duration, fmt } from '../../format.ts'
 import { clipUrl } from '../../strength/demos.ts'
 import { PLACE_LABEL } from '../../strength/dose.ts'
 import { EFFORT_LABEL, EFFORTS, EQUIPMENT_LABEL, setsSummary } from '../../strength/loads.ts'

@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt } from '../../../components/format.ts'
+import { fmt } from '../../../format.ts'
 import type { HomeSessionView } from '../../../strength/strength.ts'
 
 import { Start } from './parts.ts'

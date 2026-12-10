@@ -1,8 +1,8 @@
 import type { MapOptions } from 'maplibre-gl'
 
-import { type Ground, RELIEF, reliefStops, SHADING } from '../../components/race-scene.ts'
 import type { Dem, Ortho } from '../../races/terrarium.ts'
 
+import { type Ground, RELIEF, reliefStops, SHADING } from './race-scene.ts'
 import { pointsOf, routeOf, type TrackPoint } from './track.ts'
 
 // The race map's style, without a map: its sources (the elevation, the photos, the course) and

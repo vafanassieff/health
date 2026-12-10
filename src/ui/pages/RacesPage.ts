@@ -4,7 +4,7 @@ import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import type { RacesView } from '../../api/views.ts'
-import { duration, fmt, longDay } from '../../components/format.ts'
+import { duration, fmt, longDay } from '../../format.ts'
 import { GetRaces } from '../queries/GetRaces.ts'
 import { AppRoute } from '../routes.ts'
 

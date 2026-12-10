@@ -15,6 +15,8 @@ import {
 } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 
+import type { Bounds } from '../../races/terrarium.ts'
+
 import {
   followCamera,
   middle,
@@ -23,9 +25,7 @@ import {
   orbitCamera,
   touchMovesMap,
   wheelMovesMap,
-} from '../../components/race-scene.ts'
-import type { Bounds } from '../../races/terrarium.ts'
-
+} from './race-scene.ts'
 import type { MapScene } from './RaceMap.ts'
 import { EXAGGERATION, paletteOf, PHOTO_LAYERS, styleOf, tintOf, visibility } from './style.ts'
 import {

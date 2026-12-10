@@ -1,8 +1,9 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt } from '../../components/format.ts'
-import { measureFraction, shownLimit } from '../../components/gauge.ts'
+import { fmt } from '../../format.ts'
 import type { Light, Measure, Verdict } from '../../today.ts'
+
+import { measureFraction, shownLimit } from './gauge.ts'
 
 // The verdict on the night (the `today` part of the home page): the light, its advice and its
 // reasons, beside a gauge of the two measures against their normal

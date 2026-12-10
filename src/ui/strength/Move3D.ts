@@ -2,13 +2,12 @@ import { Effect, Schema, Stream } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
-// A drawn move as a 3D mannequin (components/move-3d-engine.ts): moving, or still (a list's
+// A drawn move as a 3D mannequin (move-3d-engine.ts): moving, or still (a list's
 // thumbnail, or when the visitor asks for less motion). The engine and three.js are a chunk of
 // their own, fetched by the figure once it is in the page: the server never loads them, nor does
 // a page without a drawn move.
 
-const engine = () =>
-  Promise.all([import('../../components/move-3d-engine.ts'), import('../../strength/moves.ts')])
+const engine = () => Promise.all([import('./move-3d-engine.ts'), import('../../strength/moves.ts')])
 
 // The engine's chunk fetched: whether it came
 export const LoadEngine = Mount.make('LoadEngine', {}, () =>

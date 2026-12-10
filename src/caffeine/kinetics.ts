@@ -1,7 +1,7 @@
 import { Option } from 'effect'
 
-import { clock } from '../components/format.ts'
 import { addDays, minuteOf, parisInstant, parisWall } from '../days.ts'
+import { clock } from '../format.ts'
 import type { Plan } from '../sleep-insights.ts'
 
 import { type CaffeineRow, type Instant, instantOf } from './intake.ts'

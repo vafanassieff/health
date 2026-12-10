@@ -5,7 +5,7 @@ import { Html } from 'effect/ui/html'
 
 import { WebRpcs } from '../../api/rpcs.ts'
 import { InstantSchema } from '../../caffeine/intake.ts'
-import { dayLabel } from '../../components/format.ts'
+import { dayLabel } from '../../format.ts'
 import type { Variant } from '../../strength/program.ts'
 import type { StrengthView } from '../../strength/strength.ts'
 import { type CatalogState, catalogState, GetCatalog } from '../catalog.ts'

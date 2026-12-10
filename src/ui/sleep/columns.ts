@@ -1,4 +1,4 @@
-import { dayLabel } from '../../components/format.ts'
+import { dayLabel } from '../../format.ts'
 import type { SleepNight } from '../../stats.ts'
 import { shortDay } from '../charts/shared.ts'
 

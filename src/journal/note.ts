@@ -13,7 +13,7 @@ const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u))
 // note undecodable.
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -2, maximum: 2 }))
 
-// A pain pinned on the body map (routes/body.tsx) or logged with log_note: the structure is an id
+// A pain pinned on the body map (ui/pages/BodyPage.ts) or logged with log_note: the structure is an id
 // of data/anatomy/structures.json (e.g. vastus_lateralis_r)
 export const NoteBodyJson = Schema.Struct({
   structure: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,64}$/u)),

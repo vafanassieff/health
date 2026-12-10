@@ -1,7 +1,7 @@
 import type { Html } from 'effect/ui/html'
 
 import { INSIGHT_MIN_DAYS, MIN_NIGHTS, TAG_BEFORE_DAYS } from '../../api/periods.ts'
-import { clock, fmt, hours, numericDay } from '../../components/format.ts'
+import { clock, fmt, hours, numericDay } from '../../format.ts'
 import type {
   BedtimeBucket,
   Dinner,

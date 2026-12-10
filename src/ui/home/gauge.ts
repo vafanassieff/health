@@ -1,4 +1,4 @@
-import type { Measure } from '#src/today.ts'
+import type { Measure } from '../../today.ts'
 
 // The Today gauge's numbers, without I/O: where tonight's value sits on the verdict's own scale,
 // and the limit as the legend shows it

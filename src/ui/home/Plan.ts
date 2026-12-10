@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 import type { Morning } from '../../stats.ts'
 import { PLACE_LABEL } from '../../strength/dose.ts'
 import type { Burn } from '../../today.ts'

@@ -7,7 +7,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import type { Catalog, Structure } from '../../anatomy/catalog.ts'
 import { Refused } from '../../api/rpcs.ts'
-import { dayLabel } from '../../components/format.ts'
+import { dayLabel } from '../../format.ts'
 import { type BodyNote, bodyHistory } from '../../journal/history.ts'
 import type { JournalNote } from '../../journal/note.ts'
 import { AttachBodyScene, BodySceneMessage } from '../body/BodyScene.ts'

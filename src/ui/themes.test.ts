@@ -2,15 +2,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
-import { RELIEF, SHADING } from '../components/race-scene.ts'
 import { THEMES } from '../features.ts'
+
+import { RELIEF, SHADING } from './map/race-scene.ts'
 
 // The two themes (public/themes): each sheet complete on its own, so a page cannot be styled in
 // one and bare in the other. Both stay readable: text 4.5:1 on what it sits on (WCAG 2), classic
 // in light and in dark; marks, the palette's own bar; the phone's tab bar clear of the screen's
 // edges; motion only for whoever has not asked to reduce it.
 
-const ROOT = new URL('../../', import.meta.url)
+const ROOT = new URL('../..', import.meta.url)
 const read = (path: string) => readFileSync(new URL(path, ROOT), 'utf8')
 const readIfThere = (path: string) => (existsSync(new URL(path, ROOT)) ? read(path) : '')
 const sheet = (theme: string) =>
@@ -275,7 +276,7 @@ describe('the tokens', () => {
 
   it('styles the OAuth pages with paper’s values', () => {
     // Plain HTML from the server, with a copy of the tokens they use
-    const copies = ['src/server/oauth.ts', 'src/oauth/http.ts']
+    const copies = ['src/server/oauth.ts']
       .map((path) => readIfThere(path))
       .filter((source) => source !== '')
       .map((source) =>
@@ -316,9 +317,8 @@ const sources = (directory: string, extension: string, deep: boolean): ReadonlyA
         )
         .map((name) => read(`${directory}/${name}`))
     : []
-// The pages in Effect UI and, until they are all ported, the old ones in React
+// The pages
 const UI = sources('src/ui', '.ts', true)
-const REACT = [...sources('src/routes', '.tsx', false), ...sources('src/components', '.tsx', false)]
 
 // What an opening bracket at `open` encloses, quotes skipped
 const enclosed = (source: string, open: number) => {
@@ -365,16 +365,14 @@ const wordsOf = (expression: string): ReadonlyArray<string> =>
     })
     .filter((word) => /^[a-z][\w-]*$/iu.test(word))
 
-// Effect UI: `.class(…)`, `classNames(…)`, a `class` attribute. React: `className`.
+// `.class(…)`, `classNames(…)`, a `class` attribute, an element's `className` set by a mount
 const classWords = (source: string): ReadonlyArray<string> => [
-  ...[...source.matchAll(/\.class\(|\bclassNames\(|\bclassName=\{/gu)].flatMap((match) =>
+  ...[...source.matchAll(/\.class\(|\bclassNames\(/gu)].flatMap((match) =>
     wordsOf(enclosed(source, match.index + match[0].length - 1))
   ),
   ...[
-    ...source.matchAll(
-      /\bclassName=("[^"]*")|\bclass:\s*('[^']*')|\('class',\s*('[^']*')|\.className = (.*)$/gmu
-    ),
-  ].flatMap((match) => wordsOf(match[1] ?? match[2] ?? match[3] ?? match[4] ?? '')),
+    ...source.matchAll(/\bclass:\s*('[^']*')|\('class',\s*('[^']*')|\.className = (.*)$/gmu),
+  ].flatMap((match) => wordsOf(match[1] ?? match[2] ?? match[3] ?? '')),
 ]
 
 // Classes the markup carries that need no rule: the name of a page or of one of its parts, set
@@ -409,13 +407,8 @@ const propertiesIn = (source: string): ReadonlyArray<string> =>
     (match) => match[1] ?? match[2] ?? ''
   )
 const READ = new Set([
-  ...[
-    ...UI,
-    ...REACT,
-    ...sources('src/components', '.ts', false),
-    ...sources('src/anatomy', '.ts', false),
-  ].flatMap((source) => propertiesIn(source)),
-  // Built by number (components/parts.ts)
+  ...[...UI, ...sources('src/anatomy', '.ts', false)].flatMap((source) => propertiesIn(source)),
+  // Built by number (charts/parts.ts)
   ...ZONES.flatMap((zone) => [zone, `${zone}-ink`]),
 ])
 
@@ -433,7 +426,7 @@ describe('the two sheets', () => {
 
   it('finds the pages’ classes and properties', () => {
     // The reading above still reads: a page's classes, a chart's color, the race map's ground
-    const used = new Set([...UI, ...REACT].flatMap((source) => classWords(source)))
+    const used = new Set(UI.flatMap((source) => classWords(source)))
     for (const name of ['shell', 'active', 'choice', 'card', 'muted']) {
       expect(used, name).toContain(name)
     }
@@ -442,7 +435,7 @@ describe('the two sheets', () => {
 
   it.each(SHEETS)('styles every class the pages use, in $theme', ({ css }) => {
     const styled = classesOf(css)
-    const used = new Set([...UI, ...REACT].flatMap((source) => classWords(source)))
+    const used = new Set(UI.flatMap((source) => classWords(source)))
     expect([...used].filter((name) => !styled.has(name) && !HOOKS.has(name)).toSorted()).toEqual([])
     // A hook that got a rule is no longer one
     expect([...HOOKS].filter((name) => styled.has(name))).toEqual([])

@@ -1,6 +1,6 @@
-import type { Bounds } from '../races/terrarium.ts'
+import type { Bounds } from '../../races/terrarium.ts'
 
-import type { TrackPoint } from './race-map.tsx'
+import type { TrackPoint } from './track.ts'
 
 // The race map's ground and camera, without a map: the relief's colors and their stops over the
 // course's altitudes, which ground is drawn, the flight's and the orbit's cameras, and what a press
@@ -8,7 +8,7 @@ import type { TrackPoint } from './race-map.tsx'
 
 export type Center = readonly [lon: number, lat: number]
 
-// The ground, low to high, and its shading: CSS token and fallback (src/styles.test.ts holds every
+// The ground, low to high, and its shading: CSS token and fallback (ui/themes.test.ts holds every
 // one at 3:1 under the course's marks, and each fallback to the sheet's value)
 export const RELIEF = [
   ['--relief-1', '#f2f1ec'],

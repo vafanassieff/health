@@ -22,8 +22,8 @@ import {
   DEFAULT_BEDTIME_MIN,
 } from '../caffeine/kinetics.ts'
 import { HIGH_MG, MIN_NIGHTS } from '../caffeine/sleep.ts'
-import { clock } from '../components/format.ts'
 import { addDays, mondayOf, parisToday } from '../days.ts'
+import { clock } from '../format.ts'
 import { COURSE_ACTIVITIES } from '../garmin/course-builder.ts'
 import { GarminCourses } from '../garmin/courses.ts'
 import { GarminLogin } from '../garmin/login.ts'

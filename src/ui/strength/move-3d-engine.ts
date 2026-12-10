@@ -25,7 +25,7 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-import { lengthOf, type Move, poseAt, type Prop } from '#src/strength/moves.ts'
+import { lengthOf, type Move, poseAt, type Prop } from '../../strength/moves.ts'
 import {
   fixedShapes,
   type Joints3,
@@ -34,7 +34,7 @@ import {
   type Shape3,
   type V3,
   viewOf,
-} from '#src/strength/moves3d.ts'
+} from '../../strength/moves3d.ts'
 
 // The drawn moves done by a 3D mannequin in the manner of a coach app's (a smooth grey body, an
 // orange shirt, black shorts, dark shoes, on white with its shadow). The body is Quaternius's

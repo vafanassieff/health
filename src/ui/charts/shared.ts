@@ -3,29 +3,26 @@ import { Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { clock, duration, fmt, hours, pace } from '../../components/format.ts'
+import { clock, duration, fmt, hours, pace } from '../../format.ts'
 
 // What the web pages' charts share. They are plain SVG: thin marks, recessive axes, a hover
 // readout, a table view (the values are reachable without the pointer). Colors come from the CSS
 // tokens of the theme.
 //
-// A chart's props are plain data, so a value's format is named instead of being a function. The old
-// React calls translate as:
+// A chart's props are plain data, so a value's format is named instead of being a function:
 //
-//   format={(v) => fmt(v)}             → format: { kind: 'number' }
-//   format={(v) => fmt(v, 1)}          → format: { kind: 'number', digits: 1 }
-//   format={(v) => `${fmt(v)} mg`}     → format: { kind: 'number', unit: 'mg' }
-//   format={(v) => `${fmt(v)} m`}      → format: { kind: 'number', unit: 'm' }
-//   format={pace}                      → format: { kind: 'pace' }        5:12, from seconds per km
-//   format={hours}                     → format: { kind: 'hours' }       2 h 05, from seconds
-//   format={duration}                  → format: { kind: 'duration' }    1:02:05, from seconds
-//   format={clock} / clock={clock}     → format: { kind: 'clock' }       23:40, from minutes from noon
-//   format={atMinute} (cafe.tsx)       → format: { kind: 'minuteOfDay' } 13:52, from minutes from midnight
+//   { kind: 'number' }                 12, a whole number
+//   { kind: 'number', digits: 1 }      12,3
+//   { kind: 'number', unit: 'mg' }     120 mg
+//   { kind: 'pace' }                   5:12, from seconds per km
+//   { kind: 'hours' }                  2 h 05, from seconds
+//   { kind: 'duration' }               1:02:05, from seconds
+//   { kind: 'clock' }                  23:40, from minutes from noon
+//   { kind: 'minuteOfDay' }            13:52, from minutes from midnight
 //
-// StackedColumns keeps `unit` and `digits` as they were (unit="km", digits={0}). Its functions
-// became data: `x` is a column's `key`, `label` and `tick` its optional `label` and `tick` (left
-// out, they are the old defaults: "Semaine du 3 nov." and "3 nov." from the key, a day), and each
-// series' `value: (row) => number` is the column's `values`, one per series, in the series' order.
+// StackedColumns takes its `unit` and `digits` apart. A column is its `key` (a day), its optional
+// `label` and `tick` (left out: "Semaine du 3 nov." and "3 nov." from the key) and its `values`,
+// one per series, in the series' order.
 
 export const ValueFormat = Schema.Union([
   Schema.Struct({

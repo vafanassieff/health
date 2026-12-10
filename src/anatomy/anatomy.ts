@@ -33,37 +33,6 @@ export type AnatomyAnswer =
       readonly bytes: Uint8Array<ArrayBuffer>
     }
 
-// Kept, but checked again at each use: a regenerated model is seen at once
-const CACHE = 'private, no-cache'
-
-export const anatomyResponse = (answer: AnatomyAnswer): Response => {
-  switch (answer._tag) {
-    case 'Missing':
-      return new Response('Not found\n', {
-        status: 404,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      })
-    case 'Broken':
-      return new Response(`The anatomy catalog is unreadable: ${answer.message}\n`, {
-        status: 500,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      })
-    case 'NotModified':
-      return new Response(null, {
-        status: 304,
-        headers: { etag: answer.etag, 'cache-control': CACHE },
-      })
-    case 'Found':
-      return new Response(answer.bytes, {
-        headers: {
-          'content-type': answer.type,
-          etag: answer.etag,
-          'cache-control': CACHE,
-        },
-      })
-  }
-}
-
 // structures.json is there but cannot be read as the catalog
 export class CatalogBroken extends Schema.TaggedError<CatalogBroken>()('CatalogBroken', {
   message: Schema.String,

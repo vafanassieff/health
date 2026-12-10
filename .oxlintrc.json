@@ -8,7 +8,7 @@
     "perf": "warn",
     "style": "off"
   },
-  "ignorePatterns": ["node_modules", "dist", "**/.output", "**/tree.gen.ts", ".claude", "data"],
+  "ignorePatterns": ["node_modules", "dist", ".claude", "data"],
   "rules": {
     "jsdoc/require-returns": "off",
     "jsdoc/require-param": "off",
@@ -66,7 +66,7 @@
   },
   "overrides": [
     {
-      "files": ["**/*.ts", "**/*.tsx"],
+      "files": ["**/*.ts"],
       "plugins": ["typescript"],
       "env": {
         "builtin": true
@@ -96,18 +96,7 @@
         "typescript/no-non-null-asserted-nullish-coalescing": "error",
         "typescript/no-non-null-assertion": "error",
         "typescript/no-require-imports": "error",
-        "typescript/only-throw-error": [
-          "error",
-          {
-            "allow": [
-              {
-                "from": "package",
-                "package": "@tanstack/router-core",
-                "name": ["Redirect", "NotFoundError"]
-              }
-            ]
-          }
-        ],
+        "typescript/only-throw-error": "error",
         "typescript/no-unnecessary-condition": "error",
         "typescript/prefer-literal-enum-member": "error",
         "typescript/prefer-reduce-type-parameter": "error",

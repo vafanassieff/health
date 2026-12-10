@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { dayLabel } from '../../../components/format.ts'
+import { dayLabel } from '../../../format.ts'
 import type { PainFlag } from '../../../strength/pain.ts'
 import type { StrengthView } from '../../../strength/strength.ts'
 import { AppRoute } from '../../routes.ts'

@@ -2,9 +2,8 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html'
 
-import { groundOf, pressed } from '../../components/race-scene.ts'
-
 import type { RaceMapView } from './map.ts'
+import { groundOf, pressed } from './race-scene.ts'
 
 // A race's course in 3D, on its elevation tiles (MapLibre GL, in the browser only: its module is
 // loaded once the map nears the screen, never during server rendering; see map.ts). The page

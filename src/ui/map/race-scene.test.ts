@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import type { TrackPoint } from './race-map.tsx'
 import {
   followCamera,
   GLIDE_MS,
@@ -14,6 +13,7 @@ import {
   touchMovesMap,
   wheelMovesMap,
 } from './race-scene.ts'
+import type { TrackPoint } from './track.ts'
 
 const COLORS = ['#000001', '#000002', '#000003', '#000004', '#000005']
 

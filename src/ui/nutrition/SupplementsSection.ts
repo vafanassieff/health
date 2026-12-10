@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt, numericDay, plural } from '../../components/format.ts'
+import { fmt, numericDay, plural } from '../../format.ts'
 import type { Moment, NutrientTotal, SupplementDay } from '../../nutrition/supplements.ts'
 
 // Today's supplements by moment, each one's rhythm, and every nutrient's daily average against

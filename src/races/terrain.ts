@@ -53,17 +53,6 @@ export interface AreaFile {
   readonly type: string
 }
 
-// A served area's file as the answer: 404 when none, else cached a day (start.ts's default is
-// no-store, and a map asks for hundreds of tiles)
-export const tileResponse = (found: Option.Option<AreaFile>) =>
-  Option.match(found, {
-    onNone: () => new Response('Not found\n', { status: 404 }),
-    onSome: ({ bytes, type }) =>
-      new Response(new Uint8Array(bytes), {
-        headers: { 'content-type': type, 'cache-control': 'private, max-age=86400' },
-      }),
-  })
-
 // The zoom the server samples at: 9.5 m a pixel at 46° N, past the DEM's own detail at AWS
 const SAMPLE_ZOOM = 14
 const TILE_BYTES = 2 * 1024 * 1024

@@ -15,7 +15,7 @@ import type { AccessTokenRow, ClientRow, GrantRow } from './schema.ts'
 // send the browser to /authorize, where the owner, logged in to the web app, allows them, then
 // trade the code for tokens with PKCE (S256). Access tokens last an hour, refresh tokens 30 days,
 // rotated at each use. Only their SHA-256 is kept, in AUTH_DATABASE_PATH. A new password revokes
-// every grant (see routes/auth/password.ts); /access revokes one.
+// every grant (see server/session.ts); /access revokes one.
 
 export const SCOPE = 'mcp'
 const ACCESS_MS = 3_600_000

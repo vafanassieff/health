@@ -4,7 +4,7 @@ import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import type { ActivitiesView } from '../../api/views.ts'
-import { dayLabel, duration, fmt, localTime, pace, sport } from '../../components/format.ts'
+import { dayLabel, duration, fmt, localTime, pace, sport } from '../../format.ts'
 import { GetActivities } from '../queries/GetActivities.ts'
 import { AppRoute } from '../routes.ts'
 

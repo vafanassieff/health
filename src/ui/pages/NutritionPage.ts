@@ -4,7 +4,7 @@ import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { NUTRITION_SPANS } from '../../api/periods.ts'
-import { dayLabel, fmt } from '../../components/format.ts'
+import { dayLabel, fmt } from '../../format.ts'
 import type { NutritionView } from '../../nutrition/nutrition.ts'
 import { LEAN_WINDOW_DAYS } from '../../nutrition/peak.ts'
 import { LineChart } from '../charts/LineChart.ts'

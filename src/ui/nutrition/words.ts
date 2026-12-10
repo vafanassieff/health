@@ -1,4 +1,4 @@
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 import type { NutritionPlan, DayType } from '../../nutrition/plan.ts'
 import {
   MIN_SLOPE_SPAN_DAYS,

@@ -1,7 +1,7 @@
 import { MIN_NIGHTS, TAG_BEFORE_DAYS } from './api/periods.ts'
 import type { Instant } from './caffeine/intake.ts'
-import { clock, fmt, hours } from './components/format.ts'
 import { addDays, earlierDay } from './days.ts'
+import { clock, fmt, hours } from './format.ts'
 import type { MealRow } from './meals/meal.ts'
 import { mean, median, present, round, spread } from './numbers.ts'
 import type { Classified } from './nutrition/day-type.ts'

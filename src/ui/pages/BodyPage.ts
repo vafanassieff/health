@@ -15,7 +15,7 @@ import {
 } from '../../anatomy/catalog.ts'
 import { BODY_PERIODS } from '../../api/periods.ts'
 import type { BodyHistoryView } from '../../api/views.ts'
-import { dayLabel } from '../../components/format.ts'
+import { dayLabel } from '../../format.ts'
 import { PAIN_KIND_LABEL, PAIN_WHEN_LABEL } from '../../journal/body-terms.ts'
 import { type BodyPin, heatOf } from '../../journal/history.ts'
 import { BodyPointJson, BodyScene, LayerJson, SideFilterJson } from '../body/BodyScene.ts'

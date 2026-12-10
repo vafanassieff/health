@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt, numericDay } from '../../components/format.ts'
+import { fmt, numericDay } from '../../format.ts'
 import type { Lever, LeverKey } from '../../nutrition/levers.ts'
 import type { NutritionView } from '../../nutrition/nutrition.ts'
 import {

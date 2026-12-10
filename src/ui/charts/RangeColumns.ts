@@ -25,7 +25,7 @@ import {
 //             minutes?  the real time between the two, when the clock changed in between (DST)
 //   color   a CSS color (`var(--series-1)`)
 //   title   the chart's label
-//   clock?  how a time is written, { kind: 'clock' } when left out (the old clock={clock})
+//   clock?  how a time is written, { kind: 'clock' } when left out
 //
 //   RangeColumns(h, {
 //     key: 'bedtimes',

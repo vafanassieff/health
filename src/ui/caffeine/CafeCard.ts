@@ -23,7 +23,7 @@ import {
   SHORT_SLEEP_EXTRA_KCAL,
   STANDARD_COFFEE_MG,
 } from '../../caffeine/kinetics.ts'
-import { fmt, hours, plural } from '../../components/format.ts'
+import { fmt, hours, plural } from '../../format.ts'
 import { CaffeineTag } from '../queries/tags.ts'
 import { AppRoute } from '../routes.ts'
 import { Api } from '../rpc.ts'

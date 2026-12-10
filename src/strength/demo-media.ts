@@ -68,33 +68,6 @@ export const rangeOf = (header: string | null, size: number) => {
   return start > end || start >= size ? 'unsatisfiable' : { start, end }
 }
 
-// The answer for a clip's file: the whole, or the range a video element asks (Safari asks for
-// ranges only), kept a month (an animation never changes)
-export const demoResponse = (found: Option.Option<DemoBytes>, rangeHeader: string | null) => {
-  if (Option.isNone(found)) return new Response('Not found\n', { status: 404 })
-  const { bytes, type } = found.value
-  const headers = {
-    'content-type': type,
-    'cache-control': 'private, max-age=2592000',
-    'accept-ranges': 'bytes',
-  }
-  const range = rangeOf(rangeHeader, bytes.length)
-  if (range === 'unsatisfiable') {
-    return new Response(null, {
-      status: 416,
-      headers: { ...headers, 'content-range': `bytes */${bytes.length}` },
-    })
-  }
-  if (range === null) return new Response(new Uint8Array(bytes), { headers })
-  return new Response(new Uint8Array(bytes.subarray(range.start, range.end + 1)), {
-    status: 206,
-    headers: {
-      ...headers,
-      'content-range': `bytes ${range.start}-${range.end}/${bytes.length}`,
-    },
-  })
-}
-
 export class DemoMedia extends Context.Service<
   DemoMedia,
   {

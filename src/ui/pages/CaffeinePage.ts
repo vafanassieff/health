@@ -12,7 +12,7 @@ import {
   type MetricKey,
   MIN_NIGHTS,
 } from '../../caffeine/sleep.ts'
-import { clock, dayLabel, fmt } from '../../components/format.ts'
+import { clock, dayLabel, fmt } from '../../format.ts'
 import { CafeCard } from '../caffeine/CafeCard.ts'
 import { LineChart } from '../charts/LineChart.ts'
 import { shortDay } from '../charts/shared.ts'

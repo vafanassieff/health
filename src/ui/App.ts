@@ -46,7 +46,7 @@ const PageLink = <M>(h: Html.H<M>, page: Page, path: string) => {
     .children(page.label)
 }
 
-// A plain form: the server ends the session and redirects (see server/auth.ts)
+// A plain form: the server ends the session and redirects (see server/session.ts)
 const LogoutForm = <M>(h: Html.H<M>) =>
   h.form
     .attrs({ method: 'post', action: '/auth/logout' })

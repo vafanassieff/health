@@ -4,8 +4,8 @@ import { type Object3D, Quaternion, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { lengthOf, MOVES, type MoveId, poseAt } from '#src/strength/moves.ts'
-import { joints3 } from '#src/strength/moves3d.ts'
+import { lengthOf, MOVES, type MoveId, poseAt } from '../../strength/moves.ts'
+import { joints3 } from '../../strength/moves3d.ts'
 
 import { Rig } from './move-3d-engine.ts'
 

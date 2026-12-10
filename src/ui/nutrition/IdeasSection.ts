@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-import { fmt } from '../../components/format.ts'
+import { fmt } from '../../format.ts'
 import { type DayIdeas, FOODS, type Slot } from '../../nutrition/ideas.ts'
 import { SNACK_WINDOW_H } from '../../nutrition/levers.ts'
 import type { DayTarget, DayType } from '../../nutrition/plan.ts'

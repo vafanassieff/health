@@ -1,5 +1,5 @@
-import { fmt, hours, plural } from '../components/format.ts'
 import { addDays, daysBetween, mondayOf, parisMinutesFromNoon } from '../days.ts'
+import { fmt, hours, plural } from '../format.ts'
 import { mean, round } from '../numbers.ts'
 
 import type { NutritionPlan } from './plan.ts'
