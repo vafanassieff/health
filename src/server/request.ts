@@ -20,12 +20,14 @@ const LOCAL = ['localhost', '127.0.0.1', '[::1]']
 
 const local = (request: Request) => LOCAL.includes(urlOf(request).hostname)
 
-// The app's address as its clients see it: https behind the TLS proxy, as is on localhost. The
-// MCP's URL (`${origin}/mcp`) is the resource OAuth tokens are for.
-export const publicOrigin = (request: Request) => {
-  const url = urlOf(request)
-  return local(request) ? url.origin : `https://${url.host}`
+// The app's address as its clients see it, from the Host they named: https behind the TLS proxy,
+// as is on localhost. The MCP's URL (`${origin}/mcp`) is the resource OAuth tokens are for.
+export const originOf = (host: string | undefined) => {
+  const url = URL.parse(`http://${host ?? 'localhost'}/`) ?? new URL('http://localhost/')
+  return LOCAL.includes(url.hostname) ? url.origin : `https://${url.host}`
 }
+
+export const publicOrigin = (request: Request) => originOf(request.headers.host)
 
 // A cookie is Secure but on http://localhost (the app behind a TLS proxy sees http)
 export const secureCookie = (request: Request) => !local(request)

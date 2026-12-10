@@ -1,6 +1,6 @@
 import { Effect, Option } from 'effect'
 import { HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http'
-import { RpcTest } from 'effect/rpc'
+import { RpcClient, RpcTest } from 'effect/rpc'
 import { Router } from 'effect/ui'
 import { HtmlServer } from 'effect/ui/html'
 
@@ -86,6 +86,8 @@ export const layer = HttpRouter.use(
         return render.pipe(
           Effect.provide(Router.static({ routes: AppRoute, url: request.url })),
           Effect.provideService(Api, api),
+          // The site's name, for the calls that print its address (the MCP's URL)
+          RpcClient.withHeaders({ host: request.headers.host ?? 'localhost' }),
           Effect.map((rendered) => html(document(rendered, assets), status))
         )
       }

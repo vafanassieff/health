@@ -1,6 +1,5 @@
 import { Effect, Option, Schema } from 'effect'
 
-import { Anatomy, readableCatalog } from '../anatomy/anatomy.ts'
 import { Caffeine } from '../caffeine/caffeine.ts'
 import {
   ClockSchema,
@@ -30,7 +29,6 @@ import { GarminCourses } from '../garmin/courses.ts'
 import { GarminLogin } from '../garmin/login.ts'
 import { buildWorkout, findExercises, WorkoutSchema } from '../garmin/workout-builder.ts'
 import { GarminWorkouts } from '../garmin/workouts.ts'
-import { bodyHistory } from '../journal/history.ts'
 import { Journal } from '../journal/log.ts'
 import { JournalNoteJson, NoteBodyJson } from '../journal/note.ts'
 import { MealJson } from '../meals/meal.ts'
@@ -50,6 +48,7 @@ import { withingsStatus } from '../withings/sync.ts'
 
 import { SLEEP_PERIODS } from './periods.ts'
 import { BadRequest, Day, NotFound, tool, type Tool, type ToolServices } from './tool.ts'
+import { bodyHistoryOf } from './views.ts'
 
 // The Garmin data and the watch's workouts: each tool an MCP tool (its name) and an OpenAPI
 // operation (under /api). A tool of an optional part of the app (see features.ts) carries its
@@ -406,12 +405,7 @@ const bodyHistoryTool = tool(
         })
       ),
     }),
-    handler: (input) =>
-      Effect.gen(function* () {
-        const { from, to, notes } = yield* Tools.use((tools) => tools.bodyNotes(input.days ?? 30))
-        const catalog = yield* Anatomy.use(readableCatalog)
-        return bodyHistory({ from, to }, notes, catalog)
-      }),
+    handler: (input) => bodyHistoryOf(input.days ?? 30),
   }
 )
 

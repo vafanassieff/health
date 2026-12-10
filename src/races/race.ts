@@ -13,6 +13,7 @@ import {
   timeline,
   type Timeline,
 } from './pacing.ts'
+import { type Slug, SlugSchema } from './slug.ts'
 
 // A race's files and what get_race says of them, without I/O. In data/races/: <slug>.gpx (the
 // course, the source of truth), <slug>.json (its facts), <slug>.plan.json (the plan the MCP writes).
@@ -29,11 +30,7 @@ export const HHMMSchema = Schema.String.check(
 ).pipe(Schema.brand('HHMM'))
 export type HHMM = typeof HHMMSchema.Type
 
-export const SlugSchema = Schema.String.check(
-  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
-  Schema.isMaxLength(64)
-).pipe(Schema.brand('Slug'))
-export type Slug = typeof SlugSchema.Type
+export { type Slug, SlugSchema }
 
 // "Marathon du Mont-Blanc", 2027-06-27 → marathon-du-mont-blanc-2027 (the year once); null when
 // no letter or digit is left
