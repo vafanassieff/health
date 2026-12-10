@@ -458,8 +458,20 @@ src/
     workout-builder.ts  workout inputs (paces, HR, durations, exercises) → Garmin's JSON
     workouts.ts         create / schedule / unschedule / delete, then refresh the calendar
     cli.ts              pnpm garmin login | status | logout | sync
-  api/                  oRPC: garmin.ts (public procedures = MCP tools), web.ts (the pages'),
-                        handlers.ts (/mcp, /api, /rpc), client.ts (the pages' typed client)
+  api/                  the public API, one list of tools (tool.ts, public.ts) served as MCP
+                        (mcp.ts, /mcp) and REST with its OpenAPI (rest.ts, /api); the pages' own
+                        calls: their contract (rpcs.ts), their views (views.ts), /rpc (rpc.ts)
+  server/               the HTTP server (effect/http's router): main.ts (Node, the jobs), dev.ts
+                        (under Vite), routes.ts (every route), gate.ts (the password in front of
+                        everything, the headers), session.ts (login, logout, the password),
+                        oauth.ts, withings.ts, upload.ts (a race's GPX), files.ts (animations,
+                        anatomy, map tiles), pages.ts (the pages, rendered), assets.ts (the
+                        client's bundle)
+  ui/                   the pages, Effect UI: App.ts (the shell), routes.ts (the routes and the
+                        optional part each belongs to), pages/ (one component a page), queries/
+                        (what a page reads), charts/ (plain SVG), map/ (the race's 3D map,
+                        MapLibre), body/ (the body map's 3D scene), strength/ (the session
+                        player, the 3D moves), client.ts (the browser's entry)
   oauth/                the MCP's OAuth server: schema, service, consent page, metadata
   races/                the races: gpx.ts, course.ts (profile, segments), pacing.ts, race.ts (the
                         files and get_race's view), terrarium.ts (elevation tiles), area.ts (a
@@ -468,12 +480,15 @@ src/
                         areas downloaded from IGN)
   app.ts                the app's layers, composed once: Storage, Garmin, Withings, Services, App
   main.ts               the Node platform and runMain, for the CLIs and one-off scripts
-  schema.ts, db.ts      drizzle schema and the SQLite connection, migrated at startup
+  tables.ts, db.ts      the tables' rows and the SQLite connection (effect/sql), migrated at
+                        startup from migrations/ (app/, auth/: numbered SQL files)
+  features.ts           the themes and the optional parts; settings.ts, their file and /settings
   fit.ts, connect.ts    FIT files and Garmin Connect's JSON → rows
   ingest.ts, export.ts  data/ → SQLite; the GDPR export zip → data/
   reader.ts             the MCP's read-only SQL, in a child process killed past 30 s
   tools.ts, stats.ts    the MCP's and the web pages' queries
-  auth.ts               the password, the session cookie, the gate in front of everything
+  auth.ts               the password and the web sessions
+  format.ts             the pages' formats (paces, durations, dates), in French
   journal/              the journal: a note and its pinned pain (note.ts), the writer (log.ts),
                         the body history (history.ts)
   caffeine/             an intake and the drink catalog (intake.ts), the decay, cut-off and views
@@ -494,8 +509,6 @@ src/
                         demo-media.ts (the animations fetched from Garmin and kept)
   anatomy/              the body map's model: its catalog, search and checks (catalog.ts), the
                         files in DATA_DIR/anatomy served read-only (anatomy.ts)
-  routes/               TanStack Start pages and endpoints
-  components/           the pages' charts (plain SVG) and formats, the race's 3D map (MapLibre), the body map's 3D scene
 ```
 
 </details>
@@ -580,7 +593,7 @@ src/
     `public/models/mannequin.glb`, stripped of its animations by `scripts/mannequin.py`), its
     bones turned each frame so its joints land on the drawing's: the trunk rigid, each limb solved
     for its own lengths and bent the way the drawing bends, a hand flat on the floor, closed on a
-    handle (three.js, one renderer for the page, `components/move-3d-engine.ts`). The server
+    handle (three.js, one renderer for the page, `ui/strength/move-3d-engine.ts`). The server
     fetches an animation from Garmin's public catalog the first time it is shown and keeps it in
     `data/demos/` (left out of the backups): the browser asks nobody else. The next exercise plays
     small during the rest.
