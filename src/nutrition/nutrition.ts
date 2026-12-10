@@ -1,11 +1,11 @@
 import { join } from 'node:path'
 
-import { sql } from 'drizzle-orm'
 import { Config, Context, Effect, FileSystem, Layer, Schema, Semaphore } from 'effect'
+import type { SqlError } from 'effect/sql'
 
 import type { NUTRITION_SPANS } from '../api/periods.ts'
 import { addDays, earlierDay, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 
 import { type Classified, dayType, type DoneSession, type PlannedSession } from './day-type.ts'
@@ -136,63 +136,55 @@ const decodeSupplements = Schema.decodeUnknownEffect(Schema.fromJsonString(Suppl
 // A day's sessions as read: its activities (moving time as the pages count it, minutes in HR zones
 // 4–5) and its calendar's workouts
 export const sessionsOn = Effect.fnUntraced(function* (day: string) {
-  const { use } = yield* Database
-  const done = yield* use((db) =>
-    db.all<DoneSession>(sql`
-      SELECT sport, coalesce(CASE WHEN moving_s > 0 THEN moving_s END, elapsed_s, 0) / 60.0 AS minutes,
-        distance_m / 1000.0 AS km,
-        (coalesce(hr_z4_s, 0) + coalesce(hr_z5_s, 0)) / 60.0 AS z45_minutes
-      FROM activities WHERE day = ${day} ORDER BY start_time`)
-  )
-  const planned = yield* use((db) =>
-    db.all<PlannedSession>(sql`
-      SELECT name, description, sport, steps, estimated_duration_s / 60.0 AS minutes,
-        estimated_distance_m / 1000.0 AS km
-      FROM planned_workouts WHERE day = ${day} ORDER BY id`)
-  )
+  const { sql } = yield* Database
+  const done = yield* sql<DoneSession>`
+    SELECT sport, coalesce(CASE WHEN moving_s > 0 THEN moving_s END, elapsed_s, 0) / 60.0 AS minutes,
+      distance_m / 1000.0 AS km,
+      (coalesce(hr_z4_s, 0) + coalesce(hr_z5_s, 0)) / 60.0 AS z45_minutes
+    FROM activities WHERE day = ${day} ORDER BY start_time`
+  const planned = yield* sql<PlannedSession>`
+    SELECT name, description, sport, steps, estimated_duration_s / 60.0 AS minutes,
+      estimated_distance_m / 1000.0 AS km
+    FROM planned_workouts WHERE day = ${day} ORDER BY id`
   return { done, planned }
 })
 
 // The zone-4 floor of the latest run with zone bounds: hr_zone_bounds holds each zone's top bound,
 // zone 3's is zone 4's floor
 export const z4Floor = Effect.gen(function* () {
-  const { use } = yield* Database
-  const [zones] = yield* use((db) =>
-    db.all<{ floor: number | null }>(sql`
-      SELECT json_extract(hr_zone_bounds, '$[3]') AS floor FROM activities
-      WHERE sport LIKE '%running%' AND hr_zone_bounds IS NOT NULL
-      ORDER BY start_time DESC LIMIT 1`)
-  )
+  const { sql } = yield* Database
+  const [zones] = yield* sql<{ floor: number | null }>`
+    SELECT json_extract(hr_zone_bounds, '$[3]') AS floor FROM activities
+    WHERE sport LIKE '%running%' AND hr_zone_bounds IS NOT NULL
+    ORDER BY start_time DESC LIMIT 1`
   return zones?.floor ?? null
 })
 
 // What the levers read over their windows: the days with an activity, the strength sessions and
 // the running km, each day's steps (none and 0, an unworn watch, left out), each night
 export const leverFactsOn = Effect.fnUntraced(function* (windows: LeverWindows) {
-  const { use } = yield* Database
+  const { sql } = yield* Database
   const { days, weeks, nights } = windows
-  const [counts] = yield* use((db) =>
-    db.all<{ active_days: number; strength_sessions: number; running_km: number }>(sql`
-      SELECT
-        (SELECT count(DISTINCT day) FROM activities WHERE day BETWEEN ${days.from} AND ${days.to})
-          AS active_days,
-        (SELECT count(*) FROM activities
-          WHERE sport = 'strength_training' AND day BETWEEN ${weeks.from} AND ${weeks.to})
-          AS strength_sessions,
-        (SELECT coalesce(sum(distance_m), 0) / 1000.0 FROM activities
-          WHERE sport LIKE '%running%' AND day BETWEEN ${weeks.from} AND ${weeks.to})
-          AS running_km`)
-  )
-  const steps = yield* use((db) =>
-    db.all<{ steps: number }>(sql`
-      SELECT steps FROM daily WHERE steps > 0 AND day BETWEEN ${days.from} AND ${days.to}
-      ORDER BY day`)
-  )
-  const slept = yield* use((db) =>
-    db.all<LeverFacts['nights'][number]>(sql`
-      SELECT sleep_s, sleep_start FROM daily WHERE day BETWEEN ${nights.from} AND ${nights.to}
-      ORDER BY day`)
-  )
+  const [counts] = yield* sql<{
+    active_days: number
+    strength_sessions: number
+    running_km: number
+  }>`
+    SELECT
+      (SELECT count(DISTINCT day) FROM activities WHERE day BETWEEN ${days.from} AND ${days.to})
+        AS active_days,
+      (SELECT count(*) FROM activities
+        WHERE sport = 'strength_training' AND day BETWEEN ${weeks.from} AND ${weeks.to})
+        AS strength_sessions,
+      (SELECT coalesce(sum(distance_m), 0) / 1000.0 FROM activities
+        WHERE sport LIKE '%running%' AND day BETWEEN ${weeks.from} AND ${weeks.to})
+        AS running_km`
+  const steps = yield* sql<{ steps: number }>`
+    SELECT steps FROM daily WHERE steps > 0 AND day BETWEEN ${days.from} AND ${days.to}
+    ORDER BY day`
+  const slept = yield* sql<LeverFacts['nights'][number]>`
+    SELECT sleep_s, sleep_start FROM daily WHERE day BETWEEN ${nights.from} AND ${nights.to}
+    ORDER BY day`
   return {
     active_days: counts?.active_days ?? 0,
     strength_sessions: counts?.strength_sessions ?? 0,
@@ -218,7 +210,7 @@ export class Nutrition extends Context.Service<
     ) => Effect.Effect<Supplements, NutritionError>
     readonly view: (
       span: NutritionSpan
-    ) => Effect.Effect<NutritionView, NutritionError | DatabaseError>
+    ) => Effect.Effect<NutritionView, NutritionError | SqlError.SqlError>
   }
 >()('garmin/Nutrition') {
   static readonly layer = Layer.effect(
@@ -287,11 +279,9 @@ export class Nutrition extends Context.Service<
           earlierDay(addDays(today, -(span - 1)), current.phases[0]?.from ?? today),
           -6
         )
-        const rows = yield* database.use((db) =>
-          db.all<BodyRow>(sql`
-            SELECT time, day, weight_kg, body_fat_pct, muscle_mass_kg FROM body
-            WHERE weight_kg IS NOT NULL AND day >= ${since} ORDER BY time`)
-        )
+        const rows = yield* database.sql<BodyRow>`
+          SELECT time, day, weight_kg, body_fat_pct, muscle_mass_kg FROM body
+          WHERE weight_kg IS NOT NULL AND day >= ${since} ORDER BY time`
         const { done, planned } = yield* sessionsOn(today).pipe(
           Effect.provideService(Database, database)
         )

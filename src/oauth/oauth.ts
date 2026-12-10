@@ -2,13 +2,13 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { and, desc, eq, gt, inArray, lte, notInArray } from 'drizzle-orm'
 import { Clock, Config, Context, Effect, Layer, Option, Predicate } from 'effect'
+import type { SqlError } from 'effect/sql'
 
 import { failureLog } from '../auth.ts'
 import { connect, migrationsOf } from '../db.ts'
 
-import { accessTokens, clients, grants } from './schema.ts'
+import type { AccessTokenRow, ClientRow, GrantRow } from './schema.ts'
 
 // The MCP's OAuth 2.1 authorization server, as MCP clients (Claude Code) expect it: they find it
 // from the MCP's 401 (RFC 9728, then RFC 8414), register themselves (RFC 7591, public clients),
@@ -100,6 +100,9 @@ const sameResource = (asked: string, resource: string) =>
   asked.replace(/\/$/u, '') === resource.replace(/\/$/u, '')
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+// A client's redirect URIs, from their JSON
+const redirectUrisOf = (client: Pick<ClientRow, 'redirect_uris'>) =>
+  JSON.parse(client.redirect_uris) as ReadonlyArray<string>
 const randomToken = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -178,12 +181,14 @@ export class OAuth extends Context.Service<
         Config.withDefault(join(dirname(passwordPath), 'auth.db'))
       )
       yield* Effect.promise(() => mkdir(dirname(path), { recursive: true, mode: 0o700 }))
-      const { use: tryUse } = yield* connect(path, migrationsFolder, { foreignKeys: true }).pipe(
-        Effect.orDie
-      )
-      // A failing query is a defect: the request fails, nothing is half done (one statement or
-      // one transaction each)
-      const use = <A>(run: Parameters<typeof tryUse<A>>[0]) => Effect.orDie(tryUse(run))
+      const { sql, transaction } = yield* connect(path, migrationsFolder, {
+        foreignKeys: true,
+      }).pipe(Effect.orDie)
+      // A failing query is a defect: the request fails, nothing is half done (a read is one
+      // statement, the writes of a request one transaction)
+      const read = Effect.orDie
+      const write = <A>(effect: Effect.Effect<A, SqlError.SqlError>) =>
+        Effect.orDie(transaction(effect))
       const now = Clock.currentTimeMillis
 
       // Codes live a minute, in memory: one use each
@@ -224,34 +229,22 @@ export class OAuth extends Context.Service<
             ? named.trim().slice(0, 100)
             : 'Application MCP'
         const id = randomUUID()
-        yield* use((db) =>
-          db.transaction((tx) => {
-            tx.insert(clients)
-              .values({ id, name, redirect_uris: uris, created_at: iso(at) })
-              .run()
+        yield* write(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO clients ${sql.insert({
+              id,
+              name,
+              redirect_uris: JSON.stringify(uris),
+              created_at: iso(at),
+            })}`
             // The idle registrations past the newest IDLE_CLIENTS, but the young ones (one may be
             // on its way through /authorize)
-            const authorized = tx.select({ id: grants.client_id }).from(grants)
-            const idle = tx
-              .select({ id: clients.id })
-              .from(clients)
-              .where(
-                and(notInArray(clients.id, authorized), lte(clients.created_at, iso(at - YOUNG_MS)))
-              )
-              .orderBy(desc(clients.created_at))
-              .limit(-1)
-              .offset(IDLE_CLIENTS)
-              .all()
-            if (idle.length > 0) {
-              tx.delete(clients)
-                .where(
-                  inArray(
-                    clients.id,
-                    idle.map((client) => client.id)
-                  )
-                )
-                .run()
-            }
+            yield* sql`
+              DELETE FROM clients WHERE id IN (
+                SELECT id FROM clients
+                WHERE id NOT IN (SELECT client_id FROM grants)
+                  AND created_at <= ${iso(at - YOUNG_MS)}
+                ORDER BY created_at DESC LIMIT -1 OFFSET ${IDLE_CLIENTS})`
           })
         )
         return {
@@ -269,19 +262,14 @@ export class OAuth extends Context.Service<
         request: AuthorizeRequest,
         resource: string
       ) {
-        const client =
+        const [client] =
           request.client_id === undefined
-            ? undefined
-            : yield* use((db) =>
-                db
-                  .select()
-                  .from(clients)
-                  .where(eq(clients.id, request.client_id ?? ''))
-                  .get()
-              )
+            ? []
+            : yield* read(sql<Pick<ClientRow, 'id' | 'name' | 'redirect_uris'>>`
+                SELECT id, name, redirect_uris FROM clients WHERE id = ${request.client_id}`)
         if (client === undefined) return 'client' satisfies Refusal
         const redirect = request.redirect_uri
-        if (redirect === undefined || !client.redirect_uris.includes(redirect)) {
+        if (redirect === undefined || !redirectUrisOf(client).includes(redirect)) {
           return 'redirect' satisfies Refusal
         }
         if (request.response_type !== 'code') return 'response_type' satisfies Refusal
@@ -358,14 +346,10 @@ export class OAuth extends Context.Service<
 
       // The expired: access tokens, and grants whose refresh token expired
       const sweep = (at: number) =>
-        use((db) =>
-          db.transaction((tx) => {
-            tx.delete(accessTokens)
-              .where(lte(accessTokens.expires_at, iso(at)))
-              .run()
-            tx.delete(grants)
-              .where(lte(grants.refresh_expires_at, iso(at)))
-              .run()
+        write(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM access_tokens WHERE expires_at <= ${iso(at)}`
+            yield* sql`DELETE FROM grants WHERE refresh_expires_at <= ${iso(at)}`
           })
         )
 
@@ -396,31 +380,27 @@ export class OAuth extends Context.Service<
               return failure('invalid_grant', 'The code is invalid, used or expired.')
             }
             const minted = mint(at)
-            const created = yield* use((db) =>
-              db.transaction((tx) => {
-                const client = tx
-                  .select({ id: clients.id })
-                  .from(clients)
-                  .where(eq(clients.id, clientId))
-                  .get()
+            const created = yield* write(
+              Effect.gen(function* () {
+                const [client] = yield* sql<Pick<ClientRow, 'id'>>`
+                  SELECT id FROM clients WHERE id = ${clientId}`
                 if (client === undefined) return false
                 const grantId = randomUUID()
-                tx.insert(grants)
-                  .values({
-                    id: grantId,
-                    client_id: clientId,
-                    scope: SCOPE,
-                    resource: pending.resource,
-                    created_at: iso(at),
-                    used_at: iso(at),
-                    refresh_hash: minted.refresh.hash,
-                    refresh_expires_at: minted.refresh.expires_at,
-                    refreshed_at: iso(at),
-                  })
-                  .run()
-                tx.insert(accessTokens)
-                  .values({ ...minted.access, grant_id: grantId })
-                  .run()
+                yield* sql`INSERT INTO grants ${sql.insert({
+                  id: grantId,
+                  client_id: clientId,
+                  scope: SCOPE,
+                  resource: pending.resource,
+                  created_at: iso(at),
+                  used_at: iso(at),
+                  refresh_hash: minted.refresh.hash,
+                  refresh_expires_at: minted.refresh.expires_at,
+                  refreshed_at: iso(at),
+                })}`
+                yield* sql`INSERT INTO access_tokens ${sql.insert({
+                  ...minted.access,
+                  grant_id: grantId,
+                })}`
                 return true
               })
             )
@@ -433,18 +413,19 @@ export class OAuth extends Context.Service<
             const hash = sha256(refresh)
             const minted = mint(at)
             // One transaction: two refreshes with one token never both win
-            const rotated = yield* use((db) =>
-              db.transaction((tx) => {
-                const grant = tx.select().from(grants).where(eq(grants.refresh_hash, hash)).get()
+            const rotated = yield* write(
+              Effect.gen(function* () {
+                const [grant] = yield* sql<
+                  Pick<GrantRow, 'id' | 'client_id' | 'resource' | 'refresh_expires_at'>
+                >`
+                  SELECT id, client_id, resource, refresh_expires_at FROM grants
+                  WHERE refresh_hash = ${hash}`
                 if (grant === undefined) {
                   // Spent already: a leak, unless a concurrent refresh just rotated it
-                  const spent = tx
-                    .select()
-                    .from(grants)
-                    .where(eq(grants.previous_refresh_hash, hash))
-                    .get()
+                  const [spent] = yield* sql<Pick<GrantRow, 'id' | 'refreshed_at'>>`
+                    SELECT id, refreshed_at FROM grants WHERE previous_refresh_hash = ${hash}`
                   if (spent !== undefined && Date.parse(spent.refreshed_at) <= at - RACE_MS) {
-                    tx.delete(grants).where(eq(grants.id, spent.id)).run()
+                    yield* sql`DELETE FROM grants WHERE id = ${spent.id}`
                   }
                   return false
                 }
@@ -455,19 +436,17 @@ export class OAuth extends Context.Service<
                 ) {
                   return false
                 }
-                tx.update(grants)
-                  .set({
-                    refresh_hash: minted.refresh.hash,
-                    refresh_expires_at: minted.refresh.expires_at,
-                    previous_refresh_hash: hash,
-                    refreshed_at: iso(at),
-                    used_at: iso(at),
-                  })
-                  .where(eq(grants.id, grant.id))
-                  .run()
-                tx.insert(accessTokens)
-                  .values({ ...minted.access, grant_id: grant.id })
-                  .run()
+                yield* sql`UPDATE grants SET ${sql.update({
+                  refresh_hash: minted.refresh.hash,
+                  refresh_expires_at: minted.refresh.expires_at,
+                  previous_refresh_hash: hash,
+                  refreshed_at: iso(at),
+                  used_at: iso(at),
+                })} WHERE id = ${grant.id}`
+                yield* sql`INSERT INTO access_tokens ${sql.insert({
+                  ...minted.access,
+                  grant_id: grant.id,
+                })}`
                 return true
               })
             )
@@ -484,17 +463,14 @@ export class OAuth extends Context.Service<
 
       const revoke = Effect.fn('OAuth.revoke')(function* (given: string) {
         const hash = sha256(given)
-        yield* use((db) =>
-          db.transaction((tx) => {
-            const access = tx
-              .select({ grant: accessTokens.grant_id })
-              .from(accessTokens)
-              .where(eq(accessTokens.hash, hash))
-              .get()
+        yield* write(
+          Effect.gen(function* () {
+            const [access] = yield* sql<Pick<AccessTokenRow, 'grant_id'>>`
+              SELECT grant_id FROM access_tokens WHERE hash = ${hash}`
             if (access !== undefined) {
-              tx.delete(grants).where(eq(grants.id, access.grant)).run()
+              yield* sql`DELETE FROM grants WHERE id = ${access.grant_id}`
             }
-            tx.delete(grants).where(eq(grants.refresh_hash, hash)).run()
+            yield* sql`DELETE FROM grants WHERE refresh_hash = ${hash}`
           })
         )
       })
@@ -502,43 +478,22 @@ export class OAuth extends Context.Service<
       const verify = Effect.fn('OAuth.verify')(function* (given: string, resource: string) {
         if (!given.startsWith(ACCESS_PREFIX)) return false
         const at = yield* now
-        const found = yield* use((db) =>
-          db
-            .select({ grant: grants.id, resource: grants.resource })
-            .from(accessTokens)
-            .innerJoin(grants, eq(grants.id, accessTokens.grant_id))
-            .where(and(eq(accessTokens.hash, sha256(given)), gt(accessTokens.expires_at, iso(at))))
-            .get()
-        )
+        const [found] = yield* read(sql<Pick<GrantRow, 'id' | 'resource'>>`
+          SELECT g.id, g.resource FROM access_tokens t JOIN grants g ON g.id = t.grant_id
+          WHERE t.hash = ${sha256(given)} AND t.expires_at > ${iso(at)}`)
         if (found === undefined || found.resource !== resource) return false
-        yield* use((db) =>
-          db
-            .update(grants)
-            .set({ used_at: iso(at) })
-            .where(eq(grants.id, found.grant))
-            .run()
-        )
+        yield* write(sql`UPDATE grants SET used_at = ${iso(at)} WHERE id = ${found.id}`)
         return true
       })
 
-      const list = use((db) =>
-        db
-          .select({
-            id: grants.id,
-            client_name: clients.name,
-            redirect_uris: clients.redirect_uris,
-            created_at: grants.created_at,
-            used_at: grants.used_at,
-          })
-          .from(grants)
-          .innerJoin(clients, eq(clients.id, grants.client_id))
-          .orderBy(desc(grants.used_at))
-          .all()
-      ).pipe(
+      const list = read(sql<Omit<GrantView, 'redirect_host'> & Pick<ClientRow, 'redirect_uris'>>`
+        SELECT g.id, c.name AS client_name, c.redirect_uris, g.created_at, g.used_at
+        FROM grants g JOIN clients c ON c.id = g.client_id
+        ORDER BY g.used_at DESC`).pipe(
         Effect.map((rows) =>
           rows.map(({ redirect_uris, ...row }): GrantView => ({
             ...row,
-            redirect_host: Option.fromNullishOr(redirect_uris[0]).pipe(
+            redirect_host: Option.fromNullishOr(redirectUrisOf({ redirect_uris })[0]).pipe(
               Option.map((uri) => new URL(uri).host),
               Option.getOrElse(() => '')
             ),
@@ -554,11 +509,10 @@ export class OAuth extends Context.Service<
         revoke,
         verify,
         grants: list,
-        revokeGrant: (id) =>
-          Effect.asVoid(use((db) => db.delete(grants).where(eq(grants.id, id)).run())),
+        revokeGrant: (id) => Effect.asVoid(write(sql`DELETE FROM grants WHERE id = ${id}`)),
         revokeAll: Effect.asVoid(
           Effect.andThen(
-            use((db) => db.delete(grants).run()),
+            write(sql`DELETE FROM grants`),
             Effect.sync(() => codes.clear())
           )
         ),

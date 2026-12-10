@@ -1,6 +1,5 @@
 import { join } from 'node:path'
 
-import { sql } from 'drizzle-orm'
 import {
   Config,
   Context,
@@ -12,9 +11,10 @@ import {
   Schema,
   Semaphore,
 } from 'effect'
+import type { SqlError } from 'effect/sql'
 
 import { addDays, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 
 import { raceArea } from './area.ts'
@@ -77,10 +77,10 @@ const isSlug = Schema.is(SlugSchema)
 export class Races extends Context.Service<
   Races,
   {
-    readonly list: Effect.Effect<ReadonlyArray<ListedRace>, DatabaseError>
+    readonly list: Effect.Effect<ReadonlyArray<ListedRace>, SqlError.SqlError>
     readonly get: (
       slug: Slug
-    ) => Effect.Effect<Option.Option<RaceDetail>, DatabaseError | RaceError>
+    ) => Effect.Effect<Option.Option<RaceDetail>, SqlError.SqlError | RaceError>
     // A new race; refused when its slug is taken: never written over another
     readonly add: (race: {
       readonly facts: FactsInput
@@ -94,14 +94,14 @@ export class Races extends Context.Service<
     readonly plan: (
       slug: Slug,
       plan: PlanInput
-    ) => Effect.Effect<RaceView, RaceError | DatabaseError>
+    ) => Effect.Effect<RaceView, RaceError | SqlError.SqlError>
   }
 >()('garmin/Races') {
   static readonly layer = Layer.effect(
     Races,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const { use } = yield* Database
+      const { sql } = yield* Database
       const terrain = yield* Terrain
       const areas = yield* Areas
       const dataDir = yield* Config.String('DATA_DIR')
@@ -159,20 +159,16 @@ export class Races extends Context.Service<
       // (from their samples' altitudes; their distance without any)
       const runs = (since: string) =>
         Effect.gen(function* () {
-          const activities = yield* use((db) =>
-            db.all<Omit<Run, 'equivalent_m'>>(sql`
-              SELECT id, day, name, moving_s, distance_m FROM activities
-              WHERE sport LIKE '%running%' AND sport <> 'treadmill_running'
-                AND day >= ${since} AND distance_m >= 3000 AND moving_s > 0`)
-          )
-          const samples = yield* use((db) =>
-            db.all<{ activity_id: number; distance: number; alt: number | null }>(sql`
-              SELECT s.activity_id, s.distance, s.alt FROM samples s
-              JOIN activities a ON a.id = s.activity_id
-              WHERE a.sport LIKE '%running%' AND a.sport <> 'treadmill_running'
-                AND a.day >= ${since} AND a.distance_m >= 3000 AND s.distance IS NOT NULL
-              ORDER BY s.activity_id, s.t`)
-          )
+          const activities = yield* sql<Omit<Run, 'equivalent_m'>>`
+            SELECT id, day, name, moving_s, distance_m FROM activities
+            WHERE sport LIKE '%running%' AND sport <> 'treadmill_running'
+              AND day >= ${since} AND distance_m >= 3000 AND moving_s > 0`
+          const samples = yield* sql<{ activity_id: number; distance: number; alt: number | null }>`
+            SELECT s.activity_id, s.distance, s.alt FROM samples s
+            JOIN activities a ON a.id = s.activity_id
+            WHERE a.sport LIKE '%running%' AND a.sport <> 'treadmill_running'
+              AND a.day >= ${since} AND a.distance_m >= 3000 AND s.distance IS NOT NULL
+            ORDER BY s.activity_id, s.t`
           const traces = Map.groupBy(samples, (sample) => sample.activity_id)
           return activities.map((run): Run => {
             const trace = traces.get(run.id) ?? []

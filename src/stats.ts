@@ -1,5 +1,5 @@
-import { between, desc, sql, type SQL } from 'drizzle-orm'
 import { Context, Effect, Layer } from 'effect'
+import { type SqlError, Statement } from 'effect/sql'
 
 import { type ActivityTrackPoint, activityTrack } from './activity-track.ts'
 import { Anatomy, readableCatalog } from './anatomy/anatomy.ts'
@@ -13,15 +13,15 @@ import {
   parisToday,
   parisWall,
 } from './days.ts'
-import { Database, type DatabaseError } from './db.ts'
+import { Database } from './db.ts'
 import { namesOf } from './journal/history.ts'
+import type { NoteBody } from './journal/note.ts'
 import type { MealRow } from './meals/meal.ts'
 import { mean, present, round } from './numbers.ts'
 import { dayType } from './nutrition/day-type.ts'
 import { Nutrition, sessionsOn, z4Floor } from './nutrition/nutrition.ts'
 import { decode, type Point } from './polyline.ts'
 import type { Bounds } from './races/terrarium.ts'
-import { journal } from './schema.ts'
 import {
   firstDayRead,
   insightsOf,
@@ -347,19 +347,24 @@ export interface SleepView {
   readonly meals: ReadonlyArray<MealRow & { readonly clock: string }>
 }
 
-const RUN = `(sport LIKE '%running%')`
-const BIKE = `(sport LIKE '%cycling%' OR sport LIKE '%biking%')`
+// SQL the statements below share, interpolated into them as it is written here
+const RUN = Statement.literal(`(sport LIKE '%running%')`)
+const BIKE = Statement.literal(`(sport LIKE '%cycling%' OR sport LIKE '%biking%')`)
 // Garmin gives no moving time to some sports (climbing): their elapsed time then
-const TIME = `coalesce(CASE WHEN moving_s > 0 THEN moving_s END, elapsed_s, 0)`
+const TIME = Statement.literal(`coalesce(CASE WHEN moving_s > 0 THEN moving_s END, elapsed_s, 0)`)
 
 // Running, walking (casual_walking, speed_walking too), hiking: a pace rather than a speed
-const ON_FOOT = `(sport LIKE '%running%' OR sport LIKE '%walking%' OR sport = 'hiking')`
+const ON_FOOT = Statement.literal(
+  `(sport LIKE '%running%' OR sport LIKE '%walking%' OR sport = 'hiking')`
+)
 // Seconds per km over the moving time, as the pages' durations (Connect's avg_speed is over the
 // timer's time, stops included): distance / duration = pace on every page
-const PACE = `CASE WHEN distance_m > 0 AND moving_s > 0 THEN round(moving_s * 1000 / distance_m)
-  WHEN avg_speed > 0 THEN round(1000 / avg_speed) END`
-const SPEED = `CASE WHEN distance_m > 0 AND moving_s > 0 THEN round(distance_m / moving_s * 3.6, 1)
-  ELSE round(avg_speed * 3.6, 1) END`
+const PACE =
+  Statement.literal(`CASE WHEN distance_m > 0 AND moving_s > 0 THEN round(moving_s * 1000 / distance_m)
+  WHEN avg_speed > 0 THEN round(1000 / avg_speed) END`)
+const SPEED =
+  Statement.literal(`CASE WHEN distance_m > 0 AND moving_s > 0 THEN round(distance_m / moving_s * 3.6, 1)
+  ELSE round(avg_speed * 3.6, 1) END`)
 
 export const sleepAverages = (nights: ReadonlyArray<SleepNight>): SleepAverages => {
   const slept = nights.filter((night) => night.sleep_s !== null)
@@ -439,68 +444,67 @@ const NO_ZONES: Zones = { z1_s: 0, z2_s: 0, z3_s: 0, z4_s: 0, z5_s: 0 }
 export class Stats extends Context.Service<
   Stats,
   {
-    readonly dashboard: Effect.Effect<Dashboard, DatabaseError>
-    readonly runs: (span: RunsSpan) => Effect.Effect<RunsView, DatabaseError>
-    readonly activities: (sport: string | null) => Effect.Effect<ActivitiesView, DatabaseError>
-    readonly activity: (id: number) => Effect.Effect<ActivityView | null, DatabaseError>
-    readonly sleep: (span: SleepSpan) => Effect.Effect<SleepView, DatabaseError>
-    readonly sleepInsights: (span: SleepSpan) => Effect.Effect<SleepInsights, DatabaseError>
+    readonly dashboard: Effect.Effect<Dashboard, SqlError.SqlError>
+    readonly runs: (span: RunsSpan) => Effect.Effect<RunsView, SqlError.SqlError>
+    readonly activities: (sport: string | null) => Effect.Effect<ActivitiesView, SqlError.SqlError>
+    readonly activity: (id: number) => Effect.Effect<ActivityView | null, SqlError.SqlError>
+    readonly sleep: (span: SleepSpan) => Effect.Effect<SleepView, SqlError.SqlError>
+    readonly sleepInsights: (span: SleepSpan) => Effect.Effect<SleepInsights, SqlError.SqlError>
   }
 >()('garmin/Stats') {
   static readonly layer = Layer.effect(
     Stats,
     Effect.gen(function* () {
       const database = yield* Database
-      const { use } = database
+      const { sql } = database
       const anatomy = yield* Anatomy
       const nutrition = yield* Nutrition
       const strength = yield* Strength
-      const all = <A extends object>(query: SQL) => use((db) => db.all<A>(query))
 
       const period = (from: string, to: string) =>
         Effect.map(
-          all<Period>(sql`
+          sql<Period>`
             SELECT count(*) AS activities,
               coalesce(round(sum(distance_m) / 1000, 1), 0) AS distance_km,
-              coalesce(round(sum(${sql.raw(TIME)}) / 3600, 1), 0) AS moving_h,
+              coalesce(round(sum(${TIME}) / 3600, 1), 0) AS moving_h,
               coalesce(round(sum(training_load)), 0) AS training_load
-            FROM activities WHERE day BETWEEN ${from} AND ${to}`),
+            FROM activities WHERE day BETWEEN ${from} AND ${to}`,
           (rows) => rows[0] ?? { activities: 0, distance_km: 0, moving_h: 0, training_load: 0 }
         )
 
       const morningOf = Effect.fnUntraced(function* (today: string) {
-        const readings = yield* all<Reading>(sql`
+        const readings = yield* sql<Reading>`
           SELECT day, hrv, resting_hr, recovery_time_h FROM daily
-          WHERE day BETWEEN ${addDays(today, -28)} AND ${today}`)
-        const planned = yield* all<PlannedToday>(sql`
+          WHERE day BETWEEN ${addDays(today, -28)} AND ${today}`
+        const planned = yield* sql<PlannedToday>`
           SELECT p.id, p.name, p.sport, p.steps, p.estimated_duration_s / 60.0 AS minutes,
-            (SELECT p.estimated_duration_s * sum(calories) * 1.0 / sum(${sql.raw(TIME)})
+            (SELECT p.estimated_duration_s * sum(calories) * 1.0 / sum(${TIME})
               FROM activities
-              WHERE calories IS NOT NULL AND ${sql.raw(TIME)} > 0
+              WHERE calories IS NOT NULL AND ${TIME} > 0
                 AND day BETWEEN ${addDays(today, -90)} AND ${addDays(today, -1)}
-                AND (sport LIKE '%' || p.sport || '%' OR (p.sport = 'cycling' AND ${sql.raw(BIKE)}))
+                AND (sport LIKE '%' || p.sport || '%' OR (p.sport = 'cycling' AND ${BIKE}))
             ) AS kcal
-          FROM planned_workouts p WHERE p.day = ${today} ORDER BY p.id`)
-        const [energy] = yield* all<{ rest_kcal: number | null; weighed: number }>(sql`
+          FROM planned_workouts p WHERE p.day = ${today} ORDER BY p.id`
+        const [energy] = yield* sql<{ rest_kcal: number | null; weighed: number }>`
           SELECT
             (SELECT round(avg(total_kcal)) FROM daily d
               WHERE d.day BETWEEN ${addDays(today, -28)} AND ${addDays(today, -1)}
                 AND d.total_kcal > 0
                 AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.day = d.day)) AS rest_kcal,
-            EXISTS (SELECT 1 FROM body WHERE day = ${today}) AS weighed`)
-        const journalRows = yield* use((db) =>
-          db
-            .select({
-              time: journal.time,
-              day: journal.day,
-              text: journal.text,
-              body: journal.body,
-            })
-            .from(journal)
-            .where(between(journal.day, addDays(today, -13), today))
-            .orderBy(desc(journal.day), desc(journal.time))
-            .all()
-        )
+            EXISTS (SELECT 1 FROM body WHERE day = ${today}) AS weighed`
+        // A pinned pain is its JSON in the row (journal/note.ts's NoteBody)
+        const journalRows = (yield* sql<{
+          time: string
+          day: string
+          text: string
+          body: string | null
+        }>`
+          SELECT time, day, text, body FROM journal
+          WHERE day BETWEEN ${addDays(today, -13)} AND ${today}
+          ORDER BY day DESC, time DESC`).map((note) => ({
+          ...note,
+          body: note.body === null ? null : (JSON.parse(note.body) as NoteBody),
+        }))
         const catalog = journalRows.some((note) => note.body !== null)
           ? yield* readableCatalog(anatomy)
           : null
@@ -532,36 +536,34 @@ export class Stats extends Context.Service<
 
       const dashboard = Effect.gen(function* () {
         const today = yield* parisToday
-        const [totals] = yield* all<Totals>(sql`
+        const [totals] = yield* sql<Totals>`
           SELECT count(*) AS activities, min(day) AS first_day,
             (SELECT count(*) FROM daily) AS days,
             coalesce(round(sum(distance_m) / 1000), 0) AS distance_km
-          FROM activities`)
+          FROM activities`
         const last7 = yield* period(addDays(today, -6), today)
         const previous7 = yield* period(addDays(today, -13), addDays(today, -7))
         // The last 28 nights, oldest first
-        const nights = yield* all<Night>(sql`
+        const nights = yield* sql<Night>`
           SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
             body_battery_wake, vo2max
-          FROM daily WHERE day BETWEEN ${addDays(today, -27)} AND ${today} ORDER BY day`)
-        const [night] = yield* all<Night>(sql`
+          FROM daily WHERE day BETWEEN ${addDays(today, -27)} AND ${today} ORDER BY day`
+        const [night] = yield* sql<Night>`
           SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
             body_battery_wake,
             (SELECT vo2max FROM daily d WHERE d.vo2max IS NOT NULL ORDER BY d.day DESC LIMIT 1) AS vo2max
-          FROM daily WHERE sleep_s IS NOT NULL OR hrv IS NOT NULL ORDER BY day DESC LIMIT 1`)
+          FROM daily WHERE sleep_s IS NOT NULL OR hrv IS NOT NULL ORDER BY day DESC LIMIT 1`
         // 12 ISO weeks, oldest first, the empty ones included
         const firstWeek = addDays(mondayOf(today), -7 * 11)
-        const rows = yield* all<Week>(
-          sql.raw(`
+        const rows = yield* sql<Week>`
           SELECT date(day, '-6 days', 'weekday 1') AS week,
             round(sum(CASE WHEN ${RUN} THEN ${TIME} ELSE 0 END) / 3600, 1) AS run_h,
             round(sum(CASE WHEN ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS bike_h,
             round(sum(CASE WHEN NOT ${RUN} AND NOT ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS other_h,
             round(sum(${TIME}) / 3600, 1) AS moving_h,
             round(sum(coalesce(training_load, 0))) AS training_load
-          FROM activities WHERE day >= '${firstWeek}'
-          GROUP BY 1`)
-        )
+          FROM activities WHERE day >= ${firstWeek}
+          GROUP BY 1`
         const byWeek = new Map(rows.map((row) => [row.week, row]))
         const weeks = Array.from({ length: 12 }, (_, index) => {
           const week = addDays(firstWeek, index * 7)
@@ -576,12 +578,12 @@ export class Stats extends Context.Service<
             }
           )
         })
-        const recent = yield* all<RecentActivity>(sql`
+        const recent = yield* sql<RecentActivity>`
           SELECT id, day, sport, name, round(distance_m / 1000, 2) AS distance_km,
-            round(${sql.raw(TIME)} / 60, 1) AS moving_min,
-            CASE WHEN ${sql.raw(ON_FOOT)} THEN ${sql.raw(PACE)} END AS pace_s, avg_hr,
+            round(${TIME} / 60, 1) AS moving_min,
+            CASE WHEN ${ON_FOOT} THEN ${PACE} END AS pace_s, avg_hr,
             round(training_load) AS training_load
-          FROM activities ORDER BY start_local DESC LIMIT 12`)
+          FROM activities ORDER BY start_local DESC LIMIT 12`
         return {
           today,
           morning: yield* morningOf(today),
@@ -597,16 +599,16 @@ export class Stats extends Context.Service<
 
       const runPeriod = (from: string, to: string) =>
         Effect.map(
-          all<RunPeriod>(sql`
+          sql<RunPeriod>`
             SELECT count(*) AS runs,
               coalesce(round(sum(distance_m) / 1000, 1), 0) AS distance_km,
-              coalesce(round(sum(${sql.raw(TIME)}) / 3600, 1), 0) AS moving_h,
+              coalesce(round(sum(${TIME}) / 3600, 1), 0) AS moving_h,
               coalesce(round(sum(ascent_m)), 0) AS ascent_m,
               round(sum(CASE WHEN distance_m > 0 AND moving_s > 0 THEN moving_s END) * 1000.0
                 / sum(CASE WHEN distance_m > 0 AND moving_s > 0 THEN distance_m END)) AS pace_s,
               round(sum(CASE WHEN moving_s > 0 THEN avg_hr * moving_s END)
                 / sum(CASE WHEN avg_hr IS NOT NULL AND moving_s > 0 THEN moving_s END)) AS avg_hr
-            FROM activities WHERE ${sql.raw(RUN)} AND day BETWEEN ${from} AND ${to}`),
+            FROM activities WHERE ${RUN} AND day BETWEEN ${from} AND ${to}`,
           (rows) =>
             rows[0] ?? {
               runs: 0,
@@ -618,16 +620,15 @@ export class Stats extends Context.Service<
             }
         )
 
-      const RUN_ROW = `id, day, start_local, name, sport, round(distance_m / 1000, 2) AS distance_km,
+      const RUN_ROW = sql`id, day, start_local, name, sport, round(distance_m / 1000, 2) AS distance_km,
         ${TIME} AS moving_s, ${PACE} AS pace_s,
         avg_hr, round(ascent_m) AS ascent_m, round(training_load) AS training_load, aerobic_te`
 
       const runs = Effect.fn('Stats.runs')(function* (span: RunsSpan) {
         const today = yield* parisToday
         const lastWeek = mondayOf(today)
-        const [first] = yield* all<{ day: string | null }>(
-          sql.raw(`SELECT min(day) AS day FROM activities WHERE ${RUN}`)
-        )
+        const [first] = yield* sql<{ day: string | null }>`
+          SELECT min(day) AS day FROM activities WHERE ${RUN}`
         // The whole history: from the first run's week (at least the last 26)
         const firstWeek =
           span === 'all'
@@ -637,32 +638,31 @@ export class Stats extends Context.Service<
         const year = yield* runPeriod(`${today.slice(0, 4)}-01-01`, today)
         const last28 = yield* runPeriod(addDays(today, -27), today)
         const previous28 = yield* runPeriod(addDays(today, -55), addDays(today, -28))
-        const [longest] = yield* all<RunRow>(
-          sql.raw(`SELECT ${RUN_ROW} FROM activities WHERE ${RUN} AND distance_m > 0
-            ORDER BY distance_m DESC LIMIT 1`)
-        )
-        const [vo2max] = yield* all<{ day: string; value: number }>(sql`
-          SELECT day, vo2max AS value FROM daily WHERE vo2max IS NOT NULL ORDER BY day DESC LIMIT 1`)
-        const [predictions] = yield* all<Predictions>(sql`
+        const [longest] = yield* sql<RunRow>`
+          SELECT ${RUN_ROW} FROM activities WHERE ${RUN} AND distance_m > 0
+          ORDER BY distance_m DESC LIMIT 1`
+        const [vo2max] = yield* sql<{ day: string; value: number }>`
+          SELECT day, vo2max AS value FROM daily WHERE vo2max IS NOT NULL ORDER BY day DESC LIMIT 1`
+        const [predictions] = yield* sql<Predictions>`
           SELECT day, race_5k_s, race_10k_s, race_half_s, race_marathon_s FROM daily
-          WHERE race_5k_s IS NOT NULL OR race_marathon_s IS NOT NULL ORDER BY day DESC LIMIT 1`)
-        const weekRows = yield* all<RunWeek>(sql`
+          WHERE race_5k_s IS NOT NULL OR race_marathon_s IS NOT NULL ORDER BY day DESC LIMIT 1`
+        const weekRows = yield* sql<RunWeek>`
           SELECT date(day, '-6 days', 'weekday 1') AS week, count(*) AS runs,
             round(coalesce(sum(distance_m), 0) / 1000, 1) AS distance_km
-          FROM activities WHERE ${sql.raw(RUN)} AND day >= ${firstWeek} GROUP BY 1`)
+          FROM activities WHERE ${RUN} AND day >= ${firstWeek} GROUP BY 1`
         const byWeek = new Map(weekRows.map((row) => [row.week, row]))
         const weeks = Array.from({ length: weekCount }, (_, index) => {
           const week = addDays(firstWeek, index * 7)
           return byWeek.get(week) ?? { week, runs: 0, distance_km: 0 }
         })
-        const [zones] = yield* all<Zones>(sql`
+        const [zones] = yield* sql<Zones>`
           SELECT coalesce(sum(hr_z1_s), 0) AS z1_s, coalesce(sum(hr_z2_s), 0) AS z2_s,
             coalesce(sum(hr_z3_s), 0) AS z3_s, coalesce(sum(hr_z4_s), 0) AS z4_s,
             coalesce(sum(hr_z5_s), 0) AS z5_s
-          FROM activities WHERE ${sql.raw(RUN)} AND day >= ${addDays(today, -27)}`)
-        const list = yield* all<RunRow>(sql`
-          SELECT ${sql.raw(RUN_ROW)} FROM activities
-          WHERE ${sql.raw(RUN)} AND day >= ${firstWeek} ORDER BY start_local DESC`)
+          FROM activities WHERE ${RUN} AND day >= ${addDays(today, -27)}`
+        const list = yield* sql<RunRow>`
+          SELECT ${RUN_ROW} FROM activities
+          WHERE ${RUN} AND day >= ${firstWeek} ORDER BY start_local DESC`
         return {
           today,
           span,
@@ -679,7 +679,7 @@ export class Stats extends Context.Service<
       })
 
       const activity = Effect.fn('Stats.activity')(function* (id: number) {
-        const [row] = yield* all<
+        const [row] = yield* sql<
           Omit<
             ActivityView,
             'on_foot' | 'zones' | 'route' | 'track' | 'bounds' | 'minutes' | 'splits' | 'laps'
@@ -692,25 +692,23 @@ export class Stats extends Context.Service<
             hr_z4_s: number | null
             hr_z5_s: number | null
           }
-        >(
-          sql`
-          SELECT id, day, start_local, name, sport, ${sql.raw(ON_FOOT)} AS on_foot,
-            round(distance_m / 1000, 2) AS distance_km, ${sql.raw(TIME)} AS moving_s, elapsed_s,
-            ${sql.raw(PACE)} AS pace_s, ${sql.raw(SPEED)} AS speed_kmh, avg_hr, max_hr, round(ascent_m) AS ascent_m,
+        >`
+          SELECT id, day, start_local, name, sport, ${ON_FOOT} AS on_foot,
+            round(distance_m / 1000, 2) AS distance_km, ${TIME} AS moving_s, elapsed_s,
+            ${PACE} AS pace_s, ${SPEED} AS speed_kmh, avg_hr, max_hr, round(ascent_m) AS ascent_m,
             round(descent_m) AS descent_m, round(avg_cadence) AS cadence, avg_power, calories,
             round(training_load) AS training_load, aerobic_te, anaerobic_te, te_label, vo2max, rpe,
             workout_name, gear, device, polyline, hr_z1_s, hr_z2_s, hr_z3_s, hr_z4_s, hr_z5_s
           FROM activities WHERE id = ${Math.trunc(id)}`
-        )
         if (row === undefined) return null
-        const laps = yield* all<Lap>(sql`
+        const laps = yield* sql<Lap>`
           SELECT idx + 1 AS lap, round(distance_m) AS distance_m, moving_s,
-            ${sql.raw(PACE)} AS pace_s, ${sql.raw(SPEED)} AS speed_kmh,
+            ${PACE} AS pace_s, ${SPEED} AS speed_kmh,
             avg_hr, max_hr, round(avg_cadence) AS cadence, round(ascent_m) AS ascent_m, intensity
-          FROM laps WHERE activity_id = ${row.id} ORDER BY idx`)
-        const samples = yield* all<SamplePoint>(sql`
+          FROM laps WHERE activity_id = ${row.id} ORDER BY idx`
+        const samples = yield* sql<SamplePoint>`
           SELECT t, hr, speed, cadence, alt, distance, power FROM samples
-          WHERE activity_id = ${row.id} ORDER BY t`)
+          WHERE activity_id = ${row.id} ORDER BY t`
         const {
           on_foot: onFoot,
           polyline,
@@ -746,9 +744,7 @@ export class Stats extends Context.Service<
       type NightRow = Omit<SleepNight, 'bed_min' | 'wake_min'>
       const nightsBetween = (from: string, to: string) =>
         Effect.map(
-          all<NightRow>(
-            sql`SELECT ${NIGHT} FROM daily WHERE day BETWEEN ${from} AND ${to} ORDER BY day`
-          ),
+          sql<NightRow>`SELECT ${NIGHT} FROM daily WHERE day BETWEEN ${from} AND ${to} ORDER BY day`,
           (rows) => rows.map((night) => withClock(night))
         )
       const emptyNight = (day: string): SleepNight => ({
@@ -781,8 +777,8 @@ export class Stats extends Context.Service<
       // ten years at most)
       const spanDays = Effect.fnUntraced(function* (asked: SleepSpan, today: string) {
         if (asked !== 'all') return asked
-        const [first] = yield* all<{ day: string | null }>(sql`
-          SELECT min(day) AS day FROM daily WHERE sleep_s IS NOT NULL`)
+        const [first] = yield* sql<{ day: string | null }>`
+          SELECT min(day) AS day FROM daily WHERE sleep_s IS NOT NULL`
         return Math.max(30, Math.min(daysBetween(first?.day ?? today, today) + 1, 3660))
       })
 
@@ -799,8 +795,8 @@ export class Stats extends Context.Service<
       // supplements begun and the meals (from the evening before the first night)
       const insightsOn = Effect.fnUntraced(function* (today: string, days: number) {
         const from = addDays(today, -(days - 1))
-        const notes = yield* all<Note>(sql`
-          SELECT time, day, text FROM journal WHERE body IS NULL ORDER BY day, time`)
+        const notes = yield* sql<Note>`
+          SELECT time, day, text FROM journal WHERE body IS NULL ORDER BY day, time`
         const started = startedBy(yield* supplements, today)
         const nights = sleptOnly(
           yield* nightsBetween(firstDayRead(from, supplementsSince(notes, started)), today)
@@ -820,8 +816,8 @@ export class Stats extends Context.Service<
           ),
           notes,
           started,
-          meals: yield* all<MealTime>(sql`
-            SELECT time, kind FROM meals WHERE day >= ${addDays(from, -1)} ORDER BY time`),
+          meals: yield* sql<MealTime>`
+            SELECT time, kind FROM meals WHERE day >= ${addDays(from, -1)} ORDER BY time`,
         })
       })
 
@@ -843,8 +839,8 @@ export class Stats extends Context.Service<
           const day = addDays(from, index)
           return byDay.get(day) ?? emptyNight(day)
         })
-        const [last] = yield* all<NightRow>(sql`
-          SELECT ${NIGHT} FROM daily WHERE sleep_s IS NOT NULL ORDER BY day DESC LIMIT 1`)
+        const [last] = yield* sql<NightRow>`
+          SELECT ${NIGHT} FROM daily WHERE sleep_s IS NOT NULL ORDER BY day DESC LIMIT 1`
         return {
           today,
           span: asked,
@@ -854,21 +850,21 @@ export class Stats extends Context.Service<
           averages: sleepAverages(rows),
           previous: sleepAverages(previous),
           insights: yield* insightsOn(today, Math.max(span, INSIGHT_MIN_DAYS)),
-          meals: (yield* all<MealRow>(sql`
-            SELECT time, day, kind, note FROM meals WHERE day = ${today} ORDER BY time`)).map(
+          meals: (yield* sql<MealRow>`
+            SELECT time, day, kind, note FROM meals WHERE day = ${today} ORDER BY time`).map(
             (meal) => ({ ...meal, clock: parisWall(Date.parse(meal.time)).clock })
           ),
         } satisfies SleepView
       })
 
       const activities = Effect.fn('Stats.activities')(function* (sport: string | null) {
-        const rows = yield* all<Omit<ActivityRow, 'on_foot'> & { on_foot: number }>(sql`
-          SELECT ${sql.raw(RUN_ROW)}, ${sql.raw(SPEED)} AS speed_kmh,
-            ${sql.raw(ON_FOOT)} AS on_foot
+        const rows = yield* sql<Omit<ActivityRow, 'on_foot'> & { on_foot: number }>`
+          SELECT ${RUN_ROW}, ${SPEED} AS speed_kmh,
+            ${ON_FOOT} AS on_foot
           FROM activities WHERE ${sport} IS NULL OR sport = ${sport}
-          ORDER BY start_local DESC`)
-        const sports = yield* all<{ sport: string; count: number }>(sql`
-          SELECT sport, count(*) AS count FROM activities GROUP BY sport ORDER BY 2 DESC, 1`)
+          ORDER BY start_local DESC`
+        const sports = yield* sql<{ sport: string; count: number }>`
+          SELECT sport, count(*) AS count FROM activities GROUP BY sport ORDER BY 2 DESC, 1`
         return {
           activities: rows.map((row) => Object.assign(row, { on_foot: row.on_foot === 1 })),
           sports,

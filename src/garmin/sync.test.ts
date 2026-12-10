@@ -206,6 +206,18 @@ layer(ok.layer, { excludeTestServices: true })('GarminSync', (it) => {
       expect(yield* rows(sql`SELECT ok, logged_out, account FROM sync_runs`)).toEqual([
         { ok: 1, logged_out: 0, account: 'Test Runner' },
       ])
+      // Read back: SQLite's 0/1 as booleans
+      expect(yield* sync.recent(5)).toMatchObject([
+        {
+          id: 1,
+          ok: true,
+          logged_out: false,
+          account: 'Test Runner',
+          since: today,
+          warnings: null,
+          error: null,
+        },
+      ])
       expect(
         ok.log.filter((request) => request.url.pathname === '/workout-service/workout/7')
       ).toHaveLength(1)
@@ -221,6 +233,9 @@ layer(ok.layer, { excludeTestServices: true })('GarminSync', (it) => {
       expect(
         ok.log.filter((request) => request.url.pathname === '/download-service/files/activity/42')
       ).toHaveLength(1)
+      // The runs, newest first
+      expect((yield* sync.recent(5)).map((run) => run.id)).toEqual([2, 1])
+      expect(yield* sync.recent(1)).toHaveLength(1)
     })
   )
 })
@@ -238,6 +253,9 @@ layer(refused.layer, { excludeTestServices: true })('GarminSync, logged out', (i
       expect(outcome.error).toContain('log in again')
       expect(yield* rows(sql`SELECT ok, logged_out FROM sync_runs`)).toEqual([
         { ok: 0, logged_out: 1 },
+      ])
+      expect(yield* GarminSync.use((sync) => sync.recent(5))).toMatchObject([
+        { ok: false, logged_out: true },
       ])
     })
   )

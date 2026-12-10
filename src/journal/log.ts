@@ -91,7 +91,7 @@ export class Journal extends Context.Service<
             yield* ingest
               .run()
               .pipe(
-                Effect.catchTag('DatabaseError', (error) =>
+                Effect.catchTag('SqlError', (error) =>
                   Effect.logWarning('journal: note saved, its ingest deferred', error)
                 )
               )

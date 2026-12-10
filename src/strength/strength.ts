@@ -1,18 +1,18 @@
 import { join } from 'node:path'
 
-import { and, asc, between, isNotNull, sql } from 'drizzle-orm'
 import { Config, Context, Effect, FileSystem, Layer, Schema, Semaphore } from 'effect'
+import type { SqlError } from 'effect/sql'
 
 import { Anatomy, readableCatalog } from '../anatomy/anatomy.ts'
 import { type Catalog, closestIds, structureLabel, structureOf } from '../anatomy/catalog.ts'
 import { addDays, mondayOf, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 import { EXERCISES, type WorkoutInput } from '../garmin/workout-builder.ts'
 import { type BodyNote, type BodyPin, bodyHistory } from '../journal/history.ts'
+import type { NoteBody } from '../journal/note.ts'
 import { dayType, type DoneSession, type PlannedSession } from '../nutrition/day-type.ts'
 import { sessionsOn, z4Floor } from '../nutrition/nutrition.ts'
-import { journal, strengthLog } from '../schema.ts'
 
 import { type Demo, demoOf, drillDemo } from './demos.ts'
 import { doseLabel, runId } from './dose.ts'
@@ -597,12 +597,14 @@ export class Strength extends Context.Service<
     readonly week: (
       day: string,
       variant: Variant
-    ) => Effect.Effect<WeekProposal, StrengthError | DatabaseError>
+    ) => Effect.Effect<WeekProposal, StrengthError | SqlError.SqlError>
     readonly history: (
       weeks: number
-    ) => Effect.Effect<StrengthHistory, StrengthError | DatabaseError>
-    readonly view: (variant: Variant) => Effect.Effect<StrengthView, StrengthError | DatabaseError>
-    readonly today: Effect.Effect<StrengthToday | null, StrengthError | DatabaseError>
+    ) => Effect.Effect<StrengthHistory, StrengthError | SqlError.SqlError>
+    readonly view: (
+      variant: Variant
+    ) => Effect.Effect<StrengthView, StrengthError | SqlError.SqlError>
+    readonly today: Effect.Effect<StrengthToday | null, StrengthError | SqlError.SqlError>
     // Every exercise the app runs, with how it is shown done
     readonly library: Effect.Effect<ReadonlyArray<LibraryEntry>, StrengthError>
     // A session for the player: the programme's (A, B… as the phase asks it that day, or the next
@@ -611,7 +613,7 @@ export class Strength extends Context.Service<
       source: LogSource,
       id: string,
       variant: Variant
-    ) => Effect.Effect<SessionRun | null, StrengthError | DatabaseError>
+    ) => Effect.Effect<SessionRun | null, StrengthError | SqlError.SqlError>
   }
 >()('garmin/Strength') {
   static readonly layer = Layer.effect(
@@ -623,8 +625,7 @@ export class Strength extends Context.Service<
       const logbook = yield* Logbook
       const path = join(yield* Config.String('DATA_DIR'), PROGRAM_PATH)
       const lock = yield* Semaphore.make(1)
-      const all = <A extends object>(query: ReturnType<typeof sql>) =>
-        database.use((db) => db.all<A>(query))
+      const { sql } = database
 
       const broken = (why: string) => new StrengthError({ message: `${PROGRAM_PATH} : ${why}` })
 
@@ -651,34 +652,31 @@ export class Strength extends Context.Service<
 
       // The logbook's sessions, newest first
       const loggedSessions = Effect.map(
-        database.use((db) =>
-          db
-            .select()
-            .from(strengthLog)
-            .orderBy(asc(strengthLog.session_time), asc(strengthLog.idx))
-            .all()
-        ),
+        sql<LogRow>`
+          SELECT session_time, idx, day, finished, source, session, title, exercise, name, set_no,
+            side, reps, weight_kg, seconds, effort, target_reps, target_seconds, target_kg, equipment
+          FROM strength_log ORDER BY session_time, idx`,
         sessionsOf
       )
 
       // The watch's sets with a catalog key, newest day first, for the next loads
-      const watchSets = all<{
+      const watchSets = sql<{
         day: string
         key: string | null
         reps: number | null
         weight_kg: number | null
         duration_s: number | null
-      }>(sql`
+      }>`
         SELECT a.day, s.category || '/' || s.exercise_name AS key, s.reps, s.weight_kg,
           s.duration_s
         FROM strength_sets s JOIN activities a ON a.id = s.activity_id
         WHERE a.sport = ${STRENGTH} AND s.category IS NOT NULL AND s.exercise_name IS NOT NULL
-        ORDER BY a.day DESC, s.activity_id, s.idx`)
+        ORDER BY a.day DESC, s.activity_id, s.idx`
 
       // The latest weigh-in, for a first load
       const bodyKg = Effect.map(
-        all<{ weight_kg: number }>(sql`
-          SELECT weight_kg FROM body WHERE weight_kg IS NOT NULL ORDER BY time DESC LIMIT 1`),
+        sql<{ weight_kg: number }>`
+          SELECT weight_kg FROM body WHERE weight_kg IS NOT NULL ORDER BY time DESC LIMIT 1`,
         ([row]) => row?.weight_kg ?? null
       )
 
@@ -706,14 +704,14 @@ export class Strength extends Context.Service<
 
       // Every strength session named in the activities, the logbook and the calendar, newest first
       const namedSessions = Effect.map(
-        all<{ day: string; name: string | null; workout_name: string | null }>(sql`
+        sql<{ day: string; name: string | null; workout_name: string | null }>`
           SELECT day, name, workout_name FROM activities WHERE sport = ${STRENGTH}
           UNION ALL
           SELECT DISTINCT day, 'Renfo ' || session, NULL FROM strength_log
           WHERE source = 'program'
           UNION ALL
           SELECT day, name, NULL FROM planned_workouts WHERE sport = ${STRENGTH}
-          ORDER BY day DESC`),
+          ORDER BY day DESC`,
         (rows) =>
           rows.flatMap((row) => {
             const id = sessionIdOf(row)
@@ -723,23 +721,14 @@ export class Strength extends Context.Service<
 
       // The pains pinned on the body map in the pain rule's window, in day order
       const painNotes = (today: string, days: number) =>
-        database.use((db) =>
-          db
-            .select({
-              time: journal.time,
-              day: journal.day,
-              text: journal.text,
-              body: journal.body,
-            })
-            .from(journal)
-            .where(
-              and(isNotNull(journal.body), between(journal.day, addDays(today, -(days - 1)), today))
-            )
-            .orderBy(asc(journal.day), asc(journal.time))
-            .all()
-            .flatMap(({ body, ...note }): Array<BodyNote> =>
-              body === null ? [] : [{ ...note, body }]
-            )
+        Effect.map(
+          sql<{ time: string; day: string; text: string; body: string }>`
+            SELECT time, day, text, body FROM journal
+            WHERE body IS NOT NULL AND day BETWEEN ${addDays(today, -(days - 1))} AND ${today}
+            ORDER BY day, time`,
+          // The pinned pain is its JSON in the row (journal/note.ts's NoteBody)
+          (rows) =>
+            rows.map((note): BodyNote => ({ ...note, body: JSON.parse(note.body) as NoteBody }))
         )
       const recentPains = (today: string, days: number) =>
         Effect.map(painNotes(today, days), painsOf)
@@ -811,15 +800,15 @@ export class Strength extends Context.Service<
         today: string,
         weeks: number
       ) {
-        const activities = yield* all<StrengthActivity>(sql`
+        const activities = yield* sql<StrengthActivity>`
           SELECT id, day, name, workout_name,
             coalesce(CASE WHEN moving_s > 0 THEN moving_s END, elapsed_s) / 60.0 AS minutes
-          FROM activities WHERE sport = ${STRENGTH} ORDER BY day, id`)
-        const sets = yield* all<SetRow>(sql`
+          FROM activities WHERE sport = ${STRENGTH} ORDER BY day, id`
+        const sets = yield* sql<SetRow>`
           SELECT s.activity_id, s.idx, s.category, s.exercise_name, s.reps, s.weight_kg,
             s.duration_s
           FROM strength_sets s JOIN activities a ON a.id = s.activity_id
-          WHERE a.sport = ${STRENGTH} ORDER BY s.activity_id, s.idx`)
+          WHERE a.sport = ${STRENGTH} ORDER BY s.activity_id, s.idx`
         const logged = yield* loggedSessions
         const exact = exactKeysOf(current)
         const merged = mergeLogged({ activities, sets }, logged, exact)
@@ -853,9 +842,9 @@ export class Strength extends Context.Service<
 
       const calendarFrom = (today: string) =>
         Effect.map(
-          all<{ day: string; name: string }>(sql`
+          sql<{ day: string; name: string }>`
             SELECT day, name FROM planned_workouts
-            WHERE sport = ${STRENGTH} AND day >= ${today} ORDER BY day, id`),
+            WHERE sport = ${STRENGTH} AND day >= ${today} ORDER BY day, id`,
           (rows) =>
             rows.map((row) => ({
               ...row,

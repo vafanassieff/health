@@ -1,8 +1,7 @@
-import { asc, eq } from 'drizzle-orm'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SqlError } from 'effect/sql'
 
-import { Database, type DatabaseError } from '../db.ts'
-import { plannedWorkouts } from '../schema.ts'
+import { Database } from '../db.ts'
 
 import { type ApiFailure, GarminApi, type WriteMethod } from './api.ts'
 import { GarminSync } from './sync.ts'
@@ -82,9 +81,9 @@ export const isDay = (value: string) => {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
-const failed = (error: ApiFailure | DatabaseError) =>
+const failed = (error: ApiFailure | SqlError.SqlError) =>
   new WorkoutError({
-    message: error._tag === 'DatabaseError' ? 'the database failed' : error.message,
+    message: error._tag === 'SqlError' ? 'the database failed' : error.message,
   })
 
 export class GarminWorkouts extends Context.Service<
@@ -130,35 +129,22 @@ export class GarminWorkouts extends Context.Service<
     Effect.gen(function* () {
       const api = yield* GarminApi
       const sync = yield* GarminSync
-      const { use } = yield* Database
+      const { sql } = yield* Database
 
       const send = ({ method, path, body }: WriteRequest) =>
         api.write(method, path, body).pipe(Effect.mapError(failed))
 
-      // A calendar entry's columns, as planned_workouts holds them
-      const entry = {
-        id: plannedWorkouts.id,
-        day: plannedWorkouts.day,
-        workout_id: plannedWorkouts.workout_id,
-        name: plannedWorkouts.name,
-        steps: plannedWorkouts.steps,
-      }
+      // The calendar entries, as planned_workouts holds them
+      const entries = sql`SELECT id, day, workout_id, name, steps FROM planned_workouts`
 
       // The calendar entries of a workout
       const entriesOf = (workoutId: number) =>
-        use((db) =>
-          db
-            .select(entry)
-            .from(plannedWorkouts)
-            .where(eq(plannedWorkouts.workout_id, workoutId))
-            .orderBy(asc(plannedWorkouts.day))
-            .all()
-        ).pipe(Effect.mapError(failed))
+        sql<CalendarEntry>`${entries} WHERE workout_id = ${workoutId} ORDER BY day`.pipe(
+          Effect.mapError(failed)
+        )
 
       const entriesOn = (day: string) =>
-        use((db) =>
-          db.select(entry).from(plannedWorkouts).where(eq(plannedWorkouts.day, day)).all()
-        ).pipe(Effect.mapError(failed))
+        sql<CalendarEntry>`${entries} WHERE day = ${day}`.pipe(Effect.mapError(failed))
 
       // The calendar months of these days fetched again, into planned_workouts
       const refresh = (days: ReadonlyArray<string>) =>

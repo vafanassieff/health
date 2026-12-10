@@ -14,9 +14,9 @@ import {
   Semaphore,
 } from 'effect'
 import { HttpClient } from 'effect/http'
+import type { SqlError } from 'effect/sql'
 
 import { parisToday } from '../days.ts'
-import type { DatabaseError } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 import { describe as describeIngest, Ingest } from '../ingest.ts'
 
@@ -188,7 +188,7 @@ export class WithingsSync extends Context.Service<
       // Withings' own failures say why (sync_status and /garmin show it); anything else (SQLite,
       // a bug) is logged and shown without its detail
       const outcomeOf = (
-        result: Effect.Effect<number, WithingsLoggedOut | WithingsError | DatabaseError>
+        result: Effect.Effect<number, WithingsLoggedOut | WithingsError | SqlError.SqlError>
       ) =>
         result.pipe(
           Effect.flatMap((files) =>

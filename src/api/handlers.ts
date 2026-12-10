@@ -24,7 +24,7 @@ const message = (error: unknown) =>
   'message' in error &&
   typeof error.message === 'string' &&
   error.message !== '' &&
-  !('_tag' in error && error._tag === 'DatabaseError')
+  !('_tag' in error && error._tag === 'SqlError')
     ? error.message
     : undefined
 

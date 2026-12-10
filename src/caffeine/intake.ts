@@ -1,7 +1,7 @@
 import { Option, Result, Schema } from 'effect'
 
 import { parisInstant, parisWall } from '../days.ts'
-import type { caffeine } from '../schema.ts'
+import type { CaffeineRow } from '../tables.ts'
 
 // The caffeine the user drinks, without I/O: one intake per file in data/caffeine/YYYY/ (the source
 // of truth, as every file of data/), named by the instant it was drunk, its key
@@ -137,7 +137,7 @@ export const resolveIntake = (
   return Result.map(resolveAt(input, context), (at) => ({ at, mg }))
 }
 
-export type CaffeineRow = typeof caffeine.$inferSelect
+export type { CaffeineRow }
 
 // One file's row, its day the Paris day it was drunk; a file not named by its time is refused, so
 // the key stays unique and every row can be deleted by its time

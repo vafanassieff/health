@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { Encoder, Profile } from '@garmin/fitsdk'
-import { sql, type SQL } from 'drizzle-orm'
 import { ConfigProvider, Effect, Layer } from 'effect'
 import { HttpClient } from 'effect/http'
 
@@ -62,9 +61,17 @@ export const put = (path: string, content: Uint8Array | string | object) =>
     )
   })
 
-export const rows = <A extends object = Record<string, unknown>>(query: SQL) =>
-  Effect.flatMap(Database, ({ use }) => use((db) => db.all<A>(query)))
-export { sql }
+// A statement and its parameters, as a test writes it: rows(sql`SELECT … WHERE id = ${id}`)
+export interface Query {
+  readonly text: string
+  readonly params: ReadonlyArray<unknown>
+}
+export const sql = (strings: TemplateStringsArray, ...params: ReadonlyArray<unknown>): Query => ({
+  text: strings.join('?'),
+  params,
+})
+export const rows = <A extends object = Record<string, unknown>>(query: Query) =>
+  Effect.flatMap(Database, (database) => database.sql.unsafe<A>(query.text, query.params))
 
 // A message's number in the FIT profile
 const mesgNum = (name: string) => {

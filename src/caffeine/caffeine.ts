@@ -1,6 +1,5 @@
 import { join } from 'node:path'
 
-import { eq, gte, sql } from 'drizzle-orm'
 import {
   Clock,
   Config,
@@ -13,18 +12,19 @@ import {
   Schema,
   Semaphore,
 } from 'effect'
+import type { SqlError } from 'effect/sql'
 
 import { INSIGHT_MIN_DAYS } from '../api/periods.ts'
 import { addDays, parisInstant, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 import { Ingest } from '../ingest.ts'
-import { caffeine, daily } from '../schema.ts'
 import { Stats } from '../stats.ts'
 
 import {
   type CaffeineIntake,
   CaffeineIntakeJson,
+  type CaffeineRow,
   type Instant,
   type IntakeInput,
   instantOf,
@@ -102,9 +102,9 @@ export class Caffeine extends Context.Service<
     ) => Effect.Effect<CaffeineIntake, Schema.SchemaError | CaffeineRefused>
     // The intake removed
     readonly remove: (time: Instant) => Effect.Effect<CaffeineIntake, CaffeineNotFound>
-    readonly today: Effect.Effect<CaffeineToday, DatabaseError>
-    readonly page: Effect.Effect<CaffeinePage, DatabaseError>
-    readonly sleep: Effect.Effect<CaffeineSleep, DatabaseError>
+    readonly today: Effect.Effect<CaffeineToday, SqlError.SqlError>
+    readonly page: Effect.Effect<CaffeinePage, SqlError.SqlError>
+    readonly sleep: Effect.Effect<CaffeineSleep, SqlError.SqlError>
   }
 >()('garmin/Caffeine') {
   static readonly layer = Layer.effect(
@@ -112,7 +112,7 @@ export class Caffeine extends Context.Service<
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const ingest = yield* Ingest
-      const { use } = yield* Database
+      const { sql } = yield* Database
       const dataDir = yield* Config.String('DATA_DIR')
       const stats = yield* Stats
       const lock = yield* Semaphore.make(1)
@@ -130,7 +130,7 @@ export class Caffeine extends Context.Service<
       // On disk, it is done: the ingest every 5 minutes files it if this one fails
       const reingest = ingest.run().pipe(
         Effect.asVoid,
-        Effect.catchTag('DatabaseError', (error) =>
+        Effect.catchTag('SqlError', (error) =>
           Effect.logWarning('caffeine: file written, its ingest deferred', error)
         )
       )
@@ -174,17 +174,14 @@ export class Caffeine extends Context.Service<
       })
 
       const rowsSince = (day: string) =>
-        use((db) =>
-          db.select().from(caffeine).where(gte(caffeine.day, day)).orderBy(caffeine.time).all()
-        )
+        sql<CaffeineRow>`
+          SELECT time, day, kind, mg, note FROM caffeine WHERE day >= ${day} ORDER BY time`
 
       // Last night's sleep (s): the night ending this morning, null before the watch syncs it
       const lastNight = (day: string) =>
         Effect.map(
-          use((db) =>
-            db.select({ sleep_s: daily.sleep_s }).from(daily).where(eq(daily.day, day)).get()
-          ),
-          (row) => row?.sleep_s ?? null
+          sql<{ sleep_s: number | null }>`SELECT sleep_s FROM daily WHERE day = ${day}`,
+          ([row]) => row?.sleep_s ?? null
         )
 
       // Tonight's bedtime: the sleep analysis's over its default span
@@ -206,12 +203,11 @@ export class Caffeine extends Context.Service<
       })
 
       const sleep = Effect.gen(function* () {
-        const rows = yield* use((db) => db.select().from(caffeine).orderBy(caffeine.time).all())
-        const nights = yield* use((db) =>
-          db.all<NightRow>(sql`
-            SELECT day, sleep_start, sleep_score, hrv, resting_hr, deep_s FROM daily
-            WHERE sleep_start IS NOT NULL ORDER BY day`)
-        )
+        const rows = yield* sql<CaffeineRow>`
+          SELECT time, day, kind, mg, note FROM caffeine ORDER BY time`
+        const nights = yield* sql<NightRow>`
+          SELECT day, sleep_start, sleep_score, hrv, resting_hr, deep_s FROM daily
+          WHERE sleep_start IS NOT NULL ORDER BY day`
         const linked = caffeineNights(rows, nights)
         return { comparison: compareNights(linked), nights: linked }
       })

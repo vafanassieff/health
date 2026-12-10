@@ -319,4 +319,47 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (it) => {
       expect(yield* notes).toEqual(filed)
     })
   )
+
+  it.effect('writes a long activity in more than one statement', () =>
+    Effect.gen(function* () {
+      // More samples than one INSERT can bind: 10 columns each, 32766 parameters a statement
+      yield* put(
+        'fit/2026/201.fit',
+        fitRun({ start: new Date('2026-11-05T06:00:00Z'), seconds: 4000 })
+      )
+      expect(yield* run()).toMatchObject({ files: 1, activities: 1, errors: [] })
+      expect(
+        yield* rows(sql`SELECT count(*) AS n, min(t) AS first, max(t) AS last, count(DISTINCT t) AS seconds
+          FROM samples WHERE activity_id = 201`)
+      ).toEqual([{ n: 4001, first: 0, last: 4000, seconds: 4001 }])
+      expect(yield* rows(sql`SELECT count(*) AS n FROM laps WHERE activity_id = 201`)).toEqual([
+        { n: 7 },
+      ])
+    })
+  )
+
+  it.effect('reads a day again: what the file gives replaces, what it lacks stays', () =>
+    Effect.gen(function* () {
+      const day = '2026-11-06'
+      const file = dailyFile(day)
+      yield* put(`connect/daily/2026/${day}.json`, file)
+      yield* run()
+      const filed = rows(
+        sql`SELECT steps, resting_hr, hrv, sleep_score, readiness FROM daily WHERE day = ${day}`
+      )
+      expect(yield* filed).toEqual([
+        { steps: 8420, resting_hr: 58, hrv: 52, sleep_score: 78, readiness: 88 },
+      ])
+
+      // The day's stats alone, with more steps: its night and its readiness are not erased
+      yield* put(`connect/daily/2026/${day}.json`, {
+        date: day,
+        stats: { ...file.stats, totalSteps: 12_000 },
+      })
+      expect(yield* run()).toMatchObject({ files: 1, days: 1, errors: [] })
+      expect(yield* filed).toEqual([
+        { steps: 12_000, resting_hr: 58, hrv: 52, sleep_score: 78, readiness: 88 },
+      ])
+    })
+  )
 })

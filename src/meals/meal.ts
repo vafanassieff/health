@@ -7,7 +7,7 @@ import {
   type WhenInput,
 } from '../caffeine/intake.ts'
 import { parisWall } from '../days.ts'
-import type { meals } from '../schema.ts'
+import type { MealRow } from '../tables.ts'
 
 // When the user eats, without I/O: one meal per file in data/meals/YYYY/ (the source of truth, as
 // every file of data/), named by the instant it was eaten, its key. What was eaten is not tracked:
@@ -42,7 +42,7 @@ export interface MealInput extends WhenInput {
   readonly note?: string | undefined
 }
 
-export type MealRow = typeof meals.$inferSelect
+export type { MealRow }
 
 // One file's row, its day the Paris day it was eaten; a file not named by its time is refused, so
 // the key stays unique and every row can be deleted by its time

@@ -84,7 +84,7 @@ export class Logbook extends Context.Service<
       // On disk, it is done: the ingest every 5 minutes files it if this one fails
       const reingest = ingest.run().pipe(
         Effect.asVoid,
-        Effect.catchTag('DatabaseError', (error) =>
+        Effect.catchTag('SqlError', (error) =>
           Effect.logWarning('strength log: file written, its ingest deferred', error)
         )
       )

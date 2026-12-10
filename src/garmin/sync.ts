@@ -1,6 +1,5 @@
 import { join } from 'node:path'
 
-import { desc, eq } from 'drizzle-orm'
 import {
   Cause,
   Clock,
@@ -17,13 +16,14 @@ import {
   Schema,
   Semaphore,
 } from 'effect'
+import type { SqlError } from 'effect/sql'
 import yauzl from 'yauzl'
 
 import { addDays, daysBetween, earlierDay, monthEnd, monthOf, months, parisToday } from '../days.ts'
-import { Database, type DatabaseError } from '../db.ts'
+import { Database } from '../db.ts'
 import { writeAtomic } from '../files.ts'
 import { describe as describeIngest, Ingest } from '../ingest.ts'
-import { syncRuns } from '../schema.ts'
+import type { SyncRunRow } from '../tables.ts'
 
 import { type ApiFailure, GarminApi } from './api.ts'
 import { GarminError } from './errors.ts'
@@ -71,7 +71,7 @@ export interface SyncOutcome {
   readonly error: string | null
 }
 
-export type SyncRun = typeof syncRuns.$inferSelect
+export type SyncRun = SyncRunRow
 
 // The first .fit file of an "original" download (a zip)
 const MAX_FIT_BYTES = 256 * 1024 * 1024
@@ -146,8 +146,8 @@ export class GarminSync extends Context.Service<
     // planned_workouts reads back a change made on Garmin (see workouts.ts)
     readonly refreshCalendar: (
       months: ReadonlyArray<string>
-    ) => Effect.Effect<void, ApiFailure | DatabaseError>
-    readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SyncRun>, DatabaseError>
+    ) => Effect.Effect<void, ApiFailure | SqlError.SqlError>
+    readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SyncRun>, SqlError.SqlError>
     // Every SYNC_EVERY_HOURS (3 by default), or when triggered; while logged out it waits for a
     // new session (checked every minute: a CLI login is another process)
     readonly loop: Effect.Effect<never>
@@ -159,7 +159,7 @@ export class GarminSync extends Context.Service<
       const api = yield* GarminApi
       const session = yield* GarminSession
       const ingest = yield* Ingest
-      const { use } = yield* Database
+      const { sql, transaction } = yield* Database
       const fs = yield* FileSystem.FileSystem
       const dataDir = yield* Config.String('DATA_DIR')
       const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(3))
@@ -459,17 +459,11 @@ export class GarminSync extends Context.Service<
           }
           yield* Ref.set(busy, true)
           const startedAt = yield* now
-          const [row] = yield* use((db) =>
-            db
-              .insert(syncRuns)
-              .values({
-                started_at: startedAt,
-                account: saved.value.account ? accountName(saved.value.account) : null,
-                since: options?.since ?? null,
-              })
-              .returning({ id: syncRuns.id })
-              .all()
-          )
+          const account = saved.value.account ? accountName(saved.value.account) : null
+          const [row] = yield* transaction(sql<Pick<SyncRun, 'id'>>`
+            INSERT INTO sync_runs (started_at, account, since)
+            VALUES (${startedAt}, ${account}, ${options?.since ?? null})
+            RETURNING id`)
           const warnings: Array<string> = []
           const written = yield* Ref.make(0)
           const result = yield* sync(options?.since, warnings, written).pipe(Effect.result)
@@ -477,12 +471,7 @@ export class GarminSync extends Context.Service<
           const outcome: SyncOutcome = {
             ok: failure === null,
             logged_out: failure?._tag === 'NotLoggedIn',
-            account:
-              result._tag === 'Success'
-                ? accountName(result.success.account)
-                : saved.value.account
-                  ? accountName(saved.value.account)
-                  : null,
+            account: result._tag === 'Success' ? accountName(result.success.account) : account,
             since: result._tag === 'Success' ? result.success.since : (options?.since ?? null),
             files_written: yield* Ref.get(written),
             warnings,
@@ -490,22 +479,14 @@ export class GarminSync extends Context.Service<
           }
           if (row !== undefined) {
             const finishedAt = yield* now
-            yield* use((db) =>
-              db
-                .update(syncRuns)
-                .set({
-                  finished_at: finishedAt,
-                  ok: outcome.ok,
-                  logged_out: outcome.logged_out,
-                  account: outcome.account,
-                  since: outcome.since,
-                  files_written: outcome.files_written,
-                  warnings: warnings.length === 0 ? null : JSON.stringify(warnings.slice(0, 20)),
-                  error: outcome.error,
-                })
-                .where(eq(syncRuns.id, row.id))
-                .run()
-            )
+            // The booleans as 0/1: SQLite has none
+            yield* transaction(sql`
+              UPDATE sync_runs SET finished_at = ${finishedAt}, ok = ${outcome.ok ? 1 : 0},
+                logged_out = ${outcome.logged_out ? 1 : 0}, account = ${outcome.account},
+                since = ${outcome.since}, files_written = ${outcome.files_written},
+                warnings = ${warnings.length === 0 ? null : JSON.stringify(warnings.slice(0, 20))},
+                error = ${outcome.error}
+              WHERE id = ${row.id}`)
           }
           if (outcome.ok) {
             yield* Effect.logInfo(
@@ -546,8 +527,25 @@ export class GarminSync extends Context.Service<
         Effect.mapError((error) => new GarminError({ message: `the backfill: ${error.message}` }))
       )
 
+      // The last runs, newest first, their booleans read back from SQLite's 0/1
       const recent = (limit: number) =>
-        use((db) => db.select().from(syncRuns).orderBy(desc(syncRuns.id)).limit(limit).all())
+        Effect.map(
+          sql<
+            Omit<SyncRun, 'ok' | 'logged_out'> & {
+              readonly ok: number | null
+              readonly logged_out: number
+            }
+          >`
+            SELECT id, started_at, finished_at, ok, logged_out, account, since, files_written,
+              warnings, error
+            FROM sync_runs ORDER BY id DESC LIMIT ${limit}`,
+          (runs) =>
+            runs.map((run): SyncRun => ({
+              ...run,
+              ok: run.ok === null ? null : run.ok === 1,
+              logged_out: run.logged_out === 1,
+            }))
+        )
 
       const waitFor = (duration: Duration.Input) =>
         Effect.raceFirst(Effect.sleep(duration), Queue.take(wake))

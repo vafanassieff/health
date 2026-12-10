@@ -6,7 +6,7 @@ import { encode, simplify, type Point } from './polyline.ts'
 import { fitSets, type StrengthSet } from './strength/sets.ts'
 
 // An activity's FIT file, decoded with Garmin's FIT SDK, into the columns of activities, laps,
-// samples and a strength session's strength_sets (see schema.ts)
+// samples and a strength session's strength_sets (see tables.ts)
 
 export class FitError extends Schema.TaggedError<FitError>()('FitError', {
   message: Schema.String,

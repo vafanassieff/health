@@ -2,7 +2,7 @@ import { Option, Result, Schema } from 'effect'
 
 import { type Instant, InstantSchema } from '../caffeine/intake.ts'
 import { parisWall } from '../days.ts'
-import type { strengthLog } from '../schema.ts'
+import type { StrengthLogRow } from '../tables.ts'
 
 import { EFFORTS, EQUIPMENT } from './loads.ts'
 
@@ -62,7 +62,7 @@ export const logPath = (time: Instant) =>
 
 export const decodeLog = Schema.decodeUnknownOption(SessionLogJson)
 
-export type LogRow = typeof strengthLog.$inferSelect
+export type LogRow = StrengthLogRow
 
 // One file's rows, its day the Paris day it started; a file not named by its time is refused, so
 // the key stays unique and every session can be deleted by its time

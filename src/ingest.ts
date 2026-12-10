@@ -2,21 +2,18 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 import {
-  and,
-  eq,
-  getTableColumns,
-  getTableName,
-  gte,
-  inArray,
-  isNull,
-  lte,
-  ne,
-  or,
-  sql,
-} from 'drizzle-orm'
-import type { SQLiteInsertValue, SQLiteTable } from 'drizzle-orm/sqlite-core'
-import { Config, Console, Context, Effect, FileSystem, Layer, Option, Schedule } from 'effect'
+  Array as Arr,
+  Config,
+  Console,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schedule,
+} from 'effect'
 import { Command, Flag } from 'effect/cli'
+import type { SqlError, Statement } from 'effect/sql'
 
 import { caffeineRows } from './caffeine/intake.ts'
 import {
@@ -32,27 +29,28 @@ import {
   type CalendarMonth,
   type DailyRow,
 } from './connect.ts'
-import { Database, type DatabaseError } from './db.ts'
+import { Database } from './db.ts'
 import { parseFit, type FitActivity } from './fit.ts'
 import { decodeNote } from './journal/note.ts'
 import { runMain } from './main.ts'
 import { mealRows } from './meals/meal.ts'
+import { logRows } from './strength/log.ts'
+import { connectSets, type StrengthSet } from './strength/sets.ts'
 import {
   activities,
   body,
   caffeine,
   daily,
-  journal,
   laps,
   meals,
   plannedWorkouts,
-  rawFiles,
   samples,
   strengthLog,
   strengthSets,
-} from './schema.ts'
-import { logRows } from './strength/log.ts'
-import { connectSets, type StrengthSet } from './strength/sets.ts'
+  type ActivityRow,
+  type RawFileRow,
+  type Table,
+} from './tables.ts'
 import { SOURCE as WITHINGS, withingsBody } from './withings/measures.ts'
 
 // data/ → SQLite. The files are the source of truth (see README.md): each pass reads only those
@@ -108,32 +106,8 @@ const classify = (path: string): Kind | null => {
   return null
 }
 
-// SQLite caps a statement at 32766 parameters: 10 columns × 3000 samples stays under
-const chunkSize = 3000
-
-const chunks = <A>(rows: ReadonlyArray<A>) =>
-  Array.from({ length: Math.ceil(rows.length / chunkSize) }, (_, index) =>
-    rows.slice(index * chunkSize, (index + 1) * chunkSize)
-  )
-
-// ON CONFLICT: every column but the key takes the new value unless it is null
-const coalesceAll = (table: SQLiteTable, key: string) =>
-  Object.fromEntries(
-    Object.keys(getTableColumns(table))
-      .filter((column) => column !== key)
-      .map((column) => [
-        column,
-        sql.raw(`coalesce(excluded.${column}, ${getTableName(table)}.${column})`),
-      ])
-  )
-
-// ON CONFLICT: every column but the key takes the new value
-const excludedAll = (table: SQLiteTable, key: string) =>
-  Object.fromEntries(
-    Object.keys(getTableColumns(table))
-      .filter((column) => column !== key)
-      .map((column) => [column, sql.raw(`excluded.${column}`)])
-  )
+// SQLite caps a statement at 32766 bound parameters, and an INSERT binds every column of every row
+const MAX_PARAMETERS = 32_766
 
 // The local wall time of an instant in Paris, for a FIT file without its own offset
 const parisLocal = (instant: string) =>
@@ -150,6 +124,9 @@ const localOf = (fit: FitActivity) =>
 const definedOnly = (row: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined))
 
+// What an activity cannot do without
+type Identity = 'id' | 'sport' | 'start_time' | 'start_local' | 'day'
+
 // One activity from its FIT file and Connect summary: the FIT file's measures, Connect's name,
 // type, load, training effect, moving time and gear (computed by Garmin Connect, or edited there)
 const activityRow = (
@@ -157,7 +134,7 @@ const activityRow = (
   fit: FitActivity | null,
   summary: ActivitySummary | null,
   files: { readonly fit: string | null; readonly summary: string | null }
-): typeof activities.$inferInsert | null => {
+): (Partial<ActivityRow> & Pick<ActivityRow, Identity>) | null => {
   if (fit === null && summary === null) return null
   const {
     laps: _laps,
@@ -199,15 +176,54 @@ export class Ingest extends Context.Service<
   {
     readonly run: (options?: {
       readonly rebuild?: boolean
-    }) => Effect.Effect<IngestSummary, DatabaseError>
+    }) => Effect.Effect<IngestSummary, SqlError.SqlError>
   }
 >()('garmin/Ingest') {
   static readonly layer = Layer.effect(
     Ingest,
     Effect.gen(function* () {
-      const { use } = yield* Database
+      const { sql, transaction } = yield* Database
       const fs = yield* FileSystem.FileSystem
       const dataDir = yield* Config.String('DATA_DIR')
+
+      // INSERT INTO a table, a statement per chunk of rows: every column of the table is written,
+      // NULL where a row does not give it (so a column with a default has to be given), and a key
+      // of a row the table does not have is left out. `onConflict` is its ON CONFLICT clause.
+      // Unprepared: a statement per number of rows would fill the connection's statement cache.
+      const insert = <Row>(
+        table: Table<Row>,
+        rows: ReadonlyArray<Partial<Row>>,
+        onConflict: Statement.Fragment = sql.literal('')
+      ) =>
+        Effect.forEach(
+          Arr.chunksOf(rows, Math.floor(MAX_PARAMETERS / table.columns.length)),
+          (chunk) =>
+            sql`INSERT INTO ${sql(table.name)} ${sql.insert(
+              Arr.map(chunk, (row) =>
+                Object.fromEntries(table.columns.map((column) => [column, row[column]]))
+              )
+            )} ${onConflict}`.unprepared,
+          { discard: true }
+        )
+
+      // ON CONFLICT DO UPDATE SET: every column but the key takes the new value unless it is null
+      const coalesceAll = <Row>(table: Table<Row>, key: keyof Row & string) =>
+        sql.csv(
+          table.columns
+            .filter((column) => column !== key)
+            .map(
+              (column) =>
+                sql`${sql(column)} = coalesce(excluded.${sql(column)}, ${sql(table.name)}.${sql(column)})`
+            )
+        )
+
+      // ON CONFLICT DO UPDATE SET: every column but the key takes the new value
+      const excludedAll = <Row>(table: Table<Row>, key: keyof Row & string) =>
+        sql.csv(
+          table.columns
+            .filter((column) => column !== key)
+            .map((column) => sql`${sql(column)} = excluded.${sql(column)}`)
+        )
 
       const readBytes = (path: string) => fs.readFile(join(dataDir, path))
       const readJson = (path: string) =>
@@ -242,30 +258,32 @@ export class Ingest extends Context.Service<
       const run = Effect.fn('Ingest.run')(function* (options?: { readonly rebuild?: boolean }) {
         const rebuild = options?.rebuild === true
         if (rebuild) {
-          yield* use((db) =>
-            db.transaction((tx) => {
-              for (const table of [
-                strengthSets,
-                samples,
-                laps,
-                activities,
-                daily,
-                body,
-                plannedWorkouts,
-                journal,
-                caffeine,
-                meals,
-                strengthLog,
-                rawFiles,
-              ]) {
-                tx.delete(table).run()
-              }
-            })
+          yield* transaction(
+            Effect.forEach(
+              [
+                'strength_sets',
+                'samples',
+                'laps',
+                'activities',
+                'daily',
+                'body',
+                'planned_workouts',
+                'journal',
+                'caffeine',
+                'meals',
+                'strength_log',
+                'raw_files',
+              ],
+              (table) => sql`DELETE FROM ${sql(table)}`,
+              { discard: true }
+            )
           )
         }
         const files = yield* list
         const known = new Map(
-          (yield* use((db) => db.select().from(rawFiles).all())).map((row) => [row.path, row])
+          (yield* sql<
+            Pick<RawFileRow, 'path' | 'size' | 'mtime_ms'>
+          >`SELECT path, size, mtime_ms FROM raw_files`).map((row) => [row.path, row])
         )
         const changed = files.filter((file) => {
           const seen = known.get(file.path)
@@ -277,55 +295,35 @@ export class Ingest extends Context.Service<
           error: string | null
         ) => {
           if (error !== null) errors.push(`${file.path}: ${error}`)
-          return use((db) =>
-            db
-              .insert(rawFiles)
-              .values({ path: file.path, size: file.size, mtime_ms: file.mtime_ms, error })
-              .onConflictDoUpdate({
-                target: rawFiles.path,
-                set: {
-                  size: file.size,
-                  mtime_ms: file.mtime_ms,
-                  error,
-                  ingested_at: new Date().toISOString(),
-                },
-              })
-              .run()
-          )
+          return transaction(sql`
+            INSERT INTO raw_files (path, size, mtime_ms, error)
+            VALUES (${file.path}, ${file.size}, ${file.mtime_ms}, ${error})
+            ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms,
+              error = excluded.error, ingested_at = ${new Date().toISOString()}`)
         }
         const failure = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
         const upsertDaily = (rows: ReadonlyArray<DailyRow>) =>
           rows.length === 0
             ? Effect.void
-            : use((db) =>
-                db.transaction((tx) => {
-                  for (const chunk of chunks(rows)) {
-                    tx.insert(daily)
-                      .values(
-                        chunk.map((row) =>
-                          Object.assign(row, { updated_at: new Date().toISOString() })
-                        )
-                      )
-                      .onConflictDoUpdate({ target: daily.day, set: coalesceAll(daily, 'day') })
-                      .run()
-                  }
-                })
+            : transaction(
+                insert(
+                  daily,
+                  rows.map((row) => Object.assign(row, { updated_at: new Date().toISOString() })),
+                  sql`ON CONFLICT (day) DO UPDATE SET ${coalesceAll(daily, 'day')}`
+                )
               )
         const upsertBody = (rows: ReadonlyArray<BodyRow>) =>
           rows.length === 0
             ? Effect.void
-            : use((db) =>
-                db
-                  .insert(body)
-                  .values([...rows])
-                  .onConflictDoUpdate({
-                    target: body.time,
-                    set: coalesceAll(body, 'time'),
-                    // A Withings row stays: it wins a weigh-in both have, whatever the order
-                    setWhere: or(isNull(body.source), ne(body.source, WITHINGS)),
-                  })
-                  .run()
+            : transaction(
+                insert(
+                  body,
+                  rows,
+                  // A Withings row stays: it wins a weigh-in both have, whatever the order
+                  sql`ON CONFLICT (time) DO UPDATE SET ${coalesceAll(body, 'time')}
+                    WHERE body.source IS NULL OR body.source <> ${WITHINGS}`
+                )
               )
 
         let days = 0
@@ -362,20 +360,13 @@ export class Ingest extends Context.Service<
           const json = yield* readJson(file.path).pipe(Effect.option)
           const month = Option.isSome(json) ? apiBody(json.value) : null
           if (month !== null) {
-            yield* use((db) =>
-              db.transaction((tx) => {
+            yield* transaction(
+              Effect.gen(function* () {
                 // Garmin's rows only: Withings' have their own files
-                tx.delete(body)
-                  .where(
-                    and(
-                      gte(body.day, month.start),
-                      lte(body.day, month.end),
-                      or(isNull(body.source), ne(body.source, WITHINGS))
-                    )
-                  )
-                  .run()
-                if (month.rows.length > 0)
-                  tx.insert(body).values(month.rows).onConflictDoNothing().run()
+                yield* sql`
+                  DELETE FROM body WHERE day >= ${month.start} AND day <= ${month.end}
+                    AND (source IS NULL OR source <> ${WITHINGS})`
+                yield* insert(body, month.rows, sql`ON CONFLICT DO NOTHING`)
               })
             )
             weighIns += month.rows.length
@@ -389,22 +380,16 @@ export class Ingest extends Context.Service<
           const json = yield* readJson(file.path).pipe(Effect.option)
           const month = Option.isSome(json) ? withingsBody(json.value) : null
           if (month !== null) {
-            yield* use((db) =>
-              db.transaction((tx) => {
-                tx.delete(body)
-                  .where(
-                    and(
-                      gte(body.day, month.start),
-                      lte(body.day, month.end),
-                      eq(body.source, WITHINGS)
-                    )
-                  )
-                  .run()
-                if (month.rows.length > 0)
-                  tx.insert(body)
-                    .values([...month.rows])
-                    .onConflictDoUpdate({ target: body.time, set: excludedAll(body, 'time') })
-                    .run()
+            yield* transaction(
+              Effect.gen(function* () {
+                yield* sql`
+                  DELETE FROM body WHERE day >= ${month.start} AND day <= ${month.end}
+                    AND source = ${WITHINGS}`
+                yield* insert(
+                  body,
+                  month.rows,
+                  sql`ON CONFLICT (time) DO UPDATE SET ${excludedAll(body, 'time')}`
+                )
               })
             )
             weighIns += month.rows.length
@@ -416,13 +401,13 @@ export class Ingest extends Context.Service<
           const json = yield* readJson(file.path).pipe(Effect.option)
           const note = Option.flatMap(json, decodeNote)
           if (Option.isSome(note)) {
-            yield* use((db) =>
-              db
-                .insert(journal)
-                .values(note.value)
-                .onConflictDoUpdate({ target: journal.time, set: excludedAll(journal, 'time') })
-                .run()
-            )
+            // Its body as JSON text
+            const { time, day, text, body: pinned } = note.value
+            yield* transaction(sql`
+              INSERT INTO journal (time, day, text, body)
+              VALUES (${time}, ${day}, ${text}, ${pinned === undefined ? null : JSON.stringify(pinned)})
+              ON CONFLICT (time) DO UPDATE SET day = excluded.day, text = excluded.text,
+                body = excluded.body`)
           }
           yield* done(file, Option.isNone(note) ? 'not a journal note' : null)
         }
@@ -430,18 +415,17 @@ export class Ingest extends Context.Service<
         // A table of files of their own (caffeine, meals: a row each; strength_log: a session's
         // sets): rebuilt from every file of its kind once one of them changed or went (a deleted
         // file's rows go with it, and its path leaves raw_files)
-        const rebuildFiled = Effect.fnUntraced(function* <
-          T extends typeof caffeine | typeof meals | typeof strengthLog,
-        >(
-          table: T,
+        const rebuildFiled = Effect.fnUntraced(function* <Row>(
+          table: Table<Row>,
           rowsOf: (
             read: ReadonlyArray<{ readonly path: string; readonly json: Option.Option<unknown> }>
           ) => {
-            readonly rows: ReadonlyArray<SQLiteInsertValue<T>>
+            readonly rows: ReadonlyArray<Row>
             readonly errors: ReadonlyMap<string, string>
           }
         ) {
-          const kind = getTableName(table)
+          // The table is named as its files' kind
+          const kind = table.name
           const ofKind = files.filter((f) => f.kind?.kind === kind)
           const onDisk = new Set(ofKind.map((file) => file.path))
           const gone = [...known.keys()].filter(
@@ -456,11 +440,11 @@ export class Ingest extends Context.Service<
             }))
           )
           const { rows, errors: refused } = rowsOf(read)
-          yield* use((db) =>
-            db.transaction((tx) => {
-              tx.delete(table).run()
-              for (const chunk of chunks(rows)) tx.insert(table).values(chunk).run()
-              if (gone.length > 0) tx.delete(rawFiles).where(inArray(rawFiles.path, gone)).run()
+          yield* transaction(
+            Effect.gen(function* () {
+              yield* sql`DELETE FROM ${sql(table.name)}`
+              yield* insert(table, rows)
+              if (gone.length > 0) yield* sql`DELETE FROM raw_files WHERE path IN ${sql.in(gone)}`
             })
           )
           for (const file of touched) yield* done(file, refused.get(file.path) ?? null)
@@ -531,32 +515,26 @@ export class Ingest extends Context.Service<
               ? fromConnect.map((set) => ({ ...set, source: 'connect' }))
               : (fit?.sets ?? []).map((set) => ({ ...set, source: 'fit' }))
           if (row !== null) {
-            yield* use((db) =>
-              db.transaction(
-                (tx) => {
-                  tx.delete(strengthSets).where(eq(strengthSets.activity_id, id)).run()
-                  tx.delete(samples).where(eq(samples.activity_id, id)).run()
-                  tx.delete(laps).where(eq(laps.activity_id, id)).run()
-                  tx.delete(activities).where(eq(activities.id, id)).run()
-                  tx.insert(activities).values(row).run()
-                  if (sets.length > 0) {
-                    tx.insert(strengthSets)
-                      .values(sets.map((set) => ({ ...set, activity_id: id })))
-                      .run()
-                  }
-                  if (fit !== null && fit.laps.length > 0) {
-                    tx.insert(laps)
-                      .values(fit.laps.map((lap) => ({ ...lap, activity_id: id })))
-                      .run()
-                  }
-                  for (const chunk of chunks(fit?.samples ?? [])) {
-                    tx.insert(samples)
-                      .values(chunk.map((sample) => Object.assign(sample, { activity_id: id })))
-                      .run()
-                  }
-                },
-                { behavior: 'immediate' }
-              )
+            yield* transaction(
+              Effect.gen(function* () {
+                yield* sql`DELETE FROM strength_sets WHERE activity_id = ${id}`
+                yield* sql`DELETE FROM samples WHERE activity_id = ${id}`
+                yield* sql`DELETE FROM laps WHERE activity_id = ${id}`
+                yield* sql`DELETE FROM activities WHERE id = ${id}`
+                yield* insert(activities, [row])
+                yield* insert(
+                  strengthSets,
+                  sets.map((set) => ({ ...set, activity_id: id }))
+                )
+                yield* insert(
+                  laps,
+                  (fit?.laps ?? []).map((lap) => ({ ...lap, activity_id: id }))
+                )
+                yield* insert(
+                  samples,
+                  (fit?.samples ?? []).map((sample) => Object.assign(sample, { activity_id: id }))
+                )
+              })
             )
             activityCount += 1
           }
@@ -595,10 +573,10 @@ export class Ingest extends Context.Service<
             if (Option.isSome(json)) months.push({ month: file.kind.month, json: json.value })
           }
           const rows = plannedFromMonths(months, (id) => workouts.get(id))
-          yield* use((db) =>
-            db.transaction((tx) => {
-              tx.delete(plannedWorkouts).run()
-              if (rows.length > 0) tx.insert(plannedWorkouts).values(rows).run()
+          yield* transaction(
+            Effect.gen(function* () {
+              yield* sql`DELETE FROM planned_workouts`
+              yield* insert(plannedWorkouts, rows)
             })
           )
           planned = rows.length

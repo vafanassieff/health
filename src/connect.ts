@@ -1,22 +1,19 @@
 import { Option, Predicate, Schema } from 'effect'
 
 import { clock, round } from './numbers.ts'
-import type { activities, body, daily, plannedWorkouts } from './schema.ts'
+import type { ActivityRow, BodyRow, DailyRow as Day, PlannedWorkoutRow } from './tables.ts'
 
 // Garmin Connect's JSON (the sync's files, see garmin/sync.ts) and the "Export your data"
 // zip's, into rows. Both use the same names for most fields (the export dumps the same DTOs), with
 // other units in the export's activity summaries. Every field is optional: Garmin leaves out what
 // a day or a device does not have.
 
-export type ActivitySummary = Partial<Omit<typeof activities.$inferInsert, 'id'>> & {
-  readonly id: number
-  readonly sport: string
-  readonly start_time: string
-  readonly start_local: string
-}
-export type DailyRow = Partial<typeof daily.$inferInsert> & { readonly day: string }
-export type BodyRow = typeof body.$inferInsert
-export type PlannedWorkout = typeof plannedWorkouts.$inferInsert
+// What a summary or a day's record gives of its row: the rest comes from elsewhere, or stays NULL
+export type ActivitySummary = Partial<ActivityRow> &
+  Pick<ActivityRow, 'id' | 'sport' | 'start_time' | 'start_local'>
+export type DailyRow = Partial<Day> & Pick<Day, 'day'>
+export type { BodyRow }
+export type PlannedWorkout = PlannedWorkoutRow
 
 const Num = Schema.optional(Schema.NullOr(Schema.Number))
 const Str = Schema.optional(Schema.NullOr(Schema.String))
@@ -844,12 +841,10 @@ const owns = (month: string, day: string, filed: ReadonlySet<string>) =>
 export const plannedFromMonths = (
   months: ReadonlyArray<CalendarMonth>,
   workout: (id: number) => unknown
-): Array<PlannedWorkout & { readonly id: number }> => {
+): Array<PlannedWorkout> => {
   const filed = new Set(months.map((file) => file.month))
   const rows = months.flatMap(({ month, json }) =>
-    plannedFromCalendar(json, workout).flatMap((row) =>
-      row.id !== undefined && owns(month, row.day, filed) ? [{ ...row, id: row.id }] : []
-    )
+    plannedFromCalendar(json, workout).filter((row) => owns(month, row.day, filed))
   )
   return [...new Map(rows.map((row) => [row.id, row])).values()]
 }

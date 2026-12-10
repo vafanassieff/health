@@ -1,0 +1,181 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import * as NodeServices from '@effect/platform-node/NodeServices'
+import { describe, expect, it } from '@effect/vitest'
+import { Effect } from 'effect'
+
+import { connect, migrationsOf } from './db.ts'
+
+const migrations = migrationsOf('app')
+
+// The app's migrations as drizzle named them, in its own table, before effect/sql
+const DRIZZLE = [
+  '20261031123614_init',
+  '20261031131031_sync_runs',
+  '20261123165223_journal_recovery_hours',
+  '20261123202752_journal_body',
+  '20261124154710_strength_sets',
+  '20261124162155_caffeine',
+  '20261127130926_meals',
+  '20261129230900_strength_log',
+]
+
+// The ids and names effect/sql files them under
+const MIGRATED = [
+  { migration_id: 1, name: 'init' },
+  { migration_id: 2, name: 'sync_runs' },
+  { migration_id: 3, name: 'journal_recovery_hours' },
+  { migration_id: 4, name: 'journal_body' },
+  { migration_id: 5, name: 'strength_sets' },
+  { migration_id: 6, name: 'caffeine' },
+  { migration_id: 7, name: 'meals' },
+  { migration_id: 8, name: 'strength_log' },
+]
+
+const TABLES = [
+  'activities',
+  'body',
+  'caffeine',
+  'daily',
+  'journal',
+  'laps',
+  'meals',
+  'planned_workouts',
+  'raw_files',
+  'samples',
+  'strength_log',
+  'strength_sets',
+  'sync_runs',
+]
+
+// A SQLite file's path in a fresh directory, removed with the scope
+const freshPath = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), 'health-db-'))),
+  (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
+).pipe(Effect.map((directory) => join(directory, 'health.db')))
+
+// The statements of the migration file drizzle named `<timestamp>_<name>`
+const statementsOf = (legacyName: string) => {
+  const name = legacyName.replace(/^\d+_/u, '')
+  const file = readdirSync(migrations).find(
+    (entry) => entry.replace(/^\d+_/u, '') === `${name}.sql`
+  )
+  if (file === undefined) throw new Error(`No migration ${name}`)
+  return readFileSync(join(migrations, file), 'utf8')
+    .split('--> statement-breakpoint')
+    .filter((statement) => statement.trim() !== '')
+}
+
+// A database as drizzle left it after these migrations, by hand: its own migrations table, each
+// one's statements, then `seed`'s rows
+const legacy = (path: string, applied: ReadonlyArray<string>, seed: string) => {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`CREATE TABLE __drizzle_migrations (
+      id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`)
+    const record = db.prepare(
+      'INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)'
+    )
+    for (const name of applied) {
+      for (const statement of statementsOf(name)) db.exec(statement)
+      record.run(`hash of ${name}`, 1_793_000_000_000, name, '2026-11-01T08:00:00.000Z')
+    }
+    db.exec(seed)
+  } finally {
+    db.close()
+  }
+}
+
+// What a connection finds once the file is migrated: its tables, the migrations filed, the rows
+const stateOf = Effect.fn(function* (path: string) {
+  const { sql } = yield* connect(path, migrations)
+  return {
+    tables: (yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).map((row) => row.name),
+    migrated: yield* sql<{
+      readonly migration_id: number
+      readonly name: string
+      readonly created_at: string
+    }>`SELECT migration_id, name, created_at FROM effect_sql_migrations ORDER BY migration_id`,
+    daily: yield* sql`SELECT day, recovery_time_h, steps FROM daily ORDER BY day`,
+    syncRuns: yield* sql`SELECT id, started_at, ok, logged_out, account FROM sync_runs ORDER BY id`,
+  }
+}, Effect.scoped)
+
+describe('Database.connect', () => {
+  it.effect('runs every migration on a fresh file', () =>
+    Effect.gen(function* () {
+      const path = yield* freshPath
+      const state = yield* stateOf(path)
+      expect(state.tables).toEqual(
+        [...TABLES, 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+      )
+      expect(state.migrated).toMatchObject(MIGRATED)
+      expect(state.daily).toEqual([])
+
+      // Again: nothing left to run
+      expect(yield* stateOf(path)).toEqual(state)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect(
+    'adopts a database drizzle migrated: only the later migrations run, the rows stay',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* freshPath
+        // Before journal_recovery_hours, recovery_time_h held Garmin's minutes
+        legacy(
+          path,
+          DRIZZLE.slice(0, 2),
+          `INSERT INTO daily (day, recovery_time_h, steps) VALUES ('2026-10-31', 4886, 8420);
+         INSERT INTO sync_runs (started_at, ok, logged_out, account)
+           VALUES ('2026-10-31T06:00:00.000Z', 1, 0, 'runner');`
+        )
+
+        const state = yield* stateOf(path)
+        expect(state.tables).toEqual(
+          [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+        )
+        expect(state.migrated).toMatchObject(MIGRATED)
+        // The migration that came next turned the minutes into hours, once
+        expect(state.daily).toEqual([{ day: '2026-10-31', recovery_time_h: 81, steps: 8420 }])
+        expect(state.syncRuns).toEqual([
+          {
+            id: 1,
+            started_at: '2026-10-31T06:00:00.000Z',
+            ok: 1,
+            logged_out: 0,
+            account: 'runner',
+          },
+        ])
+
+        // Again: adopted already, nothing left to run
+        expect(yield* stateOf(path)).toEqual(state)
+      }).pipe(Effect.provide(NodeServices.layer))
+  )
+
+  it.effect('runs nothing on a database drizzle migrated to the end', () =>
+    Effect.gen(function* () {
+      const path = yield* freshPath
+      // In hours already: journal_recovery_hours run again would make it 1
+      legacy(
+        path,
+        DRIZZLE,
+        `INSERT INTO daily (day, recovery_time_h, steps) VALUES ('2026-11-30', 81, 9000);
+         INSERT INTO journal (time, day, text) VALUES ('2026-11-30T07:00:00.000Z', '2026-11-30', 'kept');`
+      )
+
+      const state = yield* stateOf(path)
+      expect(state.tables).toEqual(
+        [...TABLES, '__drizzle_migrations', 'effect_sql_migrations', 'sqlite_sequence'].toSorted()
+      )
+      expect(state.migrated).toMatchObject(MIGRATED)
+      expect(state.daily).toEqual([{ day: '2026-11-30', recovery_time_h: 81, steps: 9000 }])
+
+      expect(yield* stateOf(path)).toEqual(state)
+    }).pipe(Effect.provide(NodeServices.layer))
+  )
+})
