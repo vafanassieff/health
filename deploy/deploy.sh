@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploys Jarvis on the VPS, from the Mac: sends compose.yaml, the Caddyfile, backup.sh and .env,
-# then pulls CI's image (or, with --build, builds it from a checkout of the fork on the VPS),
+# Deploys Health on the VPS, from the Mac: sends compose.yaml, the Caddyfile, backup.sh and .env,
+# then pulls CI's image (or, with --build, builds it from a checkout of the repository on the VPS),
 # starts it, waits until it is healthy and shows its revision; rolls back to the previous image
 # when it doesn't get healthy.
 #   deploy/deploy.sh [--dry-run] [--build] <ssh-host>

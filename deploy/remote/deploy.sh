@@ -8,9 +8,9 @@ dir=$1
 build=false
 if [ "${2:-}" = --build ]; then build=true; fi
 cd "$dir"
-# The fork's public checkout, for --build
-REPO=https://github.com/azurwastaken/garmin.git
-BRANCH=jarvis
+# The repository's public checkout, for --build
+REPO=https://github.com/vafanassieff/health.git
+BRANCH=main
 
 die() {
 	printf 'deploy: %s\n' "$*" >&2
@@ -78,8 +78,8 @@ fi
 
 if [ -n "$previous" ]; then
 	printf 'deploy: rolling back to %s\n' "$previous" >&2
-	docker tag "$previous" jarvis-app:rollback
-	if IMAGE=jarvis-app:rollback docker compose up -d --no-build app && wait_healthy; then
+	docker tag "$previous" health-app:rollback
+	if IMAGE=health-app:rollback docker compose up -d --no-build app && wait_healthy; then
 		show_revision
 		printf 'deploy: rolled back; the new image is not running\n' >&2
 	fi

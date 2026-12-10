@@ -8,12 +8,12 @@ umask 077
 # deploy/, wherever the script is run from (these globals are the sourcing scripts')
 # shellcheck disable=SC2034
 DEPLOY=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The Mac's Jarvis: data/, .tokens/, withings.env (a test points it at a temp copy)
+# The Mac's Health: data/, .tokens/, withings.env (a test points it at a temp copy)
 # shellcheck disable=SC2034
-ROOT=${JARVIS_ROOT:-$(dirname "$DEPLOY")}
-# Jarvis on the VPS
+ROOT=${HEALTH_ROOT:-$(dirname "$DEPLOY")}
+# Health on the VPS
 # shellcheck disable=SC2034
-REMOTE_DIR=/opt/jarvis
+REMOTE_DIR=/opt/health
 
 die() {
 	printf '%s: %s\n' "$(basename "$0")" "$*" >&2

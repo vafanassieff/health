@@ -1,4 +1,4 @@
-# HTTPS for Jarvis on DOMAIN, with a Let's Encrypt certificate (ACME_EMAIL: its expiry notices;
+# HTTPS for Health on DOMAIN, with a Let's Encrypt certificate (ACME_EMAIL: its expiry notices;
 # `internal` for Caddy's own CA, in a test). Only this name is served: a request for another Host
 # gets no certificate and never reaches the app, whose OAuth URLs and cookies come from Host.
 # Caddy keeps Host and sets X-Forwarded-For to the peer it saw (a client's own is dropped): the

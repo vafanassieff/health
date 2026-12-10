@@ -1,6 +1,6 @@
 {
-  "name": "garmin",
-  "version": "1.0.0",
+  "name": "health",
+  "version": "2.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,7 @@
     "garmin": "node src/garmin/cli.ts",
     "ingest": "node src/ingest.ts",
     "lint": "oxlint --quiet --type-aware",
-    "start": "node .output/server/index.mjs",
+    "start": "node src/server/main.ts",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
@@ -32,6 +32,7 @@
     "@orpc/openapi": "2.0.0-beta.51",
     "@orpc/server": "2.0.0-beta.51",
     "effect": "4.2.1",
+    "three-mesh-bvh": "0.10.0",
     "yauzl": "3.4.0"
   },
   "devDependencies": {

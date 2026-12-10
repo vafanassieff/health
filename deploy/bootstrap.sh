@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares a stock Ubuntu or Debian VPS for Jarvis, from the Mac: Docker, the directories with
+# Prepares a stock Ubuntu or Debian VPS for Health, from the Mac: Docker, the directories with
 # their owner and modes, the nightly backup, the firewall. Run it again any time: each step only
 # does what is missing. The ssh user needs sudo without a password prompt (or is root with sudo).
 #   deploy/bootstrap.sh [--dry-run] <ssh-host>

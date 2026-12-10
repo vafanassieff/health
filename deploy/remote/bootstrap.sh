@@ -42,9 +42,9 @@ install -d -m 755 "$dir"
 install -d -m 700 -o 1000 -g 1000 "$dir/data" "$dir/session"
 install -d -m 700 "$dir/backups"
 
-printf '# Jarvis: SQLite snapshots, data/ without its map tiles, the session (see backup.sh)\n30 3 * * * root %s/backup.sh %s >> %s/backups/backup.log 2>&1\n' \
-	"$dir" "$dir" "$dir" >/etc/cron.d/jarvis-backup
-chmod 644 /etc/cron.d/jarvis-backup
+printf '# Health: SQLite snapshots, data/ without its map tiles, the session (see backup.sh)\n30 3 * * * root %s/backup.sh %s >> %s/backups/backup.log 2>&1\n' \
+	"$dir" "$dir" "$dir" >/etc/cron.d/health-backup
+chmod 644 /etc/cron.d/health-backup
 
 # SSH on whatever port sshd listens on: a custom port must not lock us out
 ports=$(sshd -T | awk '$1 == "port" { print $2 }') || die "sshd -T failed: ufw left as it is"

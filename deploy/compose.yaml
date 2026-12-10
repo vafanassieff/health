@@ -1,13 +1,13 @@
-# Jarvis on a VPS (see README.md here): the app, and Caddy in front of it for HTTPS on DOMAIN
+# Health on a VPS (see README.md here): the app, and Caddy in front of it for HTTPS on DOMAIN
 # (profile "public"). Without that profile the app answers on the VPS's loopback only, for
 # `tailscale serve`. Its settings come from .env beside this file; the Withings app's from
 # withings.env.
-name: jarvis
+name: health
 
 services:
   app:
     # The image CI pushes (deploy.sh pulls it); deploy.sh --build builds it from the checkout in src/
-    image: ${IMAGE:-ghcr.io/azurwastaken/garmin:jarvis}
+    image: ${IMAGE:-ghcr.io/vafanassieff/health:latest}
     build:
       context: ./src
       labels:

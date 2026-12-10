@@ -13,9 +13,7 @@ data
 **/.DS_Store
 **/*.test.ts
 test
-**/.output
-**/.tanstack
-**/.nitro
+dist
 *.zip
 *.fit
 **/.env.*

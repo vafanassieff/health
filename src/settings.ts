@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Config, Context, Effect, FileSystem, Layer, Semaphore } from 'effect'
 
@@ -44,8 +44,11 @@ export class Settings extends Context.Service<
     Settings,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const passwordPath = yield* Config.String('PASSWORD_PATH').pipe(
+        Config.withDefault(join('.tokens', 'password'))
+      )
       const path = yield* Config.String('SETTINGS_PATH').pipe(
-        Config.withDefault(join('.tokens', 'settings.json'))
+        Config.withDefault(join(dirname(passwordPath), 'settings.json'))
       )
       const theme = yield* Config.String('HEALTH_THEME').pipe(Config.withDefault(DEFAULT_THEME))
       const features = yield* Config.String('HEALTH_FEATURES').pipe(Config.withDefault(''))

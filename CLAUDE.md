@@ -1,17 +1,26 @@
-# Working on Jarvis
+# Working on Health
 
-This is the `jarvis` branch of a fork of vafanassieff/garmin: a personal Garmin dashboard, a web
-app and an MCP server. This file is public; keep anything personal out of it.
+A personal health dashboard (Garmin, Withings): a web app and an MCP server. This file is public;
+keep anything personal out of it.
 
-- **Context first:** if `data/handoff/HANDOFF.md` exists (private, never in git), read it and
-  `data/handoff/memory/` before anything else.
-- **Git:** commit on `jarvis` or a feature branch, push to the `fork` remote only; never push to
-  `origin` and never open a pull request upstream.
+- **Stack:** Effect only. The server is `effect/http`'s router (`src/server/`), the data
+  `effect/sql` on SQLite, the public API one list of tools served as MCP and REST (`src/api/`),
+  the pages Effect UI (`src/ui/`), rendered on the server and brought alive in the browser. Node
+  runs the TypeScript sources as they are; Vite builds only the browser's bundle. Effect's own
+  guides are in `node_modules/effect/AGENTS.md` and `node_modules/effect/ai-docs/`: read them
+  before writing Effect UI.
+- **Git:** work on a feature branch and open a pull request. A push to `main` publishes the
+  `:latest` image that servers deploy.
 - **Gate:** `pnpm check && pnpm test && pnpm build`, all green before a push. Format only the files
   you touch with `pnpm exec oxfmt <files>`. Never run `pnpm fix`: its `--fix-dangerously` rewrites
   unrelated files.
-- **Data:** `data/` holds private health data and session tokens. Tests and scripts never write
-  into it (use temp copies), and nothing from it leaves for an outside service.
+- **Data:** `data/` holds private health data and `.tokens/` session tokens. Tests and scripts
+  never write into them (use temp copies), and nothing from them leaves for an outside service.
+- **Optional parts:** what is not the core dashboard is a feature of `src/features.ts`, off by
+  default and turned on in `/settings`: its tools carry `feature`, its pages are in `FEATURE_OF`
+  (`src/ui/routes.ts`), its sections on a core page read the settings.
+- **Themes:** one stylesheet per theme in `public/themes/`. A class a page uses is styled in each
+  of them.
 - **The running server:** never `pkill`/`killall` node by pattern; stop only processes you
   started, and use another port for test servers. Deployment and the single-writer rule:
   `deploy/README.md`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Mac's Jarvis to the VPS, over ssh only: data/ (incremental), a consistent snapshot of each
+# The Mac's Health to the VPS, over ssh only: data/ (incremental), a consistent snapshot of each
 # SQLite database, the app's password and, with --final, the live Garmin and Withings tokens.
 #   deploy/push-data.sh [--dry-run] [--final] <ssh-host>
 # Without --final it can run while the Mac's server runs (the big tiles go first, the last pass is
@@ -12,9 +12,9 @@
 final=false
 parse_args --final -- "$@"
 
-LABEL=com.garmin.jarvis
+LABEL=com.health.app
 
-# Nothing serves Jarvis on the Mac, and launchd won't start it again at the next login
+# Nothing serves Health on the Mac, and launchd won't start it again at the next login
 mac_stopped() {
 	local status=0
 	if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then return 1; fi
@@ -30,7 +30,7 @@ mac_stopped() {
 vps_app_stopped() {
 	local out
 	out=$(ssh "$host" sudo docker ps -q \
-		--filter label=com.docker.compose.project=jarvis \
+		--filter label=com.docker.compose.project=health \
 		--filter label=com.docker.compose.service=app \
 		--filter status=running --filter status=restarting --filter status=paused) ||
 		die "cannot ask the VPS's docker"
@@ -72,7 +72,7 @@ session_files() {
 
 if $final; then
 	check "the Mac's server is stopped and disabled" mac_stopped ||
-		die "the Mac still runs Jarvis: launchctl bootout gui/$(id -u)/$LABEL && launchctl disable gui/$(id -u)/$LABEL"
+		die "the Mac still runs Health: launchctl bootout gui/$(id -u)/$LABEL && launchctl disable gui/$(id -u)/$LABEL"
 fi
 check "the VPS's app is stopped" vps_app_stopped ||
 	die "the VPS's app runs: stop it first (sudo docker compose --project-directory $REMOTE_DIR stop app)"

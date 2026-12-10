@@ -1,7 +1,7 @@
 {
-  "name": "Jarvis",
-  "short_name": "Jarvis",
-  "description": "Course, sommeil, nutrition et récupération : le tableau de bord Garmin.",
+  "name": "Health",
+  "short_name": "Health",
+  "description": "Course, sommeil et récupération : le tableau de bord de ta santé.",
   "lang": "fr",
   "start_url": "/",
   "scope": "/",

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Jarvis's backup, on the VPS (root's cron at 03:30, and deploy.sh before each deploy): a consistent
+# Health's backup, on the VPS (root's cron at 03:30, and deploy.sh before each deploy): a consistent
 # snapshot of each SQLite database, taken by the running app's container, with data/ (without the
 # map tiles and the exercises' animations, downloaded again when needed), session/, .env and
 # withings.env, in
-# backups/jarvis-<date>.tar.gz (0600). Keeps KEEP_DAYS days (14).
+# backups/health-<date>.tar.gz (0600). Keeps KEEP_DAYS days (14).
 #   backup.sh [--dry-run] [dir]
 # Restore: see README.md here.
 set -euo pipefail
@@ -13,7 +13,7 @@ if [ "${1:-}" = --dry-run ]; then
 	dry_run=true
 	shift
 fi
-dir=${1:-/opt/jarvis}
+dir=${1:-/opt/health}
 keep=${KEEP_DAYS:-14}
 umask 077
 cd "$dir"
@@ -50,7 +50,7 @@ backup(source, to).then(() => {
 
 # snapshot <path in the container> <file here>
 snapshot() {
-	local inside="/tmp/jarvis-backup.$$.db" status=0
+	local inside="/tmp/health-backup.$$.db" status=0
 	# </dev/null: exec forwards stdin, which may be the rest of a script being read (deploy.sh's)
 	{ run docker compose exec -T app node -e "$SNAPSHOT_JS" "$1" "$inside" </dev/null &&
 		run docker compose cp "app:$inside" "$2"; } || status=$?
@@ -80,5 +80,5 @@ run tar -cf "$tmp/backup.tar" \
 	data session .env ${extras[@]+"${extras[@]}"}
 run tar -rf "$tmp/backup.tar" -C "$tmp" data/garmin.db session/auth.db
 run gzip "$tmp/backup.tar"
-run mv "$tmp/backup.tar.gz" "backups/jarvis-$stamp.tar.gz"
-run find backups -maxdepth 1 -name 'jarvis-*.tar.gz' -mtime +"$keep" -delete
+run mv "$tmp/backup.tar.gz" "backups/health-$stamp.tar.gz"
+run find backups -maxdepth 1 -name 'health-*.tar.gz' -mtime +"$keep" -delete
