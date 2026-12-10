@@ -115,11 +115,13 @@ describe('the animations’ files', () => {
   })
 })
 
-// A made-up Garmin: the push-up's detail page with three clips, each clip's bytes its own path
-const garmin = fakeGarmin(({ url }) => {
-  if (url.pathname === '/web-data/exercises/fr-FR/PUSH_UP/PUSH_UP.json') {
+// A made-up Garmin: the detail page of the push-up and of the squat with three clips, each
+// clip's bytes its own path; an answer takes a moment, so requests sent together overlap
+const garmin = fakeGarmin(async ({ url }) => {
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const detail = /^\/web-data\/exercises\/fr-FR\/(?:PUSH_UP\/PUSH_UP|SQUAT\/SQUAT)\.json$/u
+  if (detail.test(url.pathname)) {
     return json({
-      exerciseName: 'PUSH_UP',
       videos: ['A', 'C', 'E'].map((letter) => ({
         thumbnail: `/msn-workout/Strength/S_026-${letter}2.jpg`,
         video: `/msn-workout/Strength/S_026-${letter}2.mp4`,
@@ -151,9 +153,35 @@ layer(testLayer(DemoMedia.layer, garmin.layer))('DemoMedia', (it) => {
       expect(yield* media.file('PUSH_UP/PUSH_UP', 3, 'mp4')).toEqual(Option.none())
       expect(yield* media.file('PLANK/PLANK', 0, 'mp4')).toEqual(Option.none())
       // A generic client name, nothing of the user's
-      expect(garmin.log.every((request) => request.headers['user-agent'] === 'Jarvis/1.0')).toBe(
+      expect(garmin.log.every((request) => request.headers['user-agent'] === 'Health/1.0')).toBe(
         true
       )
+    })
+  )
+
+  // The session player asks an exercise's stills and its video together, each needing its list
+  it.effect('fetches a file once however many ask for it at once', () =>
+    Effect.gen(function* () {
+      const media = yield* DemoMedia
+      const before = garmin.log.length
+      const found = yield* Effect.forEach(
+        [0, 1, 2, 0, 1, 2, 0, 1] as const,
+        (clip) => media.file('SQUAT/SQUAT', clip, 'jpg'),
+        { concurrency: 'unbounded' }
+      )
+      expect(found.every((file) => Option.isSome(file))).toBe(true)
+      // The list once, each of the three stills once
+      expect(
+        garmin.log
+          .slice(before)
+          .map((request) => request.url.pathname)
+          .toSorted()
+      ).toEqual([
+        '/msn-workout/Strength/S_026-A2.jpg',
+        '/msn-workout/Strength/S_026-C2.jpg',
+        '/msn-workout/Strength/S_026-E2.jpg',
+        '/web-data/exercises/fr-FR/SQUAT/SQUAT.json',
+      ])
     })
   )
 })

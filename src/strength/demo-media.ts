@@ -1,6 +1,16 @@
 import { join } from 'node:path'
 
-import { Config, Context, Effect, FileSystem, Layer, Option, Schema, Semaphore } from 'effect'
+import {
+  Config,
+  Context,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+} from 'effect'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 
 import { writeAtomic } from '../files.ts'
@@ -18,7 +28,7 @@ const MEDIA = 'https://connectvideo.garmin.com'
 const DETAIL_BYTES = 512 * 1024
 const MEDIA_BYTES = 24 * 1024 * 1024
 // A generic client name: no contact details in the requests
-const AGENT = 'Jarvis/1.0'
+const AGENT = 'Health/1.0'
 
 export class DemoError extends Schema.TaggedError<DemoError>()('DemoError', {
   message: Schema.String,
@@ -86,8 +96,12 @@ export class DemoMedia extends Context.Service<
       const fs = yield* FileSystem.FileSystem
       const http = yield* HttpClient.HttpClient
       const root = join(yield* Config.String('DATA_DIR'), 'demos')
-      // Two downloads at a time, one fetch of a file however many ask for it at once
+      const scope = yield* Effect.scope
+      // Two downloads at a time
       const downloads = yield* Semaphore.make(2)
+      // The downloads under way, by the file each writes: one fetch of a file however many ask
+      // for it at once (the player asks an exercise's stills together, each needing its list)
+      const flights = new Map<string, Deferred.Deferred<Uint8Array, DemoError>>()
 
       const fetched = (url: string, max: number) =>
         Effect.gen(function* () {
@@ -108,25 +122,43 @@ export class DemoMedia extends Context.Service<
           )
         )
 
-      // The file at `path`, else fetched from `url` and written there first
-      const kept = (path: string, url: string, max: number) =>
-        fs
-          .readFile(path)
-          .pipe(
-            Effect.catch(() =>
-              downloads.withPermits(1)(
-                fs
-                  .readFile(path)
-                  .pipe(
-                    Effect.catch(() =>
-                      Effect.tap(fetched(url, max), (bytes) =>
-                        writeAtomic(fs, path, bytes).pipe(Effect.orDie)
+      // The file fetched from `url` and written at `path`, by the download of it under way if
+      // there is one. A download is the server's own: it ends even if the request that asked
+      // for it is gone, and the next one finds the file.
+      const downloaded = (path: string, url: string, max: number) =>
+        Effect.suspend(() => {
+          const flying = flights.get(path)
+          if (flying !== undefined) return Deferred.await(flying)
+          const flight = Deferred.makeUnsafe<Uint8Array, DemoError>()
+          flights.set(path, flight)
+          return downloads
+            .withPermits(1)(
+              // Written by a download that ended between the caller's look and this one
+              fs
+                .readFile(path)
+                .pipe(
+                  Effect.catch(() =>
+                    Effect.tap(fetched(url, max), (bytes) =>
+                      writeAtomic(fs, path, bytes).pipe(
+                        Effect.mapError((error) => new DemoError({ message: error.message }))
                       )
                     )
                   )
-              )
+                )
             )
-          )
+            .pipe(
+              Effect.onExit((exit) => {
+                flights.delete(path)
+                return Effect.asVoid(Deferred.done(flight, exit))
+              }),
+              Effect.forkIn(scope),
+              Effect.andThen(Deferred.await(flight))
+            )
+        })
+
+      // The file at `path`, else fetched from `url` and written there first
+      const kept = (path: string, url: string, max: number) =>
+        fs.readFile(path).pipe(Effect.catch(() => downloaded(path, url, max)))
 
       // The exercise's clips in the order served, from its kept list, else its detail page
       const clips = (key: AnimatedKey) =>
