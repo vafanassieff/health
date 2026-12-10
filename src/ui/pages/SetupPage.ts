@@ -4,7 +4,14 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
 
-// A placeholder until the page is ported
+// The first visit: choose the app's password (the MCP's too). Only while there is none (see
+// server/gate.ts); a plain form posted to /auth/setup (see server/session.ts).
+
+const ERRORS: Record<string, string> = {
+  empty: 'Choisis un mot de passe.',
+  mismatch: 'Les deux mots de passe diffèrent.',
+}
+
 export const SetupPage = Html.component({
   name: 'SetupPage',
   props: Schema.Struct({ route: AppRoute.subset(['Setup']) }),
@@ -14,5 +21,49 @@ export const SetupPage = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   head: () => [Head.title('Mot de passe')],
-  view: (h) => h.main(h.h1('Mot de passe')),
+  view: (h) => {
+    const { error } = h.props.route.search
+    // Own keys only: not `__proto__` and the like
+    const message = error !== undefined && Object.hasOwn(ERRORS, error) ? ERRORS[error] : undefined
+    return h.div
+      .class('shell')
+      .style({ maxWidth: '408px', paddingTop: '12vh' })
+      .children(
+        h.div.class('card').children(
+          h.h1('Health'),
+          h.p
+            .class('sub')
+            .children(
+              "Choisis le mot de passe de l'app. Il protège tes données, et c'est aussi le jeton du MCP. Seul son hash est gardé, sur le serveur."
+            ),
+          h.form
+            .class('stack')
+            .attrs({ method: 'post', action: '/auth/setup' })
+            .children(
+              h.label(
+                'Mot de passe',
+                h.input.attrs({
+                  type: 'password',
+                  name: 'password',
+                  autocomplete: 'new-password',
+                  autofocus: '',
+                  required: '',
+                })
+              ),
+              h.label(
+                'Encore',
+                h.input.attrs({
+                  type: 'password',
+                  name: 'again',
+                  autocomplete: 'new-password',
+                  required: '',
+                })
+              ),
+              message !== undefined && h.div.class('error').children(message),
+              h.button.class('primary').attr('type', 'submit').children('Choisir')
+            ),
+          h.p.class('note', 'muted').children('Ensuite, tu connectes ton compte Garmin.')
+        )
+      )
+  },
 })
