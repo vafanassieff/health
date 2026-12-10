@@ -148,7 +148,7 @@ export class GarminSync extends Context.Service<
       months: ReadonlyArray<string>
     ) => Effect.Effect<void, ApiFailure | SqlError.SqlError>
     readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<SyncRun>, SqlError.SqlError>
-    // Every SYNC_EVERY_HOURS (3 by default), or when triggered; while logged out it waits for a
+    // Every SYNC_EVERY_HOURS (1 by default), or when triggered; while logged out it waits for a
     // new session (checked every minute: a CLI login is another process)
     readonly loop: Effect.Effect<never>
   }
@@ -162,7 +162,7 @@ export class GarminSync extends Context.Service<
       const { sql, transaction } = yield* Database
       const fs = yield* FileSystem.FileSystem
       const dataDir = yield* Config.String('DATA_DIR')
-      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(3))
+      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(1))
       const lock = yield* Semaphore.make(1)
       const busy = yield* Ref.make(false)
       const wake = yield* Queue.sliding<void>(1)

@@ -55,7 +55,7 @@ export class WithingsSync extends Context.Service<
     readonly last: Effect.Effect<WithingsOutcome | null>
     // Wakes the loop now (after connecting, or "sync now")
     readonly trigger: Effect.Effect<void>
-    // Every SYNC_EVERY_HOURS (3 by default), or when triggered; without a session, or with one
+    // Every SYNC_EVERY_HOURS (1 by default), or when triggered; without a session, or with one
     // Withings refused, it waits for a new one (checked every minute); without the developer app,
     // never runs
     readonly loop: Effect.Effect<never>
@@ -69,7 +69,7 @@ export class WithingsSync extends Context.Service<
       const http = yield* HttpClient.HttpClient
       const fs = yield* FileSystem.FileSystem
       const dataDir = yield* Config.String('DATA_DIR')
-      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(3))
+      const everyHours = yield* Config.Number('SYNC_EVERY_HOURS').pipe(Config.withDefault(1))
       const lock = yield* Semaphore.make(1)
       const last = yield* Ref.make<WithingsOutcome | null>(null)
       const wake = yield* Queue.sliding<void>(1)

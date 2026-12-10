@@ -267,7 +267,7 @@ function GarminPage() {
     <main>
       <h1>Connexion Garmin</h1>
       <p className="sub">
-        Le compte Garmin Connect dont l'app récupère les données toutes les 3 heures.
+        Le compte Garmin Connect dont l'app récupère les données toutes les heures.
       </p>
 
       <div className="grid cols-2">
@@ -408,7 +408,7 @@ function GarminPage() {
               logs. Le mot de passe n'est jamais stocké.
             </li>
             <li>
-              Toutes les 3 heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles
+              Toutes les heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles
               activités (fichiers FIT), le sommeil, la HRV, la readiness, les pesées et le
               calendrier, puis les range en base. Le MCP lit cette base.
             </li>
