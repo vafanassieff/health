@@ -1,0 +1,24 @@
+name: Setup mise
+description: Install the repo's mise tools, without installing the dependencies
+
+inputs:
+  install_args:
+    description: Tools to install, passed to `mise install`
+    required: false
+    default: node pnpm shellcheck
+
+runs:
+  using: composite
+  steps:
+    # Every mise call in the job, this one included, installs only what mise.lock pins.
+    - name: Lock mise installs
+      shell: bash
+      run: echo "MISE_LOCKED=1" >> "$GITHUB_ENV"
+
+    - name: Setup mise
+      uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      with:
+        version: 2026.12.0
+        # Of the release's mise-v<version>-linux-x64, the binary the runners below install
+        sha256: b917962e5d89fb23b9b7ae313bcae836b8270f52a8627b2c62451bb36db0615c
+        install_args: ${{ inputs.install_args }}

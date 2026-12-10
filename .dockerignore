@@ -18,3 +18,9 @@ dist
 *.fit
 **/.env.*
 mise.local.toml
+.gitattributes
+.gitleaks.toml
+.markdownlint.json
+.shellcheckrc
+cspell.json
+knip.ts

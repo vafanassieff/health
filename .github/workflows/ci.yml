@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout code
@@ -27,12 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup mise
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-        env:
-          MISE_LOCKED: '1'
-        with:
-          version: 2026.10.23
-          install_args: node pnpm
+        uses: $/.github/actions/setup-mise
 
       - name: Expose pnpm store path
         id: pnpm-config
@@ -61,7 +56,7 @@ jobs:
     needs: check
     # :latest is what a server deploys: from main only
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read

@@ -10,7 +10,8 @@ RUN npm install --global pnpm@12.28.0
 WORKDIR /repo
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+# No script runs: `prepare` patches the checkers' TypeScript, which no image needs
+RUN pnpm install --frozen-lockfile --ignore-scripts
 
 COPY . .
 # The browser's bundle and the public files, into dist/client
@@ -26,7 +27,7 @@ RUN npm install --global pnpm@12.28.0
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile --prod
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 FROM node:26.15.0-slim
 
