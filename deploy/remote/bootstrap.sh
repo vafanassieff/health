@@ -16,14 +16,17 @@ die() {
 # Docker's own packages (the distributions' lag behind compose's features: profiles, optional
 # env files), from its apt repository for this release
 install_docker() {
+	# The release's names, set by os-release
+	local ID='' VERSION_CODENAME='' architecture
 	# shellcheck source=/dev/null
 	. /etc/os-release
+	architecture=$(dpkg --print-architecture)
 	apt-get install -y ca-certificates curl
 	install -d -m 755 /etc/apt/keyrings
-	curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+	curl -fsSL "https://download.docker.com/linux/${ID}/gpg" -o /etc/apt/keyrings/docker.asc
 	chmod 644 /etc/apt/keyrings/docker.asc
 	printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
-		"$(dpkg --print-architecture)" "$ID" "$VERSION_CODENAME" >/etc/apt/sources.list.d/docker.list
+		"${architecture}" "${ID}" "${VERSION_CODENAME}" >/etc/apt/sources.list.d/docker.list
 	apt-get update
 	apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
@@ -38,19 +41,19 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 # The app runs as uid 1000 (the image's node user): data/ and session/ are its own, 0700
-install -d -m 755 "$dir"
-install -d -m 700 -o 1000 -g 1000 "$dir/data" "$dir/session"
-install -d -m 700 "$dir/backups"
+install -d -m 755 "${dir}"
+install -d -m 700 -o 1000 -g 1000 "${dir}/data" "${dir}/session"
+install -d -m 700 "${dir}/backups"
 
 printf '# Health: SQLite snapshots, data/ without its map tiles, the session (see backup.sh)\n30 3 * * * root %s/backup.sh %s >> %s/backups/backup.log 2>&1\n' \
-	"$dir" "$dir" "$dir" >/etc/cron.d/health-backup
+	"${dir}" "${dir}" "${dir}" >/etc/cron.d/health-backup
 chmod 644 /etc/cron.d/health-backup
 
 # SSH on whatever port sshd listens on: a custom port must not lock us out
 ports=$(sshd -T | awk '$1 == "port" { print $2 }') || die "sshd -T failed: ufw left as it is"
-[ -n "$ports" ] || die "no sshd port found: ufw left as it is"
-for port in $ports; do ufw allow "$port/tcp"; done
-if [ "$public" = true ]; then
+[[ -n "${ports}" ]] || die "no sshd port found: ufw left as it is"
+for port in ${ports}; do ufw allow "${port}/tcp"; done
+if [[ "${public}" = true ]]; then
 	ufw allow 80/tcp
 	ufw allow 443/tcp
 	# HTTP/3

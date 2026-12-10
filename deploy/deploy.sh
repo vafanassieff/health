@@ -10,12 +10,12 @@
 build=false
 parse_args --build -- "$@"
 
-require_private "$DEPLOY/.env" "cp deploy/.env.example deploy/.env && chmod 600 deploy/.env"
+require_private "${DEPLOY}/.env" "cp deploy/.env.example deploy/.env && chmod 600 deploy/.env"
 
 # -p: .env stays 0600, backup.sh executable
 run rsync -rlptz --rsync-path='sudo rsync' \
-	"$DEPLOY/compose.yaml" "$DEPLOY/Caddyfile" "$DEPLOY/backup.sh" "$DEPLOY/.env" "$host:$REMOTE_DIR/"
+	"${DEPLOY}/compose.yaml" "${DEPLOY}/Caddyfile" "${DEPLOY}/backup.sh" "${DEPLOY}/.env" "${host}:${REMOTE_DIR}/"
 
-args=("$REMOTE_DIR")
-if $build; then args+=(--build); fi
-remote "$host" "$DEPLOY/remote/deploy.sh" "${args[@]}"
+args=("${REMOTE_DIR}")
+if ${build}; then args+=(--build); fi
+remote "${host}" "${DEPLOY}/remote/deploy.sh" "${args[@]}"

@@ -8,9 +8,9 @@
 
 parse_args -- "$@"
 
-require_private "$DEPLOY/.env" "cp deploy/.env.example deploy/.env && chmod 600 deploy/.env"
+require_private "${DEPLOY}/.env" "cp deploy/.env.example deploy/.env && chmod 600 deploy/.env"
 # Ports 80 and 443 for Caddy only when it runs
 public=false
-if grep -Eq '^COMPOSE_PROFILES=.*public' "$DEPLOY/.env"; then public=true; fi
+if grep -Eq '^COMPOSE_PROFILES=.*public' "${DEPLOY}/.env"; then public=true; fi
 
-remote "$host" "$DEPLOY/remote/bootstrap.sh" "$REMOTE_DIR" "$public"
+remote "${host}" "${DEPLOY}/remote/bootstrap.sh" "${REMOTE_DIR}" "${public}"

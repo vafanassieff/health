@@ -9,17 +9,17 @@
 set -euo pipefail
 
 dry_run=false
-if [ "${1:-}" = --dry-run ]; then
+if [[ "${1:-}" = --dry-run ]]; then
 	dry_run=true
 	shift
 fi
 dir=${1:-/opt/health}
 keep=${KEEP_DAYS:-14}
 umask 077
-cd "$dir"
+cd "${dir}"
 
 run() {
-	if $dry_run; then
+	if ${dry_run}; then
 		printf '+'
 		printf ' %q' "$@"
 		printf '\n'
@@ -52,33 +52,33 @@ backup(source, to).then(() => {
 snapshot() {
 	local inside="/tmp/health-backup.$$.db" status=0
 	# </dev/null: exec forwards stdin, which may be the rest of a script being read (deploy.sh's)
-	{ run docker compose exec -T app node -e "$SNAPSHOT_JS" "$1" "$inside" </dev/null &&
-		run docker compose cp "app:$inside" "$2"; } || status=$?
-	run docker compose exec -T app rm -f "$inside" "$inside-wal" "$inside-shm" </dev/null
-	return "$status"
+	{ run docker compose exec -T app node -e "${SNAPSHOT_JS}" "$1" "${inside}" </dev/null &&
+		run docker compose cp "app:${inside}" "$2"; } || status=$?
+	run docker compose exec -T app rm -f "${inside}" "${inside}-wal" "${inside}-shm" </dev/null
+	return "${status}"
 }
 
 stamp=$(date +%F-%H%M%S)
-if $dry_run; then
-	tmp="$dir/backups/.tmp.DRYRUN"
+if ${dry_run}; then
+	tmp="${dir}/backups/.tmp.DRYRUN"
 else
 	mkdir -p backups
-	tmp=$(mktemp -d "$dir/backups/.tmp.XXXXXX")
+	tmp=$(mktemp -d "${dir}/backups/.tmp.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT
 fi
 
-run mkdir -p "$tmp/data" "$tmp/session"
-snapshot /data/garmin.db "$tmp/data/garmin.db"
-snapshot /session/auth.db "$tmp/session/auth.db"
+run mkdir -p "${tmp}/data" "${tmp}/session"
+snapshot /data/garmin.db "${tmp}/data/garmin.db"
+snapshot /session/auth.db "${tmp}/session/auth.db"
 
 extras=()
-if [ -f withings.env ]; then extras+=(withings.env); fi
+if [[ -f withings.env ]]; then extras+=(withings.env); fi
 # The live databases come from their snapshots, appended at the same paths
-run tar -cf "$tmp/backup.tar" \
+run tar -cf "${tmp}/backup.tar" \
 	--exclude data/terrain --exclude data/ortho --exclude data/demos \
 	--exclude 'data/garmin.db*' --exclude 'session/auth.db*' \
 	data session .env ${extras[@]+"${extras[@]}"}
-run tar -rf "$tmp/backup.tar" -C "$tmp" data/garmin.db session/auth.db
-run gzip "$tmp/backup.tar"
-run mv "$tmp/backup.tar.gz" "backups/health-$stamp.tar.gz"
-run find backups -maxdepth 1 -name 'health-*.tar.gz' -mtime +"$keep" -delete
+run tar -rf "${tmp}/backup.tar" -C "${tmp}" data/garmin.db session/auth.db
+run gzip "${tmp}/backup.tar"
+run mv "${tmp}/backup.tar.gz" "backups/health-${stamp}.tar.gz"
+run find backups -maxdepth 1 -name 'health-*.tar.gz' -mtime +"${keep}" -delete

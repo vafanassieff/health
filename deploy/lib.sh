@@ -10,7 +10,7 @@ umask 077
 DEPLOY=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The Mac's Health: data/, .tokens/, withings.env (a test points it at a temp copy)
 # shellcheck disable=SC2034
-ROOT=${HEALTH_ROOT:-$(dirname "$DEPLOY")}
+ROOT=${HEALTH_ROOT:-$(dirname "${DEPLOY}")}
 # Health on the VPS
 # shellcheck disable=SC2034
 REMOTE_DIR=/opt/health
@@ -25,19 +25,19 @@ die() {
 # stop the script: a typo never runs for real.
 parse_args() {
 	local allowed=() flag
-	while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+	while [[ "$#" -gt 0 ]] && [[ "$1" != -- ]]; do
 		allowed+=("$1")
 		shift
 	done
-	[ "$#" -gt 0 ] || die "parse_args: no --"
+	[[ "$#" -gt 0 ]] || die "parse_args: no --"
 	shift
 	host='' dry_run=false
-	while [ "$#" -gt 0 ]; do
+	while [[ "$#" -gt 0 ]]; do
 		case $1 in
 			--dry-run) dry_run=true ;;
 			--*)
 				for flag in ${allowed[@]+"${allowed[@]}"}; do
-					if [ "$1" = "$flag" ]; then
+					if [[ "$1" = "${flag}" ]]; then
 						eval "${flag#--}=true"
 						shift
 						continue 2
@@ -46,18 +46,18 @@ parse_args() {
 				die "unknown option $1 (allowed: --dry-run ${allowed[*]+"${allowed[*]}"})"
 				;;
 			*)
-				[ -z "$host" ] || die "one ssh host only (got $host and $1)"
+				[[ -z "${host}" ]] || die "one ssh host only (got ${host} and $1)"
 				host=$1
 				;;
 		esac
 		shift
 	done
-	[ -n "$host" ] || die "usage: $(basename "$0") [--dry-run ${allowed[*]+"${allowed[*]}"}] <ssh-host>"
+	[[ -n "${host}" ]] || die "usage: $(basename "$0") [--dry-run ${allowed[*]+"${allowed[*]}"}] <ssh-host>"
 }
 
 # A command whose output nobody reads: printed under --dry-run, else run
 run() {
-	if $dry_run; then
+	if ${dry_run}; then
 		printf '+'
 		printf ' %q' "$@"
 		printf '\n'
@@ -70,10 +70,10 @@ run() {
 check() {
 	local what=$1
 	shift
-	if $dry_run; then
+	if ${dry_run}; then
 		printf '+'
 		printf ' %q' "$@"
-		printf '   # check: %s\n' "$what"
+		printf '   # check: %s\n' "${what}"
 	else
 		"$@"
 	fi
@@ -87,21 +87,23 @@ remote() {
 	shift 2
 	# shellcheck disable=SC2016
 	command='sudo bash -c "$(cat)" remote'$(printf ' %q' "$@")
-	if $dry_run; then
-		printf "+ ssh %q '%s' < %q\n" "$to" "$command" "$script"
+	if ${dry_run}; then
+		printf "+ ssh %q '%s' < %q\n" "${to}" "${command}" "${script}"
 	else
 		# shellcheck disable=SC2029 # the arguments are quoted here on purpose, for the remote shell
-		ssh "$to" "$command" <"$script"
+		ssh "${to}" "${command}" <"${script}"
 	fi
 }
 
 # The file is readable by its owner only (macOS stat)
 private() {
-	[ "$(stat -f %Lp "$1")" = 600 ]
+	local mode
+	mode=$(stat -f %Lp "$1")
+	[[ "${mode}" = 600 ]]
 }
 
 # require_private <file> <how to make it>
 require_private() {
-	[ -f "$1" ] || die "$1 missing: $2"
+	[[ -f "$1" ]] || die "$1 missing: $2"
 	private "$1" || die "$1 is not 0600: chmod 600 $1"
 }

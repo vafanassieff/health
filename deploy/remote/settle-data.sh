@@ -6,24 +6,24 @@
 set -euo pipefail
 
 dir=$1
-cd "$dir"
+cd "${dir}"
 
 for db in data/garmin.db session/auth.db; do
-	incoming="$(dirname "$db")/.incoming-$(basename "$db")"
-	if [ -f "$incoming" ]; then
+	incoming="$(dirname "${db}")/.incoming-$(basename "${db}")"
+	if [[ -f "${incoming}" ]]; then
 		# A WAL left beside it would be replayed into the new file: another database's pages
-		rm -f "$db-wal" "$db-shm"
-		mv "$incoming" "$db"
+		rm -f "${db}-wal" "${db}-shm"
+		mv "${incoming}" "${db}"
 	fi
 done
 
 chown -R 1000:1000 data session
 chmod -R u=rwX,go= data session
-if [ -f withings.env ]; then
+if [[ -f withings.env ]]; then
 	chown root:root withings.env
 	chmod 600 withings.env
 fi
 
-if [ "${2:-}" = --final ]; then
+if [[ "${2:-}" = --final ]]; then
 	date -u +%FT%TZ >.cut-over
 fi
