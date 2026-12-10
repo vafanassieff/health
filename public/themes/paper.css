@@ -1678,6 +1678,10 @@ textarea:focus {
   justify-content: space-between;
   margin-bottom: 8px;
 }
+/* The Stats page's Garmin connection: its link at the far end */
+.stats-garmin {
+  justify-content: space-between;
+}
 .home-sub .status {
   font-family: var(--sans);
   font-size: 13.5px;

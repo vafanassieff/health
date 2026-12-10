@@ -227,36 +227,52 @@ const drinks = HtmlLocator.role('list', { name: "Aujourd'hui" })
 describe('HomePage', () => {
   test.effect('says how to start when there is no data yet', () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(HomePage, {})
+      const emptyWith = (features: ReadonlyArray<Feature>) =>
+        HtmlPlay.make(HomePage, {}).pipe(
+          over(
+            home(features, {
+              dashboard: dashboardOf({
+                totals: { activities: 0, first_day: null, days: 0, distance_km: 0 },
+                night: null,
+                nights: [],
+                recent: [],
+              }),
+              garmin: garminOf({
+                session: { ...garminOf().session, logged_in: false },
+                runs: [],
+              }),
+            }).layer
+          )
+        )
+
+      // The core's page
+      const play = yield* emptyWith([])
       assert.strictEqual(play.root.head().title, 'Stats')
-      yield* play.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('mardi 10 mars')
-      yield* play.expect(text('Ta journée, ta forme')).toExist()
-      yield* play
-        .expect(Locator.className('home-garmin'))
-        .toHaveText('Garmin non connectédernière synchro –Reconnecter →')
-      yield* play.expect(link('Reconnecter →')).toHaveAttribute('href', '/garmin')
-      yield* play.expect(heading("Aucune donnée pour l'instant")).toExist()
-      yield* play.expect(link('Connexion Garmin')).toHaveAttribute('href', '/garmin')
-      yield* play.expect(text('Pas encore de nuit enregistrée')).toExist()
+      yield* play.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Stats')
       yield* play
         .expect(text('0 activités et 0 jours en base'))
         .toHaveText('0 activités et 0 jours en base · 0 km au total')
-    }).pipe(
-      over(
-        home([], {
-          dashboard: dashboardOf({
-            totals: { activities: 0, first_day: null, days: 0, distance_km: 0 },
-            night: null,
-            nights: [],
-            recent: [],
-          }),
-          garmin: garminOf({
-            session: { ...garminOf().session, logged_in: false },
-            runs: [],
-          }),
-        }).layer
-      )
-    )
+      yield* play
+        .expect(Locator.className('stats-garmin'))
+        .toHaveText('Garmin non connectéDernière synchro réussie : –Connecter mon compte →')
+      yield* play.expect(link('Connecter mon compte →')).toHaveAttribute('href', '/garmin')
+      yield* play.expect(heading("Aucune donnée pour l'instant")).toExist()
+      yield* play.expect(link('Connexion Garmin')).toHaveAttribute('href', '/garmin')
+      yield* play.expect(text('Pas encore de nuit enregistrée')).toExist()
+
+      // The day's
+      const day = yield* emptyWith(['today'])
+      yield* day.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('mardi 10 mars')
+      yield* day.expect(text('Ta journée, ta forme')).toExist()
+      yield* day
+        .expect(Locator.className('home-garmin'))
+        .toHaveText('Garmin non connectédernière synchro –Reconnecter →')
+      yield* day.expect(link('Reconnecter →')).toHaveAttribute('href', '/garmin')
+      yield* day.expect(heading("Aucune donnée pour l'instant")).toExist()
+      yield* day
+        .expect(text('0 activités et 0 jours en base'))
+        .toHaveText('0 activités et 0 jours en base · 0 km au total')
+    })
   )
 
   test.effect('shows the whole dashboard with every part on', () =>
@@ -392,25 +408,58 @@ describe('HomePage', () => {
         yield* play.expect(Locator.attr('href', new RegExp(`^${href}`, 'u'))).toBeAbsent()
       }
 
-      // The last night's numbers stand where the day would
-      yield* play.expect(heading('Dernière nuit')).toExist()
+      // The core's page: what the database holds, the Garmin connection in its card
+      yield* play.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('Stats')
+      yield* play
+        .expect(text('jours en base'))
+        .toHaveText('312 activités et 900 jours en base depuis le 02/01/2023 · 5 400 km au total')
+      yield* play
+        .expect(Locator.className('stats-garmin'))
+        .toHaveText(
+          /^Garmin connectéDernière synchro réussie : mar\. 10 mars.*Gérer la connexion$/u
+        )
+      yield* play.expect(link('Gérer la connexion')).toHaveAttribute('href', '/garmin')
+      yield* play.expect(text('Ta journée, ta forme')).toBeAbsent()
+
+      // In its order: the week, the night, the volume, the recovery, the latest activities
+      yield* play
+        .expect(Locator.tag('main'))
+        .toHaveText(
+          /7 derniers jours.*Dernière nuit.*Volume par semaine.*Récupération, 28 jours.*Dernières activités/su
+        )
+      yield* play.expect(text('Du 04/03/2026')).toHaveText("Du 04/03/2026 à aujourd'hui")
+      yield* play.expect(text('Temps en mouvement')).toExist()
+      yield* play.expect(text("Charge d'entraînement")).toExist()
+      yield* play.expect(text("▲ 2,5 km vs les 7 jours d'avant")).toExist()
+
       yield* play.expect(text('mardi 10 mars ·')).toHaveText('mardi 10 mars · tout le sommeil →')
       yield* play.expect(text('HRV de la nuit')).toExist()
       yield* play.expect(text('body battery au réveil 88')).toExist()
       yield* play.expect(text('Training readiness')).toExist()
 
-      yield* play.expect(heading('7 derniers jours')).toExist()
-      yield* play.expect(heading('Volume par semaine')).toExist()
-      yield* play.expect(heading('Récupération, 28 jours')).toExist()
-      yield* play.expect(heading('Dernières activités')).toExist()
+      // The latest activities in a table, a row an activity
+      yield* play.expect(link('toutes les courses →')).toHaveAttribute('href', '/runs')
+      const recent = Locator.className('table-wrap')
+      yield* play.expect(Locator.inside(recent, Locator.tag('th'))).toHaveCount(8)
+      yield* play
+        .expect(Locator.inside(recent, Locator.tag('tr')))
+        .toHaveCount(1 + dashboardOf().recent.length)
+      yield* play.expect(link('Sortie des crêtes')).toHaveAttribute('href', '/activities/77')
+      yield* play.expect(Locator.className('recent')).toBeAbsent()
     }).pipe(over(home([]).layer))
   )
 
   test.effect('opens on the day alone, without the parts it borrows from', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HomePage, {})
+      yield* play.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('mardi 10 mars')
+      yield* play
+        .expect(Locator.className('home-sub'))
+        .toHaveText(/^Garmin connecté · dernière synchro mar\. 10 mars/u)
       yield* play.expect(heading('Ce matin')).toExist()
       yield* play.expect(heading('Dernière nuit')).toBeAbsent()
+      yield* play.expect(Locator.className('table-wrap')).toBeAbsent()
+      yield* play.expect(link('toutes les activités →')).toHaveAttribute('href', '/activities')
       // The calendar's strength workout is a workout like any other
       yield* play.expect(text('Renfo bas du corps')).toHaveText('Renfo bas du corps · 30 min')
       yield* play.expect(text('Squat bulgare')).toBeAbsent()
@@ -582,10 +631,43 @@ describe('HomePage', () => {
     })
   )
 
-  test.effect('asks for a hand when the Garmin connection needs one', () =>
+  test.effect("says the Garmin connection's state in the core's card", () =>
     Effect.gen(function* () {
       const garminAs = (garmin: Garmin) =>
         HtmlPlay.make(HomePage, {}).pipe(over(home([], { garmin }).layer))
+      const card = Locator.className('stats-garmin')
+
+      const refused = yield* garminAs(garminOf({ runs: [runOf({ ok: false, logged_out: true })] }))
+      yield* refused
+        .expect(card)
+        .toHaveText('Session Garmin refuséeDernière synchro réussie : –Gérer la connexion')
+
+      const failed = yield* garminAs(garminOf({ runs: [runOf({ ok: false }), runOf()] }))
+      yield* failed
+        .expect(card)
+        .toHaveText(
+          /^Dernière synchro en échecDernière synchro réussie : mar\. 10 mars.*07:05Gérer la connexion$/u
+        )
+
+      const syncing = yield* garminAs(garminOf({ syncing: true }))
+      yield* syncing.expect(card).toHaveText('Garmin connectéSynchro en cours…Gérer la connexion')
+
+      const named = yield* garminAs(
+        garminOf({
+          session: {
+            ...garminOf().session,
+            account: { display_name: 'runner', full_name: 'A Runner' },
+          },
+        })
+      )
+      yield* named.expect(card).toHaveText(/^Garmin connecté : A RunnerDernière synchro réussie/u)
+    })
+  )
+
+  test.effect('asks for a hand when the Garmin connection needs one', () =>
+    Effect.gen(function* () {
+      const garminAs = (garmin: Garmin) =>
+        HtmlPlay.make(HomePage, {}).pipe(over(home(['today'], { garmin }).layer))
 
       const refused = yield* garminAs(garminOf({ runs: [runOf({ ok: false, logged_out: true })] }))
       yield* refused

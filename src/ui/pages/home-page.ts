@@ -20,11 +20,12 @@ import { GetRaces } from '../queries/get-races.ts'
 import { GetSettings } from '../queries/get-settings.ts'
 import { AppRoute } from '../routes.ts'
 
-// The dashboard: the last 7 days and 12 weeks of training, 28 days of recovery, the latest
-// activities; the Garmin connection a word in the header, a card when it needs a hand. The
-// optional parts of the app that are on add theirs: the day first (this morning's verdict on the
-// night and its numbers beside today's plan, energy and caffeine), the target races to come, the
-// journal. Without the day, the last night's numbers take its place.
+// The home page, in two layouts. The core's is "Stats": the totals, the Garmin connection, the
+// last 7 days, the last night, 12 weeks of training, 28 days of recovery, the latest activities
+// in a table. The `today` part replaces it by the day: this morning's verdict on the night and
+// its numbers beside today's plan, energy and caffeine, then the same training and recovery, the
+// Garmin connection a word in the header and a card only when it needs a hand. The target races
+// to come and the journal add theirs to either.
 
 type Features = ReadonlyArray<Feature>
 
@@ -108,7 +109,7 @@ const TodayLead = <M>(h: Html.H<M>, view: DashboardView, features: Features) => 
     )
 }
 
-// Without the day: the last night's numbers
+// The core's: the last night's numbers
 const LastNight = <M>(h: Html.H<M>, night: Night | null) =>
   h.section(
     h.h2('Dernière nuit'),
@@ -246,7 +247,48 @@ const troubleOf = (loggedIn: boolean, refused: boolean) => {
   return refused ? 'Session Garmin refusée' : 'Dernière synchro en échec'
 }
 
-// The Garmin connection: a word in the header when all is well, a card when it needs a hand
+// The core's Garmin connection: always a card, its state, its last sync, the way to its page
+const GarminCard = <M>(h: Html.H<M>, garmin: DashboardView['garmin']) => {
+  const last = Option.getOrUndefined(Arr.findFirst(garmin.runs, (run) => run.finished_at !== null))
+  const lastOk = Option.getOrUndefined(Arr.findFirst(garmin.runs, (run) => run.ok === true))
+  const { account, logged_in: loggedIn } = garmin.session
+  const state = () => {
+    if (!loggedIn) {
+      return h.span.class('status bad').children('Garmin non connecté')
+    }
+    if (last?.logged_out === true) {
+      return h.span.class('status bad').children('Session Garmin refusée')
+    }
+    return last?.ok === false
+      ? h.span.class('status wait').children('Dernière synchro en échec')
+      : h.span
+          .class('status good')
+          .children(
+            `Garmin connecté${account === null ? '' : ` : ${account.full_name ?? account.display_name}`}`
+          )
+  }
+  return h.div
+    .class('card row stats-garmin')
+    .children(
+      h.div
+        .class('row')
+        .children(
+          state(),
+          h.span
+            .class('note')
+            .children(
+              garmin.syncing
+                ? 'Synchro en cours…'
+                : `Dernière synchro réussie : ${when(lastOk?.finished_at ?? null)}`
+            )
+        ),
+      h.a
+        .attr('href', AppRoute.Garmin.href())
+        .children(loggedIn ? 'Gérer la connexion' : 'Connecter mon compte →')
+    )
+}
+
+// The day's Garmin connection: a word in the header when all is well, a card when it needs a hand
 const GarminLine = <M>(h: Html.H<M>, garmin: DashboardView['garmin']) => {
   const last = Option.getOrUndefined(Arr.findFirst(garmin.runs, (run) => run.finished_at !== null))
   const lastOk = Option.getOrUndefined(Arr.findFirst(garmin.runs, (run) => run.ok === true))
@@ -267,48 +309,68 @@ const GarminLine = <M>(h: Html.H<M>, garmin: DashboardView['garmin']) => {
   return h.span.class('status good').children(`Garmin connecté · ${synced}`)
 }
 
-const Training = <M>(h: Html.H<M>, d: Dashboard) => {
+// The last 7 days against the 7 before, in four figures; each layout has its words for two of them
+const WeekFigures = <M>(
+  h: Html.H<M>,
+  d: Dashboard,
+  labels: { readonly moving: string; readonly load: string }
+) => {
   const l7 = d.last7
   const p7 = d.previous7
-  return h.section(
+  return [
+    Tile(h, { label: 'Activités', value: fmt(l7.activities) }).children(
+      Delta(h, l7.activities, p7.activities, '')
+    ),
+    Tile(h, { label: 'Distance', value: fmt(l7.distance_km, 1), unit: 'km' }).children(
+      Delta(h, l7.distance_km, p7.distance_km, 'km')
+    ),
+    Tile(h, { label: labels.moving, value: fmt(l7.moving_h, 1), unit: 'h' }).children(
+      Delta(h, l7.moving_h, p7.moving_h, 'h')
+    ),
+    Tile(h, { label: labels.load, value: fmt(l7.training_load) }).children(
+      Delta(h, l7.training_load, p7.training_load, '')
+    ),
+  ]
+}
+
+// 12 weeks of training, an hour a sport: what its card holds
+const Volume = <M>(h: Html.H<M>, weeks: Dashboard['weeks']) => [
+  h.h2('Volume par semaine'),
+  h.p.class('sub').children('Heures en mouvement, 12 dernières semaines'),
+  StackedColumns(h, {
+    key: 'weeks',
+    props: {
+      columns: Arr.map(weeks, (week) => ({
+        key: week.week,
+        values: [week.run_h, week.bike_h, week.other_h],
+      })),
+      series: WEEK_SERIES,
+      unit: 'h',
+      title: 'Heures en mouvement par semaine et par sport',
+    },
+  }),
+]
+
+// The core's last 7 days
+const Week = <M>(h: Html.H<M>, d: Dashboard) =>
+  h.section(
+    h.h2('7 derniers jours'),
+    h.p.class('sub').children(`Du ${numericDay(addDays(d.today, -6))} à aujourd'hui`),
+    h.div
+      .class('grid cols-4')
+      .children(WeekFigures(h, d, { moving: 'Temps en mouvement', load: "Charge d'entraînement" }))
+  )
+
+// The day's training: the last 7 days over the 12 weeks
+const Training = <M>(h: Html.H<M>, d: Dashboard) =>
+  h.section(
     h.h2('7 derniers jours'),
     h.p
       .class('sub')
       .children(`Du ${numericDay(addDays(d.today, -6))} à aujourd'hui, face aux 7 jours d'avant`),
-    h.div
-      .class('figures')
-      .children(
-        Tile(h, { label: 'Activités', value: fmt(l7.activities) }).children(
-          Delta(h, l7.activities, p7.activities, '')
-        ),
-        Tile(h, { label: 'Distance', value: fmt(l7.distance_km, 1), unit: 'km' }).children(
-          Delta(h, l7.distance_km, p7.distance_km, 'km')
-        ),
-        Tile(h, { label: 'En mouvement', value: fmt(l7.moving_h, 1), unit: 'h' }).children(
-          Delta(h, l7.moving_h, p7.moving_h, 'h')
-        ),
-        Tile(h, { label: 'Charge', value: fmt(l7.training_load) }).children(
-          Delta(h, l7.training_load, p7.training_load, '')
-        )
-      ),
-    h.div.class('card home-volume').children(
-      h.h2('Volume par semaine'),
-      h.p.class('sub').children('Heures en mouvement, 12 dernières semaines'),
-      StackedColumns(h, {
-        key: 'weeks',
-        props: {
-          columns: Arr.map(d.weeks, (week) => ({
-            key: week.week,
-            values: [week.run_h, week.bike_h, week.other_h],
-          })),
-          series: WEEK_SERIES,
-          unit: 'h',
-          title: 'Heures en mouvement par semaine et par sport',
-        },
-      })
-    )
+    h.div.class('figures').children(WeekFigures(h, d, { moving: 'En mouvement', load: 'Charge' })),
+    h.div.class('card home-volume').children(Volume(h, d.weeks))
   )
-}
 
 const Recovery = <M>(h: Html.H<M>, nights: Dashboard['nights']) =>
   h.section(
@@ -340,6 +402,58 @@ const Recovery = <M>(h: Html.H<M>, nights: Dashboard['nights']) =>
     )
   )
 
+// The core's latest activities: a table
+const RecentTable = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
+  h.section
+    .class('card')
+    .children(
+      h.h2('Dernières activités'),
+      h.p
+        .class('sub')
+        .children(h.a.attr('href', AppRoute.Runs.href()).children('toutes les courses →')),
+      h.div
+        .class('table-wrap')
+        .children(
+          h.table(
+            h.thead(
+              h.tr(
+                h.th('Jour'),
+                h.th('Sport'),
+                h.th('Nom'),
+                h.th.class('num').children('km'),
+                h.th.class('num').children('Durée'),
+                h.th.class('num').children('Allure'),
+                h.th.class('num').children('FC moy.'),
+                h.th.class('num').children('Charge')
+              )
+            ),
+            h.tbody(
+              Arr.map(recent, (a) =>
+                h.tr
+                  .key(String(a.id))
+                  .children(
+                    h.td(dayLabel(a.day)),
+                    h.td(sport(a.sport)),
+                    h.td(
+                      h.a
+                        .attr('href', AppRoute.Activity.href({ params: { id: String(a.id) } }))
+                        .children(a.name ?? sport(a.sport))
+                    ),
+                    h.td.class('num').children(fmt(a.distance_km, 1)),
+                    h.td
+                      .class('num')
+                      .children(a.moving_min === null ? '–' : hours(a.moving_min * 60)),
+                    h.td.class('num').children(pace(a.pace_s)),
+                    h.td.class('num').children(fmt(a.avg_hr)),
+                    h.td.class('num').children(fmt(a.training_load))
+                  )
+              )
+            )
+          )
+        )
+    )
+
+// The day's latest activities: a list
 const Recent = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
   h.section(
     h.h2('Dernières activités'),
@@ -371,9 +485,57 @@ const Recent = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
     )
   )
 
-const Loaded = <M>(h: Html.H<M>, view: DashboardView, features: Features, races: RacesView) => {
+// What the database holds, in a line
+const totalsOf = (totals: Dashboard['totals']) =>
+  `${fmt(totals.activities)} activités et ${fmt(totals.days)} jours en base${totals.first_day === null || totals.first_day === '' ? '' : ` depuis le ${numericDay(totals.first_day)}`} · ${fmt(totals.distance_km)} km au total`
+
+// How to start, while the database is empty
+const Empty = <M>(h: Html.H<M>, totals: Dashboard['totals']) =>
+  totals.activities === 0 &&
+  totals.days === 0 &&
+  h.section
+    .class('card')
+    .children(
+      h.h2("Aucune donnée pour l'instant"),
+      h.p
+        .class('note')
+        .children(
+          'Connecte ton compte Garmin sur la page ',
+          h.a.attr('href', AppRoute.Garmin.href()).children('Connexion Garmin'),
+          " : la première synchro récupère les 14 derniers jours. Pour tout l'historique, importe l'export Garmin (« Exporter vos données ») avec ",
+          h.code('pnpm backfill export.zip'),
+          '.'
+        )
+    )
+
+// The races to come and the journal, each while its part is on
+const Extras = <M>(h: Html.H<M>, d: Dashboard, features: Features, races: RacesView) => [
+  features.includes('races') && RacesAhead(h, races, d.today),
+  features.includes('journal') &&
+    d.morning.notes.length > 0 &&
+    JournalCard(h, d.morning.notes, features.includes('body')),
+]
+
+// The core's page
+const Stats = <M>(h: Html.H<M>, view: DashboardView, features: Features, races: RacesView) => {
   const { dashboard: d, garmin } = view
-  const empty = d.totals.activities === 0 && d.totals.days === 0
+  return [
+    h.h1('Stats'),
+    h.p.class('sub').children(totalsOf(d.totals)),
+    GarminCard(h, garmin),
+    Empty(h, d.totals),
+    ...Extras(h, d, features, races),
+    Week(h, d),
+    LastNight(h, d.night),
+    h.section.class('card').children(Volume(h, d.weeks)),
+    Recovery(h, d.nights),
+    RecentTable(h, d.recent),
+  ]
+}
+
+// The day's page (the `today` part)
+const Day = <M>(h: Html.H<M>, view: DashboardView, features: Features, races: RacesView) => {
+  const { dashboard: d, garmin } = view
   const last = Option.getOrUndefined(Arr.findFirst(garmin.runs, (run) => run.finished_at !== null))
   const healthy = garmin.session.logged_in && last?.ok !== false
   return [
@@ -382,42 +544,18 @@ const Loaded = <M>(h: Html.H<M>, view: DashboardView, features: Features, races:
       .class('sub home-sub')
       .children(healthy ? GarminLine(h, garmin) : 'Ta journée, ta forme, tes objectifs.'),
     !healthy && GarminLine(h, garmin),
-
-    empty &&
-      h.section
-        .class('card')
-        .children(
-          h.h2("Aucune donnée pour l'instant"),
-          h.p
-            .class('note')
-            .children(
-              'Connecte ton compte Garmin sur la page ',
-              h.a.attr('href', AppRoute.Garmin.href()).children('Connexion Garmin'),
-              " : la première synchro récupère les 14 derniers jours. Pour tout l'historique, importe l'export Garmin (« Exporter vos données ») avec ",
-              h.code('pnpm backfill export.zip'),
-              '.'
-            )
-        ),
-
-    features.includes('today') ? TodayLead(h, view, features) : LastNight(h, d.night),
-
-    features.includes('races') && RacesAhead(h, races, d.today),
-
-    features.includes('journal') &&
-      d.morning.notes.length > 0 &&
-      JournalCard(h, d.morning.notes, features.includes('body')),
-
+    Empty(h, d.totals),
+    TodayLead(h, view, features),
+    ...Extras(h, d, features, races),
     Training(h, d),
     Recovery(h, d.nights),
     Recent(h, d.recent),
-
-    h.p
-      .class('note home-totals')
-      .children(
-        `${fmt(d.totals.activities)} activités et ${fmt(d.totals.days)} jours en base${d.totals.first_day === null || d.totals.first_day === '' ? '' : ` depuis le ${numericDay(d.totals.first_day)}`} · ${fmt(d.totals.distance_km)} km au total`
-      ),
+    h.p.class('note home-totals').children(totalsOf(d.totals)),
   ]
 }
+
+const Loaded = <M>(h: Html.H<M>, view: DashboardView, features: Features, races: RacesView) =>
+  features.includes('today') ? Day(h, view, features, races) : Stats(h, view, features, races)
 
 const featuresOf = (settings: AsyncResult.AsyncResult<{ readonly features: Features }, unknown>) =>
   AsyncResult.isSuccess(settings) ? settings.value.features : []

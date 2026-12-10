@@ -840,6 +840,11 @@ td a:hover {
 .home-garmin {
   justify-content: space-between;
 }
+/* The Stats page's Garmin connection: its state at the page's size, its link at the far end */
+.stats-garmin {
+  justify-content: space-between;
+  font-size: 16px;
+}
 .home-sub .status {
   font-weight: 550;
 }
