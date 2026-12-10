@@ -1,15 +1,15 @@
 <div align="center">
 
-# ⌚ garmin
+# 🩺 health
 
-**Your Garmin data, on your own server.**
+**Your health data, on your own server.**
 Garmin Connect synced into SQLite, a small web app to look at it, and an MCP that lets Claude read
 it and write workouts to your watch.
 
-[![CI](https://github.com/vafanassieff/garmin/actions/workflows/ci.yml/badge.svg)](https://github.com/vafanassieff/garmin/actions/workflows/ci.yml)
+[![CI](https://github.com/vafanassieff/health/actions/workflows/ci.yml/badge.svg)](https://github.com/vafanassieff/health/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Effect](https://img.shields.io/badge/Effect-4-000000)
-![oRPC](https://img.shields.io/badge/oRPC-MCP%20%C2%B7%20OpenAPI%20%C2%B7%20RPC-6366f1)
+![API](https://img.shields.io/badge/API-MCP%20%C2%B7%20OpenAPI-6366f1)
 ![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003b57?logo=sqlite&logoColor=white)
 
 </div>
@@ -20,32 +20,33 @@ it and write workouts to your watch.
 
 |     |                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 🔄  | **Syncs Garmin Connect by itself.** Logs in like the mobile app (SSO + MFA), keeps only its tokens, and pulls activities, sleep, HRV, readiness, weigh-ins and the calendar every 3 hours. The whole history on demand.                                                                                                                                                                          |
-| 📊  | **A web app to look at it.** Today first: the night against your own 28-day normal (green, orange, red, and why), the planned workout, the day's planned burn, your notes. Then stats, runs, every activity with its route and its curves, sleep night by night. Plain SVG charts, on a dark HUD.                                                                                                |
-| ⚖️  | **Withings weigh-ins too.** Connect a Withings scale once (OAuth): its weight, fat, muscle, water, bone mass and visceral fat land in the same `body` table every 3 hours, on a loop of their own.                                                                                                                                                                                               |
+| 🔄  | **Syncs Garmin Connect by itself.** Logs in like the mobile app (SSO + MFA), keeps only its tokens, and pulls activities, sleep, HRV, readiness, weigh-ins and the calendar every hour. The whole history on demand.                                                                                                                                                                             |
+| 📊  | **A web app to look at it.** Today first: the night against your own 28-day normal (green, orange, red, and why), the planned workout, the day's planned burn, your notes. Then stats, runs, every activity with its route and its curves, sleep night by night. Plain SVG charts, in two themes: classic (the default, light and dark) and paper.                                               |
+| ⚖️  | **Withings weigh-ins too.** Connect a Withings scale once (OAuth): its weight, fat, muscle, water, bone mass and visceral fat land in the same `body` table every hour, on a loop of their own.                                                                                                                                                                                                  |
 | 🤖  | **An MCP for Claude.** 40 tools: list and compare runs, a morning readiness check, sleep advice, training load, the planned workouts, your notes, the pains pinned on the body map, your races and their plans, the nutrition plan, the weight trend and the peak weight, your supplements, the strength programme and its sessions, your caffeine, your meals, and read-only SQL on everything. |
 | 🏃  | **Workouts on the watch.** Claude creates, schedules, moves and deletes structured workouts: paces like `"6'05/km"`, HR in bpm, repeat groups, strength circuits from Garmin's catalog. Every write has a dry run.                                                                                                                                                                               |
-| 🧩  | **One API, three faces.** One [oRPC](https://orpc.dev) router serves the MCP (`/mcp`), OpenAPI (`/api`) and a typed RPC client (`/rpc`).                                                                                                                                                                                                                                                         |
+| 🧩  | **One API, two faces.** One list of tools serves the MCP (`/mcp`) and REST with its OpenAPI document (`/api`).                                                                                                                                                                                                                                                                                   |
 | 🫀  | **A 3D body map.** Click a 3D anatomical model (lower body and trunk) exactly where it hurts: the pain goes to your journal with its structure, and Claude reads it back (`body_history`) to triage it.                                                                                                                                                                                          |
+| 🎛️  | **Only what you use.** The core is the dashboard, the runs, the activities, sleep and the watch. Everything else (the morning verdict, the journal, the body map, the sleep analysis, caffeine, races, nutrition, strength) is an optional part, off until you turn it on in `/settings`: its pages, its links and its MCP tools come and go with it.                                            |
 | 🔐  | **Private by design.** One password, or OAuth 2.1 for MCP clients. Raw files and SQLite on your disk, never in git; every secret in its own 0600 file.                                                                                                                                                                                                                                           |
 
-TypeScript and [Effect](https://effect.website) end to end, with no Python. The web app runs on
-TanStack Start + React, the data on drizzle + `node:sqlite`, and FIT files go through Garmin's
-own FIT SDK.
+TypeScript and [Effect](https://effect.website) end to end, and nothing else: the server is
+Effect's HTTP router, the MCP Effect's own, the pages Effect UI (rendered on the server, brought
+alive in the browser), the data `effect/sql` on `node:sqlite`. Node runs the sources as they are;
+only the browser's bundle is built. FIT files go through Garmin's own FIT SDK.
 
 ## 🏗️ How it works
 
 ```mermaid
 flowchart LR
   watch["⌚ Watch"] -- syncs --> connect["Garmin Connect"]
-  connect -- "SSO + MFA, every 3 h" --> raw[("data/<br/>raw files")]
+  connect -- "SSO + MFA, every hour" --> raw[("data/<br/>raw files")]
   zip["GDPR export zip"] -- "pnpm backfill" --> raw
   raw -- "ingest (FIT SDK)" --> db[("SQLite")]
   db --> web["🌐 Web app"]
-  db --> api{{"oRPC router"}}
+  db --> api{{"the tools"}}
   api --> mcp["🤖 /mcp"]
   api --> rest["📖 /api (OpenAPI)"]
-  api --> rpc["⚡ /rpc (typed)"]
   mcp -- "create_workout, create_course…" --> connect
 ```
 
@@ -59,16 +60,16 @@ flowchart LR
 
 ## 🚀 Quick start
 
-One image, `ghcr.io/vafanassieff/garmin`, with two volumes. It holds health data, so run it on a
+One image, `ghcr.io/vafanassieff/health`, with two volumes. It holds health data, so run it on a
 private network (Tailscale, say), behind a reverse proxy that terminates TLS.
 
 ```yaml
-garmin:
-  image: ghcr.io/vafanassieff/garmin:latest
+health:
+  image: ghcr.io/vafanassieff/health:latest
   restart: unless-stopped
   volumes:
-    - ./garmin/data:/data # raw files, SQLite
-    - ./garmin/session:/session # Garmin tokens, password hash, OAuth database
+    - ./health/data:/data # raw files, SQLite
+    - ./health/session:/session # Garmin tokens, password hash, OAuth database, settings
   environment:
     TZ: Europe/Paris
 ```
@@ -92,17 +93,17 @@ Every push to `main` that passes CI pushes `:latest` and `:<sha>`.
 [`deploy/`](deploy/README.md) moves a Mac's install to an Ubuntu or Debian VPS: a compose file
 with Caddy for HTTPS on your domain (or Tailscale only), and scripts run from the Mac that
 bootstrap the VPS, copy the data and the session over ssh, deploy with a rollback, and back up
-every night. A fork's pushes to `jarvis` build `ghcr.io/<owner>/garmin:jarvis` for amd64 and arm64.
+every night.
 
 ## ⚖️ Connect Withings (optional)
 
 1. **Create a developer app** on [developer.withings.com](https://developer.withings.com/dashboard/)
    (the free public API). Its callback is the app's `/withings/callback`, exactly as `/garmin`
-   shows it (`https://garmin.example.com/withings/callback`).
+   shows it (`https://health.example.com/withings/callback`).
 2. **Give the server its id and secret:** `WITHINGS_CLIENT_ID` and `WITHINGS_CLIENT_SECRET`.
    Without them, Withings stays off.
 3. **Connect** on `/garmin` ("Connecter Withings"), and allow it on Withings' page. The whole
-   history comes at the first sync, then the recent months every 3 hours.
+   history comes at the first sync, then the recent months every hour.
 
 Only the tokens are kept, in their own file (`WITHINGS_SESSION_PATH`, 0600). Each weigh-in is a
 `body` row with `source = 'WITHINGS'`; a weigh-in the scale could not attribute (someone else on
@@ -111,13 +112,16 @@ it) is left out.
 ## 🤖 Connect Claude
 
 ```sh
-claude mcp add --transport http garmin https://garmin.example.com/mcp
-claude mcp login garmin   # the browser opens /authorize: allow it
+claude mcp add --transport http health https://health.example.com/mcp
+claude mcp login health   # the browser opens /authorize: allow it
 ```
 
 Claude Code finds the app's OAuth server by itself and keeps its own tokens. `/access` lists the
 apps you allowed and revokes any of them. You can also pass the app's password as a bearer
 token: `--header "Authorization: Bearer <password>"`.
+
+A tool of an optional part is listed only while that part is on (see below): 15 tools on a fresh
+install, 40 with everything on.
 
 <details>
 <summary><b>The 40 tools</b></summary>
@@ -246,42 +250,51 @@ editor, step for step, and the course body is the one Connect's web client saves
 
 </details>
 
+## 🎛️ Themes and optional parts
+
+`/settings` picks the theme and turns the optional parts on, one by one. A part that is off has no
+page, no link, no MCP tool and no REST route.
+
+| Part        | Adds                                                                             |
+| ----------- | -------------------------------------------------------------------------------- |
+| `today`     | the home page's morning verdict and the day's plan                               |
+| `journal`   | the notes on the home page, `log_note`                                           |
+| `body`      | `/body`, the 3D body map, `body_history`                                         |
+| `sleep`     | the sleep page's analysis and meals, `sleep_insights`, `log_meal`, `delete_meal` |
+| `caffeine`  | `/cafe`, the Café card, the caffeine tools                                       |
+| `races`     | `/races`, the 3D maps of a race and of an activity, the race and course tools    |
+| `nutrition` | `/nutrition`, the nutrition and supplement tools                                 |
+| `strength`  | `/renfo`, the session player, the strength tools                                 |
+
+Two themes: `classic` (the default, light and dark with the system) and `paper` (ink on paper).
+
+The choice is kept in a file beside the password (`SETTINGS_PATH`). Until one is saved,
+`HEALTH_THEME` and `HEALTH_FEATURES` (`all`, or a comma-separated list) set the defaults.
+
 ## 🧩 API
 
-The same procedures, wherever you need them, behind the same auth (the web session, or a bearer
-token: the password or an OAuth token).
+One list of tools (`src/api/public.ts`), two faces, behind the same auth (the web session, or a
+bearer token: the password or an OAuth token).
 
-| Face    | Path                                    | For                                                                                     |
-| ------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
-| MCP     | `/mcp`                                  | Claude and other MCP clients (streamable HTTP, stateless)                               |
-| OpenAPI | `/api`, document at `/api/openapi.json` | anything REST: `GET /api/activities`, `POST /api/workouts`, `DELETE /api/workouts/{id}` |
-| RPC     | `/rpc`                                  | the web pages and scripts, fully typed                                                  |
+| Face | Path                                    | For                                                                                     |
+| ---- | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| MCP  | `/mcp`                                  | Claude and other MCP clients (streamable HTTP)                                          |
+| REST | `/api`, document at `/api/openapi.json` | anything else: `GET /api/activities`, `POST /api/workouts`, `DELETE /api/workouts/{id}` |
 
-```ts
-import { createORPCClient } from '@orpc/client'
-import { RPCLink } from '@orpc/client/fetch'
-import type { RouterClient } from '@orpc/server'
-
-import type { Router } from './src/api/router.ts'
-
-const garmin: RouterClient<Router> = createORPCClient(
-  new RPCLink({
-    origin: 'https://garmin.example.com',
-    url: '/rpc',
-    headers: { authorization: `Bearer ${token}` },
-  })
-)
-
-await garmin.workouts.create({
-  name: "Plan - tue 03/11 - Easy 40'",
-  sport: 'running',
-  steps: [{ duration: '40:00', hr: { low: 120, high: 150 } }],
-  schedule: ['2027-01-13'],
-})
+```sh
+curl https://health.example.com/api/workouts \
+  --header "Authorization: Bearer $TOKEN" \
+  --json '{
+    "name": "Plan - tue 03/11 - Easy 40",
+    "sport": "running",
+    "steps": [{ "duration": "40:00", "hr": { "low": 120, "high": 150 } }],
+    "schedule": ["2027-01-13"]
+  }'
 ```
 
 The inputs are Effect schemas, used for both validation and JSON Schema. An error the caller can
-act on answers `BAD_REQUEST` with a readable message.
+act on answers `BAD_REQUEST` with a readable message. The web pages have calls of their own at
+`/rpc` (`src/api/rpcs.ts`, an `effect/rpc` group).
 
 ## 🛠️ Development
 
@@ -290,16 +303,18 @@ pnpm install
 pnpm dev                # :3000 (needs DATABASE_PATH and DATA_DIR; secrets default to .tokens/)
 pnpm test               # vitest
 pnpm check              # format, lint, types
+pnpm build && pnpm start   # as the image runs it: the browser's bundle, then the server from source
 ```
 
-| Command                                      | What                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------ |
-| `pnpm garmin login \| status \| logout`      | the Garmin session, from a terminal                                |
-| `pnpm garmin sync [--since YYYY-MM-DD\|all]` | one sync now; `all` fetches the whole history, paced               |
-| `pnpm ingest [--rebuild]`                    | ingest `data/` now, or rebuild SQLite from scratch                 |
-| `pnpm backfill <export.zip>`                 | import Garmin's "Export your data" zip                             |
-| `pnpm db:generate <name>`                    | the next migration of `src/schema.ts` (into `drizzle/`)            |
-| `pnpm db:generate:auth <name>`               | the next migration of `src/oauth/schema.ts` (into `drizzle-auth/`) |
+| Command                                      | What                                                 |
+| -------------------------------------------- | ---------------------------------------------------- |
+| `pnpm garmin login \| status \| logout`      | the Garmin session, from a terminal                  |
+| `pnpm garmin sync [--since YYYY-MM-DD\|all]` | one sync now; `all` fetches the whole history, paced |
+| `pnpm ingest [--rebuild]`                    | ingest `data/` now, or rebuild SQLite from scratch   |
+| `pnpm backfill <export.zip>`                 | import Garmin's "Export your data" zip               |
+
+A migration is the next numbered SQL file of `src/migrations/app/` (or `auth/`, the OAuth
+database's), run at startup; `src/tables.ts` describes the rows.
 
 A one-off script provides the smallest part of `src/app.ts` it needs, then runs on Node with
 `runMain` from `src/main.ts` (a failure is logged and exits 1):
@@ -348,7 +363,7 @@ GarminWorkouts.use((workouts) => workouts.library({ limit: 10 })).pipe(
   - A consent page behind the web session, then PKCE S256.
   - Access tokens last an hour; refresh tokens last 30 days and are rotated at each use. A spent
     refresh token that comes back revokes its grant.
-  - Grants live in their own SQLite file (`AUTH_DATABASE_PATH`, via drizzle), tokens as their
+  - Grants live in their own SQLite file (`AUTH_DATABASE_PATH`), tokens as their
     SHA-256 only.
 
 </details>
@@ -438,7 +453,7 @@ src/
     sso.ts              Garmin's SSO: login (mobile, then portal), MFA, ticket → tokens, refresh
     session.ts          the session's tokens (0600), refreshed under a lock
     api.ts              Garmin Connect's API; writes never retried
-    sync.ts             Garmin Connect → data/ → ingest, the 3-hour loop
+    sync.ts             Garmin Connect → data/ → ingest, the hourly loop
     login.ts            the login's two steps, for the web and the CLI
     workout-builder.ts  workout inputs (paces, HR, durations, exercises) → Garmin's JSON
     workouts.ts         create / schedule / unschedule / delete, then refresh the calendar
@@ -534,7 +549,7 @@ src/
     shows the download's progress (or offers it again).
   - Its profile, one cursor with the map.
   - The plan per segment, the passing times, the cutoffs' margins and the gels.
-- `/body`: the body map, a 3D anatomical model (react-three-fiber) to click where it hurts.
+- `/body`: the body map, a 3D anatomical model (three.js) to click where it hurts.
   - Hover names a structure in French, a click pins a pain at that point: intensity, kind, when,
     since when, a note. It goes to the journal.
   - Layers peel off (fascias, muscles, tendons, ligaments, bones) and a side can be hidden, to
@@ -602,6 +617,7 @@ src/
   against the cut-off, and the nights compared once there are 10 a side.
 - `/garmin`: the connection, the login, sync now, the whole history, and the last syncs.
 - `/access`: the apps allowed on the MCP, each revocable.
+- `/settings`: the theme, and the optional parts turned on or off.
 - `/setup`, `/login`, `/password`: the app's password.
 
 </details>
