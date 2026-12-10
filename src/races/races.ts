@@ -96,7 +96,7 @@ export class Races extends Context.Service<
       plan: PlanInput
     ) => Effect.Effect<RaceView, RaceError | SqlError.SqlError>
   }
->()('garmin/Races') {
+>()('health/Races') {
   static readonly layer = Layer.effect(
     Races,
     Effect.gen(function* () {

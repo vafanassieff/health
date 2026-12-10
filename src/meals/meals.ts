@@ -46,7 +46,7 @@ export class Meals extends Context.Service<
     // The meal removed
     readonly remove: (time: Instant) => Effect.Effect<Meal, MealNotFound>
   }
->()('garmin/Meals') {
+>()('health/Meals') {
   static readonly layer = Layer.effect(
     Meals,
     Effect.gen(function* () {

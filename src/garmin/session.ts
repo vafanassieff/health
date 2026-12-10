@@ -54,7 +54,7 @@ export class GarminSession extends Context.Service<
       readonly rejected?: string
     }) => Effect.Effect<string, NotLoggedIn | RateLimited | GarminError>
   }
->()('garmin/GarminSession') {
+>()('health/GarminSession') {
   static readonly layer = Layer.effect(
     GarminSession,
     Effect.gen(function* () {

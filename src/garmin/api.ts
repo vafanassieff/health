@@ -40,7 +40,7 @@ export class GarminApi extends Context.Service<
     // Who the session is (its displayName is in several endpoints' paths)
     readonly profile: Effect.Effect<Account, ApiFailure>
   }
->()('garmin/GarminApi') {
+>()('health/GarminApi') {
   static readonly layer = Layer.effect(
     GarminApi,
     Effect.gen(function* () {

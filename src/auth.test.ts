@@ -224,7 +224,7 @@ describe('gate', () => {
     expect(await status('/mcp', { authorization: 'Bearer demo' })).toBeUndefined()
     expect(await status('/MCP/', { authorization: 'bearer demo' })).toBeUndefined()
     // The session cookie does not open the MCP
-    expect(await status('/mcp', { cookie: 'garmin_web=ok' })).toBe(401)
+    expect(await status('/mcp', { cookie: 'health_web=ok' })).toBe(401)
     const throttled = await answer('/mcp', { authorization: 'Bearer many' })
     expect(throttled?.status).toBe(429)
     expect(throttled?.headers.get('retry-after')).toBe('60')
@@ -242,14 +242,14 @@ describe('gate', () => {
     expect(
       await status(
         '/rpc/web/dashboard',
-        { cookie: 'garmin_web=ok', 'sec-fetch-site': 'same-origin' },
+        { cookie: 'health_web=ok', 'sec-fetch-site': 'same-origin' },
         'POST'
       )
     ).toBeUndefined()
     expect(
       await status(
         '/rpc/web/dashboard',
-        { cookie: 'garmin_web=ok', 'sec-fetch-site': 'cross-site' },
+        { cookie: 'health_web=ok', 'sec-fetch-site': 'cross-site' },
         'POST'
       )
     ).toBe(403)
@@ -280,14 +280,14 @@ describe('gate', () => {
     expect(
       await status(
         '/oauth/authorize',
-        { cookie: 'garmin_web=ok', 'sec-fetch-site': 'cross-site' },
+        { cookie: 'health_web=ok', 'sec-fetch-site': 'cross-site' },
         'POST'
       )
     ).toBe(403)
     expect(
       await status(
         '/oauth/authorize',
-        { cookie: 'garmin_web=ok', 'sec-fetch-site': 'same-origin' },
+        { cookie: 'health_web=ok', 'sec-fetch-site': 'same-origin' },
         'POST'
       )
     ).toBeUndefined()
@@ -320,13 +320,13 @@ describe('gate', () => {
     } finally {
       chosen = true
     }
-    const setup = await answer('/setup', { accept: 'text/html', cookie: 'garmin_web=ok' })
+    const setup = await answer('/setup', { accept: 'text/html', cookie: 'health_web=ok' })
     expect(setup?.headers.get('location')).toBe('/login')
-    expect(await status('/auth/setup', { cookie: 'garmin_web=ok' }, 'POST')).toBe(403)
+    expect(await status('/auth/setup', { cookie: 'health_web=ok' }, 'POST')).toBe(403)
   })
 
   it('refuses a POST from another site, even with the session', async () => {
-    const session = { cookie: 'garmin_web=ok' }
+    const session = { cookie: 'health_web=ok' }
     expect(
       await status('/_serverFn/x', { ...session, 'sec-fetch-site': 'cross-site' }, 'POST')
     ).toBe(403)
@@ -353,9 +353,9 @@ describe('gate', () => {
     expect(page?.status).toBe(302)
     expect(page?.headers.get('location')).toBe('/login?next=%2Fgarmin%3Fx%3D1')
     expect(await status('/_serverFn/x', {}, 'POST')).toBe(401)
-    expect(await status('/', { cookie: 'garmin_web=nope', accept: 'text/html' })).toBe(302)
-    expect(await status('/', { cookie: 'a=b; garmin_web=ok', accept: 'text/html' })).toBeUndefined()
-    expect(await status('/_serverFn/x', { cookie: 'garmin_web=ok' }, 'POST')).toBeUndefined()
+    expect(await status('/', { cookie: 'health_web=nope', accept: 'text/html' })).toBe(302)
+    expect(await status('/', { cookie: 'a=b; health_web=ok', accept: 'text/html' })).toBeUndefined()
+    expect(await status('/_serverFn/x', { cookie: 'health_web=ok' }, 'POST')).toBeUndefined()
   })
 
   it('only goes back to a path of this site', () => {

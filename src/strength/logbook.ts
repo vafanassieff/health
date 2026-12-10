@@ -61,7 +61,7 @@ export class Logbook extends Context.Service<
       machine: Machine | null
     ) => Effect.Effect<Machines, LogRefused>
   }
->()('garmin/Logbook') {
+>()('health/Logbook') {
   static readonly layer = Layer.effect(
     Logbook,
     Effect.gen(function* () {

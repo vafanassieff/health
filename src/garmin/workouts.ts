@@ -123,7 +123,7 @@ export class GarminWorkouts extends Context.Service<
       readonly limit?: number | undefined
     }) => Effect.Effect<ReadonlyArray<LibraryWorkout>, WorkoutError>
   }
->()('garmin/GarminWorkouts') {
+>()('health/GarminWorkouts') {
   static readonly layer = Layer.effect(
     GarminWorkouts,
     Effect.gen(function* () {

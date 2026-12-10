@@ -84,7 +84,7 @@ export class Terrain extends Context.Service<
       points: ReadonlyArray<LatLon>
     ) => Effect.Effect<{ readonly metres: Array<number>; readonly dem: Dem }, TerrainError>
   }
->()('garmin/Terrain') {
+>()('health/Terrain') {
   static readonly layer = Layer.effect(
     Terrain,
     Effect.gen(function* () {

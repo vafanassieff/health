@@ -106,7 +106,7 @@ export class Caffeine extends Context.Service<
     readonly page: Effect.Effect<CaffeinePage, SqlError.SqlError>
     readonly sleep: Effect.Effect<CaffeineSleep, SqlError.SqlError>
   }
->()('garmin/Caffeine') {
+>()('health/Caffeine') {
   static readonly layer = Layer.effect(
     Caffeine,
     Effect.gen(function* () {

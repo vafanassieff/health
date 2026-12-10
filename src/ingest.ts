@@ -178,7 +178,7 @@ export class Ingest extends Context.Service<
       readonly rebuild?: boolean
     }) => Effect.Effect<IngestSummary, SqlError.SqlError>
   }
->()('garmin/Ingest') {
+>()('health/Ingest') {
   static readonly layer = Layer.effect(
     Ingest,
     Effect.gen(function* () {

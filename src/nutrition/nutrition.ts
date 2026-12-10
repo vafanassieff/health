@@ -212,7 +212,7 @@ export class Nutrition extends Context.Service<
       span: NutritionSpan
     ) => Effect.Effect<NutritionView, NutritionError | SqlError.SqlError>
   }
->()('garmin/Nutrition') {
+>()('health/Nutrition') {
   static readonly layer = Layer.effect(
     Nutrition,
     Effect.gen(function* () {

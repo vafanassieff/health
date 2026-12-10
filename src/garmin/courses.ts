@@ -80,7 +80,7 @@ export class GarminCourses extends Context.Service<
       readonly dry_run?: boolean | undefined
     }) => Effect.Effect<unknown, CourseError>
   }
->()('garmin/GarminCourses') {
+>()('health/GarminCourses') {
   static readonly layer = Layer.effect(
     GarminCourses,
     Effect.gen(function* () {

@@ -59,7 +59,7 @@ export class Reader extends Context.Service<
     >
     readonly columns: Effect.Effect<ReadonlyArray<Column>, QueryError>
   }
->()('garmin/Reader') {
+>()('health/Reader') {
   static readonly layerWithTimeout = (timeout: Duration.Input) =>
     Layer.effect(
       Reader,

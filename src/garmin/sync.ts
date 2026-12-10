@@ -152,7 +152,7 @@ export class GarminSync extends Context.Service<
     // new session (checked every minute: a CLI login is another process)
     readonly loop: Effect.Effect<never>
   }
->()('garmin/GarminSync') {
+>()('health/GarminSync') {
   static readonly layer = Layer.effect(
     GarminSync,
     Effect.gen(function* () {

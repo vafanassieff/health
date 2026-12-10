@@ -105,7 +105,7 @@ export class Anatomy extends Context.Service<
     // structures.json only when it is the catalog
     readonly file: (file: AnatomyFile, ifNoneMatch: string | null) => Effect.Effect<AnatomyAnswer>
   }
->()('garmin/Anatomy') {
+>()('health/Anatomy') {
   static readonly layer = Layer.effect(
     Anatomy,
     Effect.gen(function* () {

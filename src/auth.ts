@@ -11,7 +11,7 @@ import { hashPassword, verifyPassword } from './password.ts'
 // /password; only its scrypt hash is kept (see password.ts), in a file of its own beside the
 // Garmin session (PASSWORD_PATH, 0600 in a 0700 directory), never in SQLite nor data/.
 
-export const SESSION_COOKIE = 'garmin_web'
+export const SESSION_COOKIE = 'health_web'
 const SESSION_DAYS = 30
 const SESSION_MS = SESSION_DAYS * 86_400_000
 
@@ -78,7 +78,7 @@ export class Auth extends Context.Service<
       client: string
     ) => Effect.Effect<Session | Refusal>
   }
->()('garmin/Auth') {
+>()('health/Auth') {
   static readonly layer = Layer.effect(
     Auth,
     Effect.gen(function* () {

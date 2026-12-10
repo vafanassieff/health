@@ -106,7 +106,7 @@ export class DemoMedia extends Context.Service<
       kind: 'mp4' | 'jpg'
     ) => Effect.Effect<Option.Option<DemoBytes>>
   }
->()('garmin/DemoMedia') {
+>()('health/DemoMedia') {
   static readonly layer = Layer.effect(
     DemoMedia,
     Effect.gen(function* () {

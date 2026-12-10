@@ -350,6 +350,6 @@ export class Areas extends Context.Service<
     // How the area's last build since the server started goes, none without one
     readonly progress: (area: string) => Effect.Effect<AreaProgress | null>
   }
->()('garmin/Areas') {
+>()('health/Areas') {
   static readonly layer = Layer.effect(Areas, makeAreas(DEFAULTS))
 }

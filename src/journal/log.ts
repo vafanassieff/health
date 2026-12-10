@@ -42,7 +42,7 @@ export class Journal extends Context.Service<
     // The note as written; its day defaults to today in Paris
     readonly log: (note: NoteInput) => Effect.Effect<JournalNote, Schema.SchemaError | BodyRefused>
   }
->()('garmin/Journal') {
+>()('health/Journal') {
   static readonly layer = Layer.effect(
     Journal,
     Effect.gen(function* () {

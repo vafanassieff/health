@@ -451,7 +451,7 @@ export class Stats extends Context.Service<
     readonly sleep: (span: SleepSpan) => Effect.Effect<SleepView, SqlError.SqlError>
     readonly sleepInsights: (span: SleepSpan) => Effect.Effect<SleepInsights, SqlError.SqlError>
   }
->()('garmin/Stats') {
+>()('health/Stats') {
   static readonly layer = Layer.effect(
     Stats,
     Effect.gen(function* () {

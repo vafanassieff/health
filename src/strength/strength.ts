@@ -615,7 +615,7 @@ export class Strength extends Context.Service<
       variant: Variant
     ) => Effect.Effect<SessionRun | null, StrengthError | SqlError.SqlError>
   }
->()('garmin/Strength') {
+>()('health/Strength') {
   static readonly layer = Layer.effect(
     Strength,
     Effect.gen(function* () {

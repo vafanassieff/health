@@ -170,7 +170,7 @@ export class OAuth extends Context.Service<
     readonly revokeGrant: (id: string) => Effect.Effect<void>
     readonly revokeAll: Effect.Effect<void>
   }
->()('garmin/OAuth') {
+>()('health/OAuth') {
   static readonly layer = Layer.effect(
     OAuth,
     Effect.gen(function* () {

@@ -173,7 +173,7 @@ export class Tools extends Context.Service<
       SqlError.SqlError
     >
   }
->()('garmin/Tools') {
+>()('health/Tools') {
   static readonly layer = Layer.effect(
     Tools,
     Effect.gen(function* () {

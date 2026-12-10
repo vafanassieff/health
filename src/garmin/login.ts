@@ -42,7 +42,7 @@ export class GarminLogin extends Context.Service<
     readonly status: Effect.Effect<SessionStatus>
     readonly logout: Effect.Effect<void, GarminError>
   }
->()('garmin/GarminLogin') {
+>()('health/GarminLogin') {
   static readonly layer = Layer.effect(
     GarminLogin,
     Effect.gen(function* () {
