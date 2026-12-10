@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { type Cause, Effect } from 'effect'
 import { HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http'
 
 import { Auth, SESSION_COOKIE, type Verdict } from '../auth.ts'
@@ -156,6 +156,15 @@ export const gate = Effect.fn('Gate.gate')(function* (request: Request) {
 const notFound = (error: unknown) =>
   HttpServerError.isHttpServerError(error) && error.reason._tag === 'RouteNotFound'
 
+// A route that failed: the answer is a 500 with nothing in it, and the server writes no line a
+// request, so the reason is logged here. The path alone: a query can carry a code or a token.
+const failed = (request: Request, cause: Cause.Cause<unknown>) =>
+  Effect.flatMap(HttpServerError.causeResponse(cause), ([response]) =>
+    response.status === 500
+      ? Effect.logError(`${request.method} ${urlOf(request).pathname}`, cause)
+      : Effect.void
+  )
+
 // In front of every route, the unknown ones included
 export const layer = HttpRouter.middleware(
   Effect.gen(function* () {
@@ -167,7 +176,8 @@ export const layer = HttpRouter.middleware(
         if (refused !== undefined) return secured(refused)
         return secured(
           yield* handler.pipe(
-            Effect.catchIf(notFound, () => Effect.succeed(text('Not found\n', 404)))
+            Effect.catchIf(notFound, () => Effect.succeed(text('Not found\n', 404))),
+            Effect.tapCause((cause) => failed(request, cause))
           )
         )
       })

@@ -1,4 +1,4 @@
-import { Effect, Layer, ManagedRuntime } from 'effect'
+import { Cause, Effect, Layer, Logger, ManagedRuntime } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { afterAll, describe, expect, it } from 'vitest'
 
@@ -56,18 +56,26 @@ describe('the gate', () => {
       revokeAll: unused,
     })
   )
+  // What the server logs: the message and what it says of the failure
+  const logged: Array<string> = []
+  const logger = Logger.layer([
+    Logger.make(({ cause, message }) => {
+      logged.push(`${String(message)} ${Cause.pretty(cause)}`)
+    }),
+  ])
   // Behind the gate, every path and method answers: what it lets through is a 200
   const THROUGH = 200
   const server = HttpRouter.toWebHandler(
     Layer.mergeAll(
       Gate.layer,
       HttpRouter.add('*', '*', HttpServerResponse.text('through')),
+      HttpRouter.add('GET', '/broken', Effect.die(new Error('the disk is full'))),
       HttpRouter.add(
         'GET',
         '/cached',
         HttpServerResponse.text('kept', { headers: { 'cache-control': 'private, max-age=60' } })
       )
-    ).pipe(Layer.provide(Layer.merge(auth, oauth))),
+    ).pipe(Layer.provide(Layer.merge(auth, oauth)), Layer.provideMerge(logger)),
     { disableLogger: true }
   )
   afterAll(() => server.dispose())
@@ -86,6 +94,19 @@ describe('the gate', () => {
       chosen = true
     }
   }
+
+  it('logs the reason of a 500, its path without the query, and nothing of what answers', async () => {
+    logged.length = 0
+    expect(await status('/broken?code=secret', session)).toBe(500)
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain('GET /broken')
+    expect(logged[0]).toContain('the disk is full')
+    expect(logged[0]).not.toContain('secret')
+    logged.length = 0
+    expect(await status('/runs', session)).toBe(THROUGH)
+    expect(await status('/runs')).toBe(401)
+    expect(logged).toEqual([])
+  })
 
   it('opens the health check, the login and the static files', async () => {
     expect(await status('/healthz')).toBe(THROUGH)
