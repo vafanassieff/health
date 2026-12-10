@@ -1,18 +1,51 @@
-import { Schema } from 'effect'
-import { Head } from 'effect/ui'
+import { Option, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { GetStrengthRun } from '../queries/GetStrengthRun.ts'
 import { AppRoute } from '../routes.ts'
+import { keyOf } from '../strength/run.ts'
+import { SessionPlayer } from '../strength/SessionPlayer.ts'
 
-// A placeholder until the page is ported
-export const StrengthSessionPage = Html.component({
+// One strength session, guided set after set (see the session player): the programme's (A, B… at
+// the gym or at home) or one of the home sessions with a chair. Its sets go to the logbook.
+
+export const StrengthSessionPageNoDeps = Html.component({
   name: 'StrengthSessionPage',
   props: Schema.Struct({ route: AppRoute.subset(['StrengthSession']) }),
   model: Schema.Struct({}),
   message: Schema.Never,
+  queries: { session: { query: GetStrengthRun, args: ({ props }) => props.route.search } },
 }).make({
   init: () => ({}),
   update: ($) => $.model,
   head: () => [Head.title('Séance')],
-  view: (h) => h.main(h.h1('Séance')),
+  view: (h) => {
+    // The session last read stays up when a later read fails: a run under way is not taken off
+    // the screen by a gym's network
+    const session = AsyncResult.value(h.queries.session)
+    return h.main.class('seance-page').children(
+      h.p.class('note').children(h.a.attr('href', AppRoute.Strength.href()).children('← Renfo')),
+      Option.isNone(session)
+        ? AsyncResult.isFailure(h.queries.session)
+          ? h.p.attr('role', 'alert').children('La séance ne se charge pas.')
+          : h.p.class('muted').children('Chargement…')
+        : session.value === null
+          ? h.div
+              .class('card')
+              .children(
+                h.h2('Séance introuvable'),
+                h.p
+                  .class('note')
+                  .children('Pas de séance de ce nom, ou aucune phase du programme ne la prévoit.')
+              )
+          : // A run of its own per session and variant
+            SessionPlayer(h, { key: keyOf(session.value), props: { session: session.value } })
+    )
+  },
 })
+
+export const StrengthSessionPage = StrengthSessionPageNoDeps.pipe(
+  Component.provide(GetStrengthRun.layer)
+)
