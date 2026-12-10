@@ -1,3 +1,4 @@
+import * as NodeServices from '@effect/platform-node/NodeServices'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -109,7 +110,7 @@ const tokens = (answer: TokenAnswer | OAuthError) => {
 const verify = (token: string, resource = RESOURCE) =>
   OAuth.use((oauth) => oauth.verify(token, resource))
 
-layer(OAuth.layer.pipe(Layer.provide(authDir)))('OAuth', (it) => {
+layer(OAuth.layer.pipe(Layer.provide(authDir), Layer.provide(NodeServices.layer)))('OAuth', (it) => {
   it.effect('registers public clients with safe redirect URIs only', () =>
     Effect.gen(function* () {
       const client = yield* register()

@@ -33,14 +33,14 @@ const Outcome = Schema.fromJsonString(
 )
 const decodeOutcome = Schema.decodeUnknownEffect(Outcome)
 
-// Run from source, relative to the working directory, like the migrations (see db.ts)
+// Run from source, relative to the working directory
 const script = join('src', 'read-only.ts')
 
 // Every table and view with its columns, the generated ones included
 const columnsQuery = `
   SELECT m.name AS table_name, c.name AS column_name, c.type AS data_type, c."notnull" AS not_null
   FROM sqlite_schema m, pragma_table_xinfo(m.name) c
-  WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite%' AND m.name NOT LIKE '%drizzle%'
+  WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite%' AND m.name NOT LIKE '%drizzle%' AND m.name NOT LIKE '%migrations'
   ORDER BY m.name, c.cid`
 
 // Read-only SQL for the MCP, each statement in its own short-lived process over a read-only

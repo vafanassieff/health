@@ -6,7 +6,7 @@ import { and, desc, eq, gt, inArray, lte, notInArray } from 'drizzle-orm'
 import { Clock, Config, Context, Effect, Layer, Option, Predicate } from 'effect'
 
 import { failureLog } from '../auth.ts'
-import { connect } from '../db.ts'
+import { connect, migrationsOf } from '../db.ts'
 
 import { accessTokens, clients, grants } from './schema.ts'
 
@@ -31,7 +31,7 @@ const RACE_MS = 30_000
 const ACCESS_PREFIX = 'gma_'
 const REFRESH_PREFIX = 'gmr_'
 
-export const migrationsFolder = 'drizzle-auth'
+export const migrationsFolder = migrationsOf('auth')
 
 // RFC 6749's error answers (and RFC 7591's for the registration)
 export type OAuthError = { readonly error: string; readonly error_description: string }
