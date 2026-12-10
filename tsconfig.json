@@ -1,10 +1,19 @@
 {
-  "$schema": "https://json.schemastore.org/tsconfig.json",
-  "include": ["src/**/*", "test/**/*", "vite.config.ts", "vitest.config.ts"],
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
+  "include": ["src/**/*", "test/**/*", "scripts/**/*.ts", "*.config.ts", "knip.ts"],
   "exclude": ["node_modules", "dist", "data"],
   "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false
+      }
+    ],
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "checkJs": true,
     "target": "esnext",
     "allowJs": true,
     "resolveJsonModule": true,
@@ -16,9 +25,10 @@
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "alwaysStrict": true,
-    "noImplicitReturns": false,
+    "noImplicitReturns": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitAny": true,
+    "noImplicitOverride": true,
     "noImplicitThis": true,
     "strictNullChecks": true,
     "useUnknownInCatchVariables": true,

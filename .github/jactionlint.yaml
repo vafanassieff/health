@@ -1,0 +1,17 @@
+# https://jactionlint.jdx.dev/config
+# default profile, plus: no ${{ }} in run scripts, no moving runner labels, online pin checks fail the build.
+profile: default
+rules:
+  template-injection:
+    pedantic: true
+  mutable-runner-label:
+    level: error
+    pin:
+      ubuntu-latest: ubuntu-24.04
+  archived-uses: error
+  ref-confusion: error
+  ref-version-mismatch: error
+# `jactionlint update --apply` bumps actions; same one-day release age as pnpm and mise.
+update:
+  cooldown-days: 1
+  exclude-prereleases: true

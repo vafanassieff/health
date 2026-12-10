@@ -302,9 +302,13 @@ act on answers `BAD_REQUEST` with a readable message. The web pages have calls o
 pnpm install
 pnpm dev                # :3000 (needs DATABASE_PATH and DATA_DIR; secrets default to .tokens/)
 pnpm test               # vitest
-pnpm check              # format, lint, types
+pnpm check              # format, spelling, shellcheck, lint, types, unused code
+pnpm check:security     # the workflows, the secrets, the known vulnerabilities
 pnpm build && pnpm start   # as the image runs it: the browser's bundle, then the server from source
 ```
+
+Node and pnpm are the versions of `package.json`; the other tools of the checks (shellcheck, the
+security scanners) are pinned in `mise.toml`: `mise install`.
 
 | Command                                      | What                                                 |
 | -------------------------------------------- | ---------------------------------------------------- |
@@ -467,7 +471,7 @@ src/
                         oauth.ts, withings.ts, upload.ts (a race's GPX), files.ts (animations,
                         anatomy, map tiles), pages.ts (the pages, rendered), assets.ts (the
                         client's bundle)
-  ui/                   the pages, Effect UI: App.ts (the shell), routes.ts (the routes and the
+  ui/                   the pages, Effect UI: app.ts (the shell), routes.ts (the routes and the
                         optional part each belongs to), pages/ (one component a page), queries/
                         (what a page reads), charts/ (plain SVG), map/ (the race's 3D map,
                         MapLibre), body/ (the body map's 3D scene), strength/ (the session

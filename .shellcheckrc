@@ -1,0 +1,3 @@
+# Functions are tested as conditions throughout deploy/ (`check … || die …`, `if app_running`):
+# each returns its verdict, and none counts on errexit inside
+disable=SC2310
