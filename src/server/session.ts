@@ -1,33 +1,15 @@
-import { Effect, Option } from 'effect'
-import { HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from 'effect/http'
+import { Effect } from 'effect'
+import { HttpRouter, type HttpServerRequest, HttpServerResponse } from 'effect/http'
 
 import { Auth, SESSION_COOKIE, type Session } from '../auth.ts'
 import { OAuth } from '../oauth/oauth.ts'
 
-import { clientOf, safeNext, secureCookie } from './request.ts'
+import { clientOf, formOf, safeNext, secureCookie, seeOther, tooLarge } from './request.ts'
 
 // The web session's forms (plain POSTs, each answered by a redirect): the login, the logout, the
 // first password and its change. The pages are ui/pages/{Login,Setup,Password}Page.ts.
 
 type Request = HttpServerRequest.HttpServerRequest
-
-const MAX_FORM = 4096
-
-// A small form's fields (a password or two and a path): none past MAX_FORM bytes, unread
-const formOf = (request: Request) =>
-  Effect.gen(function* () {
-    const length = Number(request.headers['content-length'])
-    if (!Number.isInteger(length) || length <= 0 || length > MAX_FORM) return undefined
-    const params = yield* request.urlParamsBody
-    return (name: string) => {
-      const value = Option.getOrUndefined(UrlParams.getFirst(params, name))
-      return typeof value === 'string' ? value : undefined
-    }
-  }).pipe(Effect.orElseSucceed(() => undefined))
-
-const tooLarge = HttpServerResponse.text('Payload too large\n', { status: 413 })
-
-const seeOther = (location: string) => HttpServerResponse.redirect(location, { status: 303 })
 
 // The session cookie for a browser: 30 days, or none (maxAge 0)
 const withSession = (

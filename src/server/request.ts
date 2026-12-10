@@ -1,5 +1,5 @@
-import { Option } from 'effect'
-import { HttpServerRequest } from 'effect/http'
+import { ByteSize, Effect, Option } from 'effect'
+import { HttpServerRequest, HttpServerResponse, UrlParams } from 'effect/http'
 
 // What the server's routes read from a request, behind the TLS proxy.
 
@@ -45,3 +45,36 @@ export const safeNext = (next: string | null | undefined) => {
   const path = `${url.pathname}${url.search}${url.hash}`
   return url.origin === HERE && /^\/(?![/\\])/u.test(path) ? path : '/'
 }
+
+// Whether the body says its size, `max` bytes at most: without a length, or past it, it is not
+// read
+export const sized = (request: Request, max: number) => {
+  const length = Number(request.headers['content-length'])
+  return Number.isInteger(length) && length > 0 && length <= max
+}
+
+// The read stops at `max` bytes too, whatever the length the client declared
+export const capped = (max: number) =>
+  Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(max))
+
+// A small form by default (a password or two and a path, an OAuth request)
+const MAX_FORM = 4096
+
+// A urlencoded form's fields, each one's first value; undefined past `max` bytes or without a
+// length (unread), or when it cannot be read
+export const formOf = (request: Request, max = MAX_FORM) =>
+  sized(request, max)
+    ? request.urlParamsBody.pipe(
+        capped(max),
+        Effect.map(
+          (params) => (name: string) => Option.getOrUndefined(UrlParams.getFirst(params, name))
+        ),
+        Effect.orElseSucceed(() => undefined)
+      )
+    : Effect.succeed(undefined)
+
+// The answer to a form `formOf` did not read
+export const tooLarge = HttpServerResponse.text('Payload too large\n', { status: 413 })
+
+// After a POST: the browser goes on with a GET
+export const seeOther = (location: string) => HttpServerResponse.redirect(location, { status: 303 })

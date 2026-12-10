@@ -23,7 +23,7 @@ export const AppRoute = Route.union({
     search: { days: withDefault(Schema.Literals(SLEEP_PERIODS), 30) },
   }),
   Races: Route.make('/races', {
-    // What an upload was refused for (see server/races.ts)
+    // What an upload was refused for (see server/upload.ts)
     search: { error: Schema.optional(Schema.String), detail: Schema.optional(Schema.String) },
   }),
   Race: Route.make('/races/:slug', { params: { slug: Schema.String } }),

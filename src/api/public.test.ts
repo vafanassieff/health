@@ -275,16 +275,17 @@ describe('the MCP', () => {
   })
 
   it('is counted and named in the README, each write once in the data model', async () => {
-    const { tools } = await listed()
+    const { tools: listedTools } = await listed()
     const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
     const counts = Array.from(readme.matchAll(/(\d+) tools/gu), (match) => Number(match[1]))
-    // Its summary and its list's title
-    expect(counts).toEqual([tools.length, tools.length])
-    expect(tools.filter((tool) => !readme.includes(`\`${tool.name}\``))).toEqual([])
+    // Its summary, a fresh install's (no optional part on) and its list's title
+    const core = tools.filter((tool) => tool.spec.feature === undefined).length
+    expect(counts).toEqual([listedTools.length, core, listedTools.length])
+    expect(listedTools.filter((tool) => !readme.includes(`\`${tool.name}\``))).toEqual([])
     // DATA_MODEL's first line, after the schema tool's own sentence: what each write does
-    const model = tools.find((tool) => tool.name === 'schema')?.description.split('\n\n')[1]
+    const model = listedTools.find((tool) => tool.name === 'schema')?.description.split('\n\n')[1]
     const writes = model?.split('\n')[0] ?? ''
-    const written = tools.filter((tool) => tool.annotations['readOnlyHint'] === false)
+    const written = listedTools.filter((tool) => tool.annotations['readOnlyHint'] === false)
     expect(written.length).toBeGreaterThan(0)
     const unwritten = written.filter(
       (tool) => writes.match(new RegExp(`\\b${tool.name}\\b`, 'gu'))?.length !== 1

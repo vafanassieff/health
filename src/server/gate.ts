@@ -81,6 +81,12 @@ const throttled = text('Too many wrong passwords: try again in a minute\n', 429,
   'retry-after': '60',
 })
 
+// The path as the client sent it, which the router matches
+const sentPath = (request: Request) => {
+  const end = request.url.search(/[?#]/u)
+  return end === -1 ? request.url : request.url.slice(0, end)
+}
+
 // The health check is open; the MCP takes an OAuth access token or the password as a bearer
 // token, its 401 pointing to the OAuth metadata; the OAuth endpoints are open once a password
 // exists; the API (/rpc, /api) takes a bearer token too, or else the web session; a POST (or any
@@ -93,6 +99,10 @@ export const gate = Effect.fn('Gate.gate')(function* (request: Request) {
   const path = url.pathname
   const page = request.method === 'GET' && (request.headers.accept ?? '').includes('text/html')
   const redirect = (location: string) => HttpServerResponse.redirect(location, { status: 302 })
+  // The rules below read the path the URL parser gives, which rewrites a backslash or a dot
+  // segment (`/api/races/..\..\assets\x` reads `/assets/x`, open); the router matches the path
+  // as sent, another route's. A browser rewrites it before sending: any other client is refused.
+  if (sentPath(request) !== path) return text('Bad request\n', 400)
   if (path === '/healthz') return undefined
   const bearer = bearerOf(request)
   // As the router matches it: any case, trailing slash
