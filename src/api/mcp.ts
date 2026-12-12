@@ -3,12 +3,13 @@ import { McpProtocol, McpSchema, McpServer } from 'effect/ai'
 
 import { Settings } from '../settings.ts'
 
-import { refusalOf } from './tool.ts'
+import { refusalOf, toolWithin } from './tool.ts'
 import type { AnyTool, Tool } from './tool.ts'
 
-// The MCP (streamable HTTP, at /mcp): the public tools, each with its input's JSON Schema. The
-// tools of an optional part of the app that is off (see features.ts) are neither listed nor
-// callable. The surrounding router authenticates the request (see server/gate.ts).
+// The MCP (streamable HTTP, at /mcp): the public tools, each with its input's JSON Schema, and the
+// server's instructions to every client. The tools of an optional part of the app that is off
+// (see features.ts) are neither listed nor callable. The surrounding router authenticates the
+// request (see server/gate.ts).
 
 const MCP_VERSION = '2.0.0'
 
@@ -57,17 +58,23 @@ const registrations = <R, E>(tools: ReadonlyArray<Tool<R, E>>) =>
       const settings = yield* Settings
       const context = yield* Effect.context<R>()
       const byName = new Map(Arr.map(tools, (tool) => [tool.spec.name, tool]))
-      const described = new Map(Arr.map(tools, (tool) => [tool.spec.name, describe(tool)]))
-      const on = (tool: Tool<R, E>) =>
-        tool.spec.feature === undefined ? Effect.succeed(true) : settings.enabled(tool.spec.feature)
+      // Described once, but a tool that follows the parts on (Tool.within) at each listing
+      const described = new Map(Arr.map(tools, (tool) => [tool, describe(tool)]))
+      // A tool as listed and called now: none while its part is off
+      const served = (tool: Tool<R, E>) =>
+        Effect.map(settings.get, (current) => toolWithin(tool, current.features))
       return McpServer.toolSource({
-        list: Effect.map(Effect.filter(tools, on), (listed) =>
-          Arr.flatMapNullishOr(listed, (tool) => described.get(tool.spec.name))
+        list: Effect.map(settings.get, (current) =>
+          Arr.map(
+            Arr.flatMapNullishOr(tools, (tool) => toolWithin(tool, current.features)),
+            (tool) => described.get(tool) ?? describe(tool)
+          )
         ),
         call: (name, payload) =>
           Effect.gen(function* () {
-            const tool = byName.get(name)
-            if (tool === undefined || !(yield* on(tool))) {
+            const named = byName.get(name)
+            const tool = named === undefined ? undefined : yield* served(named)
+            if (tool === undefined) {
               return yield* new Cause.NoSuchElementError(`Unknown tool: ${name}`)
             }
             const exit = yield* tool.call(payload).pipe(Effect.provideContext(context), Effect.exit)
@@ -81,12 +88,17 @@ const registrations = <R, E>(tools: ReadonlyArray<Tool<R, E>>) =>
     })
   )
 
-// The MCP's endpoint: every 2025 revision (with sessions) and 2026-07-28 (without)
-export const layer = <R, E>(tools: ReadonlyArray<Tool<R, E>>) =>
+// The MCP's endpoint: every 2025 revision (with sessions) and 2026-07-28 (without); instructions:
+// what every client is told first (initialize's, or server/discover's)
+export const layer = <R, E>(
+  tools: ReadonlyArray<Tool<R, E>>,
+  options: { readonly instructions?: string } = {}
+) =>
   McpServer.layerHttp({
     name: 'health',
     version: MCP_VERSION,
     path: '/mcp',
+    instructions: options.instructions,
     protocols: [
       McpProtocol.v2026_07_28,
       McpProtocol.v2025_11_25,

@@ -12,7 +12,7 @@ import type { LogSource } from './strength/log.ts'
 // stored 0/1 and a JSON column as its text, converted where they are written and read.
 
 // A table's name and every column of its rows, for the INSERTs written from them (ingest.ts): the
-// tables whose rows are bound as they are. journal, raw_files and sync_runs are written by hand.
+// tables whose rows are bound as they are. raw_files and sync_runs are written by hand.
 export interface Table<Row> {
   readonly name: string
   readonly columns: ReadonlyArray<keyof Row & string>
@@ -453,6 +453,20 @@ export const plannedWorkouts = table<PlannedWorkoutRow>()('planned_workouts', [
   'estimated_distance_m',
   'steps',
 ])
+
+// The user's notes (the MCP's log_note, the body map's form), one file each in data/journal/ (see
+// journal/note.ts); rebuilt whenever one of them changes or goes
+export interface JournalRow {
+  // The instant it was written
+  readonly time: string
+  // The day it is about
+  readonly day: string
+  readonly text: string
+  // The pain pinned on the body map, its JSON text (journal/note.ts's NoteBody); NULL for a note
+  readonly body: string | null
+}
+
+export const journal = table<JournalRow>()('journal', ['time', 'day', 'text', 'body'])
 
 // The caffeine the user drank (the MCP's log_caffeine, the Café card), one file each in
 // data/caffeine/ (see caffeine/intake.ts); rebuilt whenever one of them changes or goes

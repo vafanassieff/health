@@ -20,10 +20,10 @@ it and write workouts to your watch.
 
 |     |                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 🔄  | **Syncs Garmin Connect by itself.** Logs in like the mobile app (SSO + MFA), keeps only its tokens, and pulls activities, sleep, HRV, readiness, weigh-ins and the calendar every hour. The whole history on demand.                                                                                                                                                                             |
+| 🔄  | **Syncs Garmin Connect by itself.** Logs in like the mobile app (SSO + MFA), keeps only its tokens, and pulls activities, sleep, HRV, readiness, weigh-ins and the calendar every hour, or at once when Claude asks. The whole history on demand.                                                                                                                                                |
 | 📊  | **A web app to look at it.** Today first: the night against your own 28-day normal (green, orange, red, and why), the planned workout, the day's planned burn, your notes. Then stats, runs, every activity with its route and its curves, sleep night by night. Plain SVG charts, in two themes: classic (the default, light and dark) and paper.                                               |
 | ⚖️  | **Withings weigh-ins too.** Connect a Withings scale once (OAuth): its weight, fat, muscle, water, bone mass and visceral fat land in the same `body` table every hour, on a loop of their own.                                                                                                                                                                                                  |
-| 🤖  | **An MCP for Claude.** 40 tools: list and compare runs, a morning readiness check, sleep advice, training load, the planned workouts, your notes, the pains pinned on the body map, your races and their plans, the nutrition plan, the weight trend and the peak weight, your supplements, the strength programme and its sessions, your caffeine, your meals, and read-only SQL on everything. |
+| 🤖  | **An MCP for Claude.** 45 tools: list and compare runs, a morning readiness check, sleep advice, training load, the planned workouts, your notes, the pains pinned on the body map, your races and their plans, the nutrition plan, the weight trend and the peak weight, your supplements, the strength programme and its sessions, your caffeine, your meals, and read-only SQL on everything. |
 | 🏃  | **Workouts on the watch.** Claude creates, schedules, moves and deletes structured workouts: paces like `"6'05/km"`, HR in bpm, repeat groups, strength circuits from Garmin's catalog. Every write has a dry run.                                                                                                                                                                               |
 | 🧩  | **One API, two faces.** One list of tools serves the MCP (`/mcp`) and REST with its OpenAPI document (`/api`).                                                                                                                                                                                                                                                                                   |
 | 🫀  | **A 3D body map.** Click a 3D anatomical model (lower body and trunk) exactly where it hurts: the pain goes to your journal with its structure, and Claude reads it back (`body_history`) to triage it.                                                                                                                                                                                          |
@@ -120,16 +120,27 @@ Claude Code finds the app's OAuth server by itself and keeps its own tokens. `/a
 apps you allowed and revokes any of them. You can also pass the app's password as a bearer
 token: `--header "Authorization: Bearer <password>"`.
 
-A tool of an optional part is listed only while that part is on (see below): 15 tools on a fresh
-install, 40 with everything on.
+A tool of an optional part is listed only while that part is on (see below): 18 tools on a fresh
+install, 45 with everything on.
+
+The server tells every client who it serves (a staff for one endurance athlete), to reply in
+French on Paris time, to read before it writes and to agree with you before any write to Garmin
+or a plan, and where a morning or a weekly review starts. Each tool's description stays short
+(600 characters at most); the long reference texts ship once, on demand, through `guide`, whose
+topics follow the parts that are on, like the tools.
 
 <details>
-<summary><b>The 40 tools</b></summary>
+<summary><b>The 45 tools</b></summary>
 
 **Your data (read-only)**
 
-- `list_activities`, `get_activity` (laps, zones, km splits), `compare_runs`.
-- `daily_readiness`, with 28-day baselines.
+- `guide`: the long reference texts, one topic per call: the data model and SQL tips, the
+  workouts, the sync, and the topics of the parts that are on (sleep, nutrition, supplements,
+  strength, races, caffeine, pains).
+- `list_activities` (a page at a time: `limit` and `offset`), `get_activity` (laps, zones, km
+  splits; the route's polyline if asked), `compare_runs`.
+- `daily_readiness`, with 28-day baselines (90 days at most: a longer window is read at 90, and
+  the answer says so).
 - `sleep_insights`: what your own nights say, over 30, 90 (default) or 365 nights or all of
   them. Recovery (score, HRV, resting HR, body battery, readiness) by the time you fell asleep
   and by how long you slept, with n and a 95 % interval, nothing under 5 nights. The window it
@@ -140,12 +151,21 @@ install, 40 with everything on.
   in the hour after waking), and, from the meals you log, the nights by the gap from dinner to
   sleep (under 2 h, 2-3 h, 3 h and more) and each night's overnight fast. Associations, never
   causes.
-- `weekly_load`: acute and chronic load.
+- `weekly_load`: acute and chronic load (104 weeks at most, said like `daily_readiness`'s).
 - `planned_workouts`.
 - `sync_status`: the Garmin session, the last syncs, how fresh the data is.
 - `schema` and `sql`: one read-only SQLite statement per call. It is enforced by SQLite itself
   (read-only connection, `query_only`, an authorizer that only allows reads) and runs in its own
   process, killed after 30 s.
+
+**The sync**
+
+- `sync_now`: a sync now rather than at the next hourly run, to read a run just synced from the
+  watch. It wakes the server's own Garmin and Withings loops (as « Synchroniser maintenant » on
+  `/garmin` does, never a second sync process), waits for the Garmin sync to end (2 minutes at
+  most, `timeout_s`), then answers as `sync_status` plus how the wait ended: completed (with the
+  run's outcome), timed out (the run goes on in the background), or logged out (log in again at
+  `/garmin`). A sync already running is waited for, none stacked after it.
 
 **Your journal**
 
@@ -154,6 +174,10 @@ install, 40 with everything on.
   can carry a `body`: the structure of the anatomy model (e.g. `vastus_lateralis_r`), its side,
   the point clicked, the intensity 0-10, its kind, when it hurts and since when. It is checked
   against the model's catalog when written.
+- `journal`: the notes of the last days (30 by default), newest first, the pains or the plain
+  notes alone if asked.
+- `delete_note`: one note logged by mistake, by its time: its file, then its row, and that day's
+  notes read back. A wrong pain stops driving the strength regressions.
 - `body_history`: the pains pinned over a period, with their structures' French, English and
   Latin names, and per structure its intensity note by note, in day order, and its trend.
 
@@ -163,12 +187,12 @@ install, 40 with everything on.
   (double long 150, espresso 63, filtre 95, thé noir 47…) or given. The Café card on the home page
   logs the usual ones in one tap, and the last tap can be undone.
 - `delete_caffeine`: one intake logged by mistake, by its time: its file, then its row.
-- `caffeine_today`: the day's total against EFSA 2015's limits (400 mg a day, 200 mg at once), the
-  caffeine in the body now and at bedtime (an estimate: a 5 h half-life), and the cut-off for the
-  last coffee (a 95 mg coffee down to 25 mg by bedtime), beside the 8.8 h rule of Gardiner et al.
-  (2023). Bedtime is tonight's from `sleep_insights`, 23:30 while the nights are too few; it says
-  which. And last night against 6.5 h: after a short one, from the second drink, the card warns of
-  the short night → coffee → late bedtime loop and how to break it.
+- `caffeine_today`: today's, or another day's, total against EFSA 2015's limits (400 mg a day,
+  200 mg at once), the caffeine in the body now and at bedtime (an estimate: a 5 h half-life), and the
+  cut-off for the last coffee (a 95 mg coffee down to 25 mg by bedtime), beside the 8.8 h rule of
+  Gardiner et al. (2023). Bedtime is tonight's from `sleep_insights`, 23:30 while the nights are too
+  few; it says which. And last night against 6.5 h: after a short one, from the second drink, the
+  card warns of the short night → coffee → late bedtime loop and how to break it.
 - `caffeine_vs_sleep`: per night, the caffeine left at sleep onset and the last intake, against the
   sleep score, HRV, resting HR and deep sleep; nights over 50 mg against the others once there are
   10 of each. An association, never a cause. `/cafe` shows it with 30 days of history.
@@ -199,14 +223,14 @@ install, 40 with everything on.
   easy, quality, long), carbs per hour during a long run, protein a day, the weekly loss aimed for
   and when to call it stalled, the target weight, the phases (deficit, maintenance). Without the
   file, the plan of 2026-11-16.
-- `nutrition_today`: the day's type (from what was done, else planned) and its target, the phase,
-  and the weight trend: the slope of the 7-day mean over the last 28 days of the phase, and on
-  track, too fast, slow, stalled or not enough weigh-ins. Then today's supplements by moment and
-  each nutrient's daily average against its EFSA upper limit; the peak weight (the last 14 days'
-  lean mass at 10–13 % body fat, and the range under the scale's ±5 points of error) and the
-  plan's target, each with its gap and dates at the plan's pace; the levers, ranked, each with
-  its number and window from your data; and a day of meal ideas for the target (CIQUAL's kcal and
-  protein, the portions scaled to within 5 %, at least the protein).
+- `nutrition_today`: today's, or another day's (`day`: tomorrow's long run), type (from what was
+  done, else planned) and its target, the phase, and the weight trend: the slope of the 7-day mean
+  over the last 28 days of the phase, and on track, too fast, slow, stalled or not enough weigh-ins.
+  Then the day's supplements by moment and each nutrient's daily average against its EFSA upper
+  limit; the peak weight (the last 14 days' lean mass at 10–13 % body fat, and the range under the
+  scale's ±5 points of error) and the plan's target, each with its gap and dates at the plan's pace;
+  the levers, ranked, each with its number and window from your data; and a day of meal ideas for
+  the target (CIQUAL's kcal and protein, the portions scaled to within 5 %, at least the protein).
 - `supplements`, `set_supplements`: the supplements you take, the whole list at once: brand,
   dose and moments (breakfast, lunch, dinner, bedtime, with a run), contents per serving, daily or
   every N days, start and stop.
@@ -234,6 +258,8 @@ install, 40 with everything on.
 - `create_workout`: runs with pace or HR targets, warm-up, cool-down, repeat groups, and
   strength circuits checked against Garmin's catalog. It can be scheduled on dates.
 - `schedule_workout`.
+- `move_workout`: one calendar entry to another day, named by its id, day and exact name; it is
+  scheduled on the new day first, then removed from the old one.
 - `unschedule_workout`: one calendar entry, named by its id, date and exact name.
 - `delete_workout`: one workout, named by its id and exact name. Nothing is ever deleted by
   pattern.
@@ -244,6 +270,12 @@ install, 40 with everything on.
   the altitudes kept, the device messages queued. A path outside `data/` is refused.
 - `list_courses`, and `delete_course`: one course, named by its id and exact name.
 
+At most one workout a day: with two, the watch stops offering the run. Scheduling (`create_workout`,
+`schedule_workout`, `move_workout`, `schedule_strength`) reads Garmin's calendar (the calendar as
+last synced only when Garmin's cannot be read) and refuses a day that already holds a workout
+unless `allow_shared_days`, and a past day always. `schedule_strength` checks every session before
+it pushes the first: one refused, none is sent.
+
 Every write takes `dry_run: true`, which returns the exact requests and sends nothing. A write is
 never retried, so a workout or a course is never created twice. The payloads match Garmin's workout
 editor, step for step, and the course body is the one Connect's web client saves.
@@ -253,12 +285,12 @@ editor, step for step, and the course body is the one Connect's web client saves
 ## 🎛️ Themes and optional parts
 
 `/settings` picks the theme and turns the optional parts on, one by one. A part that is off has no
-page, no link, no MCP tool and no REST route.
+page, no link, no MCP tool, no REST route and no `guide` topic.
 
 | Part        | Adds                                                                             |
 | ----------- | -------------------------------------------------------------------------------- |
 | `today`     | the home page's morning verdict and the day's plan                               |
-| `journal`   | the notes on the home page, `log_note`                                           |
+| `journal`   | the notes on the home page, `log_note`, `journal`, `delete_note`                 |
 | `body`      | `/body`, the 3D body map, `body_history`                                         |
 | `sleep`     | the sleep page's analysis and meals, `sleep_insights`, `log_meal`, `delete_meal` |
 | `caffeine`  | `/cafe`, the Café card, the caffeine tools                                       |
@@ -438,7 +470,7 @@ Tables and views:
   wins a weigh-in both have).
 - `planned_workouts`: the Garmin calendar, with each entry's id, its workout's id and its steps.
 - `journal`: your notes (`log_note`), one file each in `data/journal/`; `body` (JSON) for a pain
-  pinned on the body map.
+  pinned on the body map. A deleted file's row goes at the next ingest (`delete_note` runs one).
 - `caffeine`: what you drank (`log_caffeine`), one file each in `data/caffeine/`: time (its key),
   day (Paris), kind, mg, note.
 - `meals`: when you ate (`log_meal`), one file each in `data/meals/`: time (its key), day (Paris),
@@ -460,10 +492,11 @@ src/
     sync.ts             Garmin Connect → data/ → ingest, the hourly loop
     login.ts            the login's two steps, for the web and the CLI
     workout-builder.ts  workout inputs (paces, HR, durations, exercises) → Garmin's JSON
-    workouts.ts         create / schedule / unschedule / delete, then refresh the calendar
+    workouts.ts         create / schedule / move / unschedule / delete, then refresh the calendar
     cli.ts              pnpm garmin login | status | logout | sync
-  api/                  the public API, one list of tools (tool.ts, public.ts) served as MCP
-                        (mcp.ts, /mcp) and REST with its OpenAPI (rest.ts, /api); the pages' own
+  api/                  the public API, one list of tools (tool.ts, public.ts, with the server's
+                        instructions; the long texts in guide.ts) served as MCP (mcp.ts, /mcp)
+                        and REST with its OpenAPI (rest.ts, /api); the pages' own
                         calls: their contract (rpcs.ts), their views (views.ts), /rpc (rpc.ts)
   server/               the HTTP server (effect/http's router): main.ts (Node, the jobs), dev.ts
                         (under Vite), routes.ts (every route), gate.ts (the password in front of
@@ -493,8 +526,8 @@ src/
   tools.ts, stats.ts    the MCP's and the web pages' queries
   auth.ts               the password and the web sessions
   format.ts             the pages' formats (paces, durations, dates), in French
-  journal/              the journal: a note and its pinned pain (note.ts), the writer (log.ts),
-                        the body history (history.ts)
+  journal/              the journal: a note and its pinned pain (note.ts), the writer and its
+                        deletes (log.ts), the body history (history.ts)
   caffeine/             an intake and the drink catalog (intake.ts), the decay, cut-off and views
                         (kinetics.ts), caffeine against the nights (sleep.ts), all without I/O;
                         caffeine.ts (the writer, the views)

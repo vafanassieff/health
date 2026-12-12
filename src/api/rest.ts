@@ -14,7 +14,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { publicOrigin } from '../server/request.ts'
 import { Settings } from '../settings.ts'
 
-import { refusalOf } from './tool.ts'
+import { refusalOf, toolWithin } from './tool.ts'
 import type { AnyTool, Tool } from './tool.ts'
 
 // The public tools as REST operations under /api, with their OpenAPI document at
@@ -219,30 +219,36 @@ export const layer = <R, E>(tools: ReadonlyArray<Tool<R, E>>) =>
     Effect.fnUntraced(function* (router) {
       const settings = yield* Settings
       const context = yield* Effect.context<R>()
-      const on = (tool: Tool<R, E>) =>
-        tool.spec.feature === undefined ? Effect.succeed(true) : settings.enabled(tool.spec.feature)
       yield* router.add('GET', '/api/openapi.json', (request) =>
-        Effect.map(Effect.filter(tools, on), (listed) =>
-          HttpServerResponse.jsonUnsafe(openApi(listed, publicOrigin(request)))
+        Effect.map(settings.get, (current) =>
+          HttpServerResponse.jsonUnsafe(
+            openApi(
+              Arr.flatMapNullishOr(tools, (tool) => toolWithin(tool, current.features)),
+              publicOrigin(request)
+            )
+          )
         )
       )
       for (const tool of tools) {
-        const properties = propertiesOf(schemaOf(tool))
+        const own = propertiesOf(schemaOf(tool))
         const path = `/api${Str.replaceAll(tool.spec.path, /\{(\w+)\}/gu, ':$1')}` as const
         yield* router.add(
           tool.spec.method,
           path,
           Effect.fnUntraced(function* (request) {
-            if (!(yield* on(tool))) {
+            // The tool as served now: none while its part is off
+            const served = toolWithin(tool, (yield* settings.get).features)
+            if (served === undefined) {
               return refused(404, 'Not found')
             }
+            const properties = served === tool ? own : propertiesOf(schemaOf(served))
             const params = yield* HttpRouter.params
             const search = yield* HttpServerRequest.ParsedSearchParams
             const body = tool.spec.method === 'GET' ? {} : yield* bodyOf(request)
             if (body === undefined) {
               return refused(400, 'The body is not a JSON object')
             }
-            const exit = yield* tool
+            const exit = yield* served
               .call({
                 ...coerced(search, properties),
                 ...body,
