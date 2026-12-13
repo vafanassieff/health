@@ -26,7 +26,7 @@ it and write workouts to your watch.
 | 🤖  | **An MCP for Claude.** 41 tools: list and compare runs, a morning readiness check, sleep advice, training load, the planned workouts, your notes, the pains pinned on the body map, your races and their plans, the nutrition plan, the weight trend and the peak weight, your supplements, the strength programme and its sessions, your caffeine, your meals, and read-only SQL on everything. |
 | 🏃  | **Workouts on the watch.** Claude creates, schedules, moves and deletes structured workouts: paces like `"6'05/km"`, HR in bpm, repeat groups, strength circuits from Garmin's catalog. Every write has a dry run.                                                                                                                                                                               |
 | 🧩  | **One API, two faces.** One list of tools serves the MCP (`/mcp`) and REST with its OpenAPI document (`/api`).                                                                                                                                                                                                                                                                                   |
-| 🫀  | **A 3D body map.** Click a 3D anatomical model (lower body and trunk) exactly where it hurts: the pain goes to your journal with its structure, and Claude reads it back (`body_history`) to triage it.                                                                                                                                                                                          |
+| 🫀  | **A 3D body map.** Click a 3D anatomical model (the whole body, head to toes) exactly where it hurts: the pain goes to your journal with its structure, and Claude reads it back (`body_history`) to triage it.                                                                                                                                                                                  |
 | 🎛️  | **Only what you use.** The core is the dashboard, the runs, the activities, sleep and the watch. Everything else (the morning verdict, the journal, the body map, the sleep analysis, caffeine, races, nutrition, strength) is an optional part, off until you turn it on in `/settings`: its pages, its links and its MCP tools come and go with it.                                            |
 | 🔐  | **Private by design.** One password, or OAuth 2.1 for MCP clients. Raw files and SQLite on your disk, never in git; every secret in its own 0600 file.                                                                                                                                                                                                                                           |
 
@@ -567,7 +567,8 @@ src/
     shows the download's progress (or offers it again).
   - Its profile, one cursor with the map.
   - The plan per segment, the passing times, the cutoffs' margins and the gels.
-- `/body`: the body map, a 3D anatomical model (three.js) to click where it hurts.
+- `/body`: the body map, a 3D anatomical model of the whole body (three.js) to click where it
+  hurts.
   - Hover names a structure in French, a click pins a pain at that point: intensity, kind, when,
     since when, a note. It goes to the journal.
   - Layers peel off (fascias, muscles, tendons, ligaments, bones) and a side can be hidden, to
@@ -575,7 +576,7 @@ src/
   - The pains of the last 7, 30 or 90 days glow on their structures, by intensity.
   - The model (`data/anatomy/`, outside git) is served by `/anatomy/runner.glb` and
     `/anatomy/structures.json`; without it the page says so. Its credits (CC BY-SA) are on the
-    page.
+    page. `scripts/anatomy/` builds it from Z-Anatomy (Blender, glTF Transform; see its README).
 - `/renfo`: strength training, at the gym or at home.
   - The next session, to follow here or on the watch; this week's and next week's sessions placed
     around the runs, the days set aside and why.

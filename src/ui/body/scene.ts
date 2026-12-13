@@ -146,7 +146,8 @@ export const createScene = (
   const stage = new Stage()
   stage.background = new Color(palette.stage)
   const camera = new PerspectiveCamera(32, 1, 0.01, 20)
-  camera.position.set(0, 0.68, 2.6)
+  // The whole body in view, head to toes (1.71 m), with a margin
+  camera.position.set(0, 0.92, 3.5)
 
   // The canvas in a box of its own, the label after it: the sheet finds the element the controls
   // listen on by this shape (div > div > canvas)
@@ -157,9 +158,9 @@ export const createScene = (
   host.append(box, tip.anchor)
 
   const controls = new OrbitControls(camera, host)
-  controls.target.set(0, 0.62, 0)
+  controls.target.set(0, 0.86, 0)
   controls.minDistance = 0.25
-  controls.maxDistance = 4
+  controls.maxDistance = 6
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const followMotion = () => {
     controls.enableDamping = !reducedMotion.matches

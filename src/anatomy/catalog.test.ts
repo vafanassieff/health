@@ -99,6 +99,24 @@ describe('a pinned pain', () => {
     )
   })
 
+  test('takes a point anywhere on the whole body, head to toes and out to the hands', () => {
+    // The top of the head, the upper back, a hand
+    for (const point of [
+      [0, 1.7, 0.02],
+      [0.05, 1.4, -0.12],
+      [-0.33, 0.85, 0.02],
+    ] as const) {
+      expect(bodyMismatch({ structure: 'x', side: 'right', point }, null)).toBeNull()
+    }
+    // Above the head, past the hands
+    for (const point of [
+      [0, 1.8, 0],
+      [0.45, 0.85, 0],
+    ] as const) {
+      expect(bodyMismatch({ structure: 'x', side: 'right', point }, null)).toMatch(/outside/u)
+    }
+  })
+
   test('takes its colour and size from its intensity', () => {
     expect(Arr.map([0, 3, 4, 6, 7, 10], (pain) => painLevel(pain))).toStrictEqual([
       'low',
