@@ -1,7 +1,8 @@
 /* The paper theme: ink on paper (after an editorial, Swiss-style page: a warm off-white,
-   near-black type, hairlines, square corners, a serif for headings and a grotesque for the rest).
-   Complete on its own, as classic.css is. Every color is an opaque token, so
-   src/ui/themes.test.ts can hold text at 4.5:1 and marks at 3:1 on every surface. */
+   near-black type, hairlines, square corners, a serif for headings and a grotesque for the rest),
+   and at night, as the system asks, the same page reversed: warm off-white ink on a warm
+   near-black. Complete on its own, as classic.css is. Every color is an opaque token, so
+   src/ui/themes.test.ts can hold text at 4.5:1 and marks at 3:1 on every surface, in both. */
 /* The two typefaces, served by the app itself (public/fonts, SIL OFL): nothing leaves for a font
    service */
 @font-face {
@@ -72,6 +73,55 @@
   --sans: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   font-family: var(--sans);
+}
+/* At night: the page reversed, its hairlines a step lighter than it. Each hue the day's, lightened
+   only to sit at the day's contrast on the dark (a series or a status near 6:1, a zone ramp that
+   grows lighter with the effort); every ink on a fill is the page */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #141311;
+    --surface: #1c1b18;
+    --wash: #272521;
+    --ink: #ece8df;
+    --ink-2: #c4bfb4;
+    --muted: #97928a;
+    --grid: #2b2925;
+    --line: #403d37;
+    --axis: #6f6b63;
+    --ring: #ece8df;
+    --series-1: #45a69f;
+    --series-1-ink: #141311;
+    --series-2: #7894ec;
+    --series-2-ink: #141311;
+    --series-3: #cf73b6;
+    --series-3-ink: #141311;
+    --series-4: #8a867d;
+    --series-4-ink: #141311;
+    --zone-1: #318d87;
+    --zone-2: #46a39c;
+    --zone-3: #6dbcb5;
+    --zone-4: #9ad3cd;
+    --zone-5: #c9e9e5;
+    --zone-1-ink: #141311;
+    --zone-2-ink: #141311;
+    --zone-3-ink: #141311;
+    --zone-4-ink: #141311;
+    --zone-5-ink: #141311;
+    --good: #7fb24c;
+    --critical: #e8754b;
+    --warning-ink: #cf9a38;
+    --accent: #ece8df;
+    --accent-ink: #141311;
+    /* The ground at night: higher is lighter, every step dark enough for the course's marks */
+    --relief-1: #171613;
+    --relief-2: #1d1b18;
+    --relief-3: #23211d;
+    --relief-4: #2a2722;
+    --relief-5: #312e28;
+    --relief-shade: #0b0a09;
+    --relief-light: #3a3731;
+  }
 }
 
 * {
@@ -1392,7 +1442,8 @@ textarea:focus {
 .machine label {
   margin-top: 10px;
 }
-/* An exercise's animation: Garmin's white stage framed by a hairline, its angles as stills */
+/* An exercise's animation: Garmin's white stage (white at night too: the film is), framed by a
+   hairline, its angles as stills */
 .demo {
   margin: 16px 0 0;
 }
@@ -1401,7 +1452,7 @@ textarea:focus {
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: var(--surface);
+  background: #fff;
   border: 1px solid var(--grid);
 }
 .demo.compact video {
@@ -1417,7 +1468,7 @@ textarea:focus {
   flex: 0 1 72px;
   padding: 0;
   border: 1px solid var(--grid);
-  background: var(--surface);
+  background: #fff;
   cursor: pointer;
   line-height: 0;
 }
@@ -1446,7 +1497,7 @@ textarea:focus {
   width: 96px;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: var(--surface);
+  background: #fff;
   border: 1px solid var(--grid);
 }
 .place strong {
@@ -1467,7 +1518,7 @@ textarea:focus {
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: var(--surface);
+  background: #fff;
   border: 1px solid var(--grid);
 }
 .demo-play {
@@ -2188,5 +2239,26 @@ textarea:focus {
   .recent-facts {
     flex-wrap: wrap;
     gap: 4px 14px;
+  }
+}
+/* At night, beyond the tokens */
+@media (prefers-color-scheme: dark) {
+  /* A mark pointed at lightens rather than darkens: further from the page, its ink still on it */
+  .chart .mark:hover,
+  .chart .mark.on,
+  .segmented .part.on {
+    filter: brightness(1.15);
+  }
+  /* The Plus sheet's veil dims the page under it */
+  .sheet::backdrop {
+    background: color-mix(in srgb, #000 45%, transparent);
+  }
+  /* On the films' stage, white at night too, the marks keep the day's dark ink */
+  .demo-play {
+    background: var(--accent-ink);
+    color: var(--accent);
+  }
+  .demo-angles button[aria-pressed='true'] {
+    outline-color: var(--accent-ink);
   }
 }

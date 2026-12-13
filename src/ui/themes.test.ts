@@ -21,9 +21,9 @@ import { THEMES } from '../features.ts'
 import { RELIEF, SHADING } from './map/race-scene.ts'
 
 // The two themes (public/themes): each sheet complete on its own, so a page cannot be styled in
-// one and bare in the other. Both stay readable: text 4.5:1 on what it sits on (WCAG 2), classic
-// in light and in dark; marks, the palette's own bar; the phone's tab bar clear of the screen's
-// edges; motion only for whoever has not asked to reduce it.
+// one and bare in the other. Both stay readable: text 4.5:1 on what it sits on (WCAG 2), each
+// theme in light and in dark; marks, the palette's own bar; the phone's tab bar clear of the
+// screen's edges; motion only for whoever has not asked to reduce it.
 
 // Every declaration of a sheet with the preludes around it, the rule's selector last
 const declarations = (text: string) => {
@@ -179,7 +179,7 @@ interface Bar {
   readonly statusApart: boolean
 }
 
-// Paper: every color an opaque token, every mark at 3:1 on its own
+// Paper, light and dark: every color an opaque token, every mark at 3:1 on its own
 const PAPER: Bar = {
   onWash: TEXTS,
   chartGrounds: ['surface', 'page'],
@@ -348,6 +348,7 @@ const project = Effect.gen(function* () {
   const classic = yield* sheet('classic')
   const paper = yield* sheet('paper')
   const classicLight = rootTokens(classic)
+  const paperLight = rootTokens(paper)
   // The pages
   const ui = yield* sources('src/ui', '.ts', true)
   const anatomy = yield* sources('src/anatomy', '.ts', false)
@@ -357,7 +358,8 @@ const project = Effect.gen(function* () {
     readIfThere,
     css: { classic, paper },
     tokens: {
-      paper: rootTokens(paper),
+      paperLight,
+      paperDark: { ...paperLight, ...rootTokens(paper, DARK) },
       classicLight,
       classicDark: { ...classicLight, ...rootTokens(classic, DARK) },
     },
@@ -379,7 +381,8 @@ class Project extends Context.Service<Project, Effect.Success<typeof project>>()
 
 layer(Project.layer)((test) => {
   describe.for([
-    { name: 'paper', palette: 'paper', bar: PAPER },
+    { name: 'paper, light', palette: 'paperLight', bar: PAPER },
+    { name: 'paper, dark', palette: 'paperDark', bar: PAPER },
     { name: 'classic, light', palette: 'classicLight', bar: CLASSIC },
     { name: 'classic, dark', palette: 'classicDark', bar: CLASSIC },
   ] as const)('the palette of $name', ({ palette, bar }) => {
@@ -473,70 +476,87 @@ layer(Project.layer)((test) => {
   })
 
   describe('the tokens', () => {
-    test.effect('gives classic a dark value for every color, and nothing the light lacks', () =>
-      Effect.gen(function* () {
-        const { css, tokens } = yield* Project
-        const dark = rootTokens(css.classic, DARK)
-        const colors = pipe(
-          Rec.toEntries(tokens.classicLight),
-          Arr.filter(([, value]) => /^(?:#|rgba?\()/u.test(value)),
-          Arr.map(([name]) => name)
-        )
-        expect(colors.length).toBeGreaterThan(30)
-        expect(Arr.filter(colors, (name) => dark[name] === undefined)).toStrictEqual([])
-        expect(
-          Arr.filter(Rec.keys(dark), (name) => tokens.classicLight[name] === undefined)
-        ).toStrictEqual([])
-      })
+    test.effect.each(SHEETS)(
+      'gives $theme a dark value for every color, and nothing the light lacks',
+      ({ theme }) =>
+        Effect.gen(function* () {
+          const { css } = yield* Project
+          const [light, dark] = [rootTokens(css[theme]), rootTokens(css[theme], DARK)]
+          const colors = pipe(
+            Rec.toEntries(light),
+            Arr.filter(([, value]) => /^(?:#|rgba?\()/u.test(value)),
+            Arr.map(([name]) => name)
+          )
+          expect(colors.length).toBeGreaterThan(30)
+          expect(Arr.filter(colors, (name) => dark[name] === undefined)).toStrictEqual([])
+          expect(Arr.filter(Rec.keys(dark), (name) => light[name] === undefined)).toStrictEqual([])
+          // The browser's own parts (fields, scrollbars) follow
+          const scheme = (...within: ReadonlyArray<string>) =>
+            pipe(
+              declarations(css[theme]),
+              Arr.findFirst(
+                (d) =>
+                  d.property === 'color-scheme' &&
+                  Arr.join(d.within, ' › ') === Arr.join([...within, ':root'], ' › ')
+              ),
+              Option.map((d) => d.value),
+              Option.getOrUndefined
+            )
+          expect([scheme(), scheme(DARK)]).toStrictEqual(['light', 'dark'])
+        })
     )
 
     test.effect('gives the race map paper’s ground colors as fallbacks', () =>
       Effect.gen(function* () {
         const { tokens } = yield* Project
         for (const [name, hex] of [...RELIEF, ...Rec.values(SHADING)]) {
-          expect(hex, name).toBe(tokens.paper[Str.slice(name, 2)])
+          expect(hex, name).toBe(tokens.paperLight[Str.slice(name, 2)])
         }
       })
     )
 
-    test.effect('styles the OAuth pages with paper’s values', () =>
+    test.effect('styles the OAuth pages with paper’s values, light and dark', () =>
       Effect.gen(function* () {
         const { readIfThere, tokens } = yield* Project
-        // Plain HTML from the server, with a copy of the tokens they use
-        const copies = pipe(
-          yield* Effect.forEach(['src/server/oauth.ts'], readIfThere),
-          Arr.filter((source) => source !== ''),
-          Arr.map((source) =>
-            Rec.fromEntries(
-              Arr.map([...Str.matchAll(source, /--([a-z0-9-]+):\s*(#[0-9a-f]{6})\b/giu)], (m) => [
-                m[1] ?? '',
-                m[2] ?? '',
-              ])
-            )
+        // Plain HTML from the server, with a copy of the tokens they use: the light ones, then
+        // the dark ones in their media query
+        const copyOf = (text: string) =>
+          Rec.fromEntries(
+            Arr.map([...Str.matchAll(text, /--([a-z0-9-]+):\s*(#[0-9a-f]{6})\b/giu)], (m) => [
+              m[1] ?? '',
+              m[2] ?? '',
+            ])
           )
+        const sources = Arr.filter(
+          yield* Effect.forEach(['src/server/oauth.ts'], readIfThere),
+          (source) => source !== ''
         )
-        expect(copies.length).toBeGreaterThan(0)
-        for (const copy of copies) {
+        expect(sources.length).toBeGreaterThan(0)
+        for (const source of sources) {
+          const [light, night = ''] = Str.split(source, '@media(prefers-color-scheme:dark)')
+          const [copy, dark] = [copyOf(light), copyOf(/^\{:root\{[^}]*\}/u.exec(night)?.[0] ?? '')]
           expect(Rec.keys(copy).length).toBeGreaterThan(5)
+          expect(Rec.keys(dark)).toStrictEqual(Rec.keys(copy))
           for (const [name, hex] of Rec.toEntries(copy)) {
-            expect(hex, `--${name}`).toBe(tokens.paper[name])
+            expect(hex, `--${name}`).toBe(tokens.paperLight[name])
+          }
+          for (const [name, hex] of Rec.toEntries(dark)) {
+            expect(hex, `--${name} at night`).toBe(tokens.paperDark[name])
           }
         }
       })
     )
 
-    test.effect('gives the browser and the home screen a page’s colour', () =>
+    test.effect('leaves the browser the page’s colour, and gives the home screen a page’s', () =>
       Effect.gen(function* () {
         const { read, tokens } = yield* Project
-        // Paper names its --page in the head (ui/app.ts); classic has two and names none
-        const named = /name: 'theme-color', content: '(#[0-9a-f]{6})'/u.exec(
-          yield* read('src/ui/app.ts')
-        )
-        expect(named?.[1]).toBe(tokens.paper['page'])
+        // Each theme has two --page, and a head's meta carries no media: the head (ui/app.ts)
+        // names no theme-color, and the browser takes the page's background
+        expect(yield* read('src/ui/app.ts')).not.toMatch(/name: 'theme-color'/u)
         const manifest = yield* Schema.decodeEffect(Manifest)(
           yield* read('public/manifest.webmanifest')
         )
-        expect([tokens.paper['page'], tokens.classicLight['page']]).toContain(
+        expect([tokens.paperLight['page'], tokens.classicLight['page']]).toContain(
           manifest['theme_color']
         )
         expect(manifest['background_color']).toBe(manifest['theme_color'])

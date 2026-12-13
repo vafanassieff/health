@@ -12,7 +12,11 @@ import { Api } from '../rpc.ts'
 
 const THEME_LABELS: Record<Theme, { readonly name: string; readonly about: string }> = {
   classic: { name: 'Classique', about: 'Clair ou sombre selon le système, coins arrondis.' },
-  paper: { name: 'Papier', about: 'Encre sur papier : titres en serif, filets, angles droits.' },
+  paper: {
+    name: 'Papier',
+    about:
+      'Encre sur papier, clair ou sombre selon le système : titres en serif, filets, angles droits.',
+  },
 }
 
 const FEATURE_LABELS: Record<Feature, { readonly name: string; readonly about: string }> = {

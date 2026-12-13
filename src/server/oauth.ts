@@ -66,12 +66,13 @@ const escapeHtml = (value: string) =>
   )
 
 // The OAuth pages: plain HTML from the server, styled like the app's paper theme (ink on paper,
-// its token values and its two typefaces from /fonts). Every value in them goes through
-// escapeHtml.
+// at night as the system asks the page reversed: its token values, light and dark, and its two
+// typefaces from /fonts). Every value in them goes through escapeHtml.
 const STYLE = `
 @font-face{font-family:'Newsreader';font-weight:200 800;font-display:swap;src:url('/fonts/newsreader.woff2') format('woff2')}
 @font-face{font-family:'Archivo';font-weight:100 900;font-display:swap;src:url('/fonts/archivo.woff2') format('woff2')}
 :root{color-scheme:light;--page:#f5f5f3;--surface:#ffffff;--ink:#0a0a0a;--ink-2:#3a3a3a;--line:#c9c9c5;--axis:#8a8a86;--ring:#0a0a0a;--accent:#0a0a0a;--accent-ink:#f5f5f3;--critical:#b5370b;--serif:'Newsreader',Georgia,serif;font-family:'Archivo',system-ui,-apple-system,'Segoe UI',sans-serif}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#141311;--surface:#1c1b18;--ink:#ece8df;--ink-2:#c4bfb4;--line:#403d37;--axis:#6f6b63;--ring:#ece8df;--accent:#ece8df;--accent-ink:#141311;--critical:#e8754b}}
 body{margin:0;background:var(--page);color:var(--ink);-webkit-font-smoothing:antialiased}
 .shell{max-width:460px;margin:0 auto;padding:14vh 20px 32px}
 .card{border-top:1px solid var(--ink);padding:18px 0 0}
