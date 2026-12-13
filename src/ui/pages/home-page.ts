@@ -1,4 +1,4 @@
-import { DateTime, Layer, Schema, Array as Arr, Option, String as Str } from 'effect'
+import { DateTime, Layer, Schema, Array as Arr, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html'
 import type { DashboardView, RacesView } from '../../api/views.ts'
 import { addDays } from '../../days.ts'
 import type { Feature } from '../../features.ts'
-import { dayLabel, fmt, hours, longDay, numericDay, pace, sport } from '../../format.ts'
+import { dayLabel, fmt, hours, hrvStatus, longDay, numericDay, pace, sport } from '../../format.ts'
 import type { Dashboard, Morning, Night } from '../../stats.ts'
 import { CafeCard } from '../caffeine/cafe-card.ts'
 import { LineChart } from '../charts/line-chart.ts'
@@ -54,24 +54,18 @@ const daysBetween = (from: string, to: string) =>
 const SleepLink = <M>(h: Html.H<M>) =>
   h.a.attr('href', AppRoute.Sleep.href()).children('tout le sommeil →')
 
-// Garmin's word on the night's HRV, in lower case
-const hrvStatus = (night: Night | null) => {
-  const status = night?.hrv_status ?? null
-  return status === null ? '–' : Str.toLowerCase(status)
-}
-
 // The night's four figures, as the day's lead labels them
 const NightFigures = <M>(h: Html.H<M>, night: Night | null) => [
   Tile(h, { label: 'Sommeil', value: hours(night?.sleep_s) }).children(
     h.div.class('delta').children(`score ${fmt(night?.sleep_score)}`)
   ),
   Tile(h, { label: 'HRV', value: fmt(night?.hrv), unit: 'ms' }).children(
-    h.div.class('delta').children(hrvStatus(night))
+    h.div.class('delta').children(hrvStatus(night?.hrv_status))
   ),
   Tile(h, { label: 'FC au repos', value: fmt(night?.resting_hr), unit: 'bpm' }).children(
-    h.div.class('delta').children(`body battery ${fmt(night?.body_battery_wake)}`)
+    h.div.class('delta').children(`Body Battery ${fmt(night?.body_battery_wake)}`)
   ),
-  Tile(h, { label: 'Readiness', value: fmt(night?.readiness), unit: '/ 100' }).children(
+  Tile(h, { label: 'Disponibilité', value: fmt(night?.readiness), unit: '/ 100' }).children(
     h.div.class('delta').children(`VO2max ${fmt(night?.vo2max)}`)
   ),
 ]
@@ -124,13 +118,13 @@ const LastNight = <M>(h: Html.H<M>, night: Night | null) =>
         h.div.class('delta').children(`score ${fmt(night?.sleep_score)}`)
       ),
       Tile(h, { label: 'HRV de la nuit', value: fmt(night?.hrv), unit: 'ms' }).children(
-        h.div.class('delta').children(hrvStatus(night))
+        h.div.class('delta').children(hrvStatus(night?.hrv_status))
       ),
       Tile(h, { label: 'FC au repos', value: fmt(night?.resting_hr), unit: 'bpm' }).children(
-        h.div.class('delta').children(`body battery au réveil ${fmt(night?.body_battery_wake)}`)
+        h.div.class('delta').children(`Body Battery au réveil ${fmt(night?.body_battery_wake)}`)
       ),
       Tile(h, {
-        label: 'Training readiness',
+        label: 'Disponibilité',
         value: fmt(night?.readiness),
         unit: '/ 100',
       }).children(h.div.class('delta').children(`VO2max ${fmt(night?.vo2max)}`))
@@ -152,7 +146,7 @@ const RacesAhead = <M>(h: Html.H<M>, races: RacesView, today: string) => {
     h.h2('Objectifs'),
     h.p
       .class('sub')
-      .children(h.a.attr('href', AppRoute.Races.href()).children('toutes les courses →')),
+      .children(h.a.attr('href', AppRoute.Races.href()).children('tous les objectifs →')),
     h.ol.class('races-ahead').children(
       Arr.map(ahead, (race) => {
         const days = daysBetween(today, race.date)
@@ -410,7 +404,7 @@ const RecentTable = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
       h.h2('Dernières activités'),
       h.p
         .class('sub')
-        .children(h.a.attr('href', AppRoute.Runs.href()).children('toutes les courses →')),
+        .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les séances →')),
       h.div
         .class('table-wrap')
         .children(
@@ -459,7 +453,7 @@ const Recent = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
     h.h2('Dernières activités'),
     h.p
       .class('sub')
-      .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les activités →')),
+      .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les séances →')),
     h.ol.class('recent').children(
       Arr.map(recent, (a) =>
         h.li.key(String(a.id)).children(
@@ -502,9 +496,7 @@ const Empty = <M>(h: Html.H<M>, totals: Dashboard['totals']) =>
         .children(
           'Connecte ton compte Garmin sur la page ',
           h.a.attr('href', AppRoute.Garmin.href()).children('Connexion Garmin'),
-          " : la première synchro récupère les 14 derniers jours. Pour tout l'historique, importe l'export Garmin (« Exporter vos données ») avec ",
-          h.code('pnpm backfill export.zip'),
-          '.'
+          " : la première synchro récupère les 14 derniers jours, et « Récupérer tout l'historique » le reste."
         )
     )
 

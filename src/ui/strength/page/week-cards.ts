@@ -36,7 +36,7 @@ export const NextCard = <M>(
               .children(
                 next.from === 'calendar'
                   ? 'Au calendrier Garmin : la montre l’a à sa prochaine synchronisation.'
-                  : 'Proposée, pas encore sur la montre : demande à Claude de pousser la semaine (schedule_strength).'
+                  : 'Proposée, pas encore sur la montre : demande à Claude d’envoyer la semaine à la montre.'
               ),
           ],
       options.empty && h.p.class('note').children(WATCH_HOW)

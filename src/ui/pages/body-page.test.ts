@@ -200,15 +200,19 @@ describe('BodyPage', () => {
     )
   )
 
-  test.effect('says so when the server has no model', () =>
+  test.effect('says so when the server has no model, how to install it folded', () =>
     withPage({ catalog: Effect.succeed(null) }, (play) =>
-      play
-        .expect(
-          Locator.text(
-            'Modèle absent : copie le dossier anatomy/ (runner.glb, structures.json) dans le DATA_DIR du serveur.'
-          )
-        )
-        .toExist()
+      Effect.gen(function* () {
+        yield* play
+          .expect(Locator.text('Le modèle 3D du corps n’est pas installé sur le serveur.'))
+          .toExist()
+        yield* play
+          .expect(Locator.inside(Locator.className('install'), Locator.tag('summary')))
+          .toHaveText('Installation')
+        yield* play
+          .expect(Locator.className('install'))
+          .toHaveText(/dans le dossier de données du serveur, puis recharge la page\.$/u)
+      })
     )
   )
 

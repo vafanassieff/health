@@ -43,8 +43,8 @@ export const ProgramSection = <M>(h: Html.H<M>, view: StrengthView) => {
       .children(
         `${
           view.saved
-            ? 'Celui convenu avec le coach (data/strength/program.json).'
-            : 'Le programme par défaut du 24/11/2026 : Claude le change avec set_strength_program.'
+            ? 'Celui convenu avec Claude.'
+            : 'Le programme par défaut du 24/11/2026 : demande à Claude de l’adapter.'
         } ${plans[0] === undefined ? '' : `Doses de la phase « ${plans[0].phase.label} ».`}`
       ),
     Arr.map(plans, (plan) =>
@@ -60,53 +60,48 @@ export const ProgramSection = <M>(h: Html.H<M>, view: StrengthView) => {
             .children(
               `Le tableau montre la version ${variant === 'gym' ? 'salle' : 'maison'} (bascule en haut de la page).`
             ),
-          h.div
-            .class('table-wrap')
-            .children(
-              h.table(
-                h.thead(
-                  h.tr(
-                    Arr.map(
-                      [
-                        'Exercice',
-                        'Dose',
-                        'Charge',
-                        'Charge conseillée',
-                        'Muscles',
-                        'Sur la montre',
-                      ],
-                      (column) => h.th.key(column).attr('scope', 'col').children(column)
-                    )
+          h.div.class('table-wrap').children(
+            h.table(
+              h.thead(
+                h.tr(
+                  Arr.map(
+                    ['Exercice', 'Dose', 'Charge', 'Charge conseillée', 'Muscles', 'Sur la montre'],
+                    (column) => h.th.key(column).attr('scope', 'col').children(column)
                   )
-                ),
-                h.tbody(
-                  Arr.map(plan.exercises, (exercise) =>
-                    h.tr
-                      .key(exercise.id)
-                      .children(
-                        h.td(
-                          h.strong(exercise.name),
-                          h.br,
-                          h.span.class('note').children(exercise.cue)
-                        ),
-                        h.td(doseLabel(exercise)),
-                        h.td(exercise.load),
-                        h.td(AdviceCell(h, view.loads[runId(exercise)])),
-                        h.td(
-                          muscles(exercise.primary, labels),
-                          h.br,
-                          h.span.class('muted').children(muscles(exercise.secondary, labels))
-                        ),
-                        h.td(
-                          h.code(exercise.garmin.exercise_name),
-                          exercise.garmin.match === 'closest' &&
-                            h.span.class('muted').children(' (le plus proche du catalogue)')
+                )
+              ),
+              h.tbody(
+                Arr.map(plan.exercises, (exercise) =>
+                  h.tr.key(exercise.id).children(
+                    h.td(
+                      h.strong(exercise.name),
+                      h.br,
+                      h.span.class('note').children(exercise.cue)
+                    ),
+                    h.td(doseLabel(exercise)),
+                    h.td(exercise.load),
+                    h.td(AdviceCell(h, view.loads[runId(exercise)])),
+                    h.td(
+                      muscles(exercise.primary, labels),
+                      h.br,
+                      h.span.class('muted').children(muscles(exercise.secondary, labels))
+                    ),
+                    // Garmin's key only the watch needs, behind a "?"
+                    h.td(
+                      exercise.garmin.match === 'closest' ? 'le plus proche ' : 'reconnu ',
+                      h.abbr
+                        .class('code-hint')
+                        .attr(
+                          'title',
+                          `Garmin : ${exercise.garmin.category} / ${exercise.garmin.exercise_name}`
                         )
-                      )
+                        .children('?')
+                    )
                   )
                 )
               )
             )
+          )
         )
     )
   )

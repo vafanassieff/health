@@ -23,8 +23,8 @@ import { GarminTag } from '../queries/tags.ts'
 import { AppRoute } from '../routes.ts'
 import { Api } from '../rpc.ts'
 
-// The Garmin account: is it connected, log it in (email, password, then the MFA code), sync now,
-// the last syncs, and how it works; and the Withings account beside it
+// The Garmin account: is it connected, log it in (email, password, then the MFA code), sync now;
+// the last syncs, the Withings account, then how it works, folded
 
 // What the Withings callback came to: a fixed word, never Withings' text
 const CONNECTED: Record<ConnectResult, { readonly good: boolean; readonly text: string }> = {
@@ -165,7 +165,7 @@ const GarminLoginFormNoDeps = Html.component({
                 }. Il reste valable quelques minutes.`
               ),
             h.label(
-              'Code MFA',
+              'Code reçu',
               h.input.ref(CodeInput).attrs({
                 name: 'code',
                 inputmode: 'numeric',
@@ -290,7 +290,7 @@ class WithingsLogout extends UiRpc.CommandService<WithingsLogout>()('connections
 const Account = Schema.Literals(['garmin', 'withings'])
 
 const QUESTIONS: Record<typeof Account.Type, string> = {
-  garmin: 'Oublier la session Garmin ? Il faudra se reconnecter (avec le code MFA).',
+  garmin: 'Oublier la session Garmin ? Il faudra se reconnecter (avec le code reçu).',
   withings: 'Oublier la session Withings ?',
 }
 
@@ -338,7 +338,7 @@ const RunStatus = <M>(h: Html.H<M>, run: SyncRunView) => {
     return h.span.class('status', 'wait').children('en cours')
   }
   if (run.ok) {
-    return h.span.class('status', 'good').children('ok')
+    return h.span.class('status', 'good').children('réussie')
   }
   return h.span.class('status', 'bad').children(run.logged_out ? 'session refusée' : 'échec')
 }
@@ -361,36 +361,29 @@ const RunRow = <M>(h: Html.H<M>, run: SyncRunView) =>
         )
     )
 
+// How the connection works, folded at the bottom of the page: the steps, in plain words
 const HowItWorks = <M>(h: Html.H<M>) =>
-  h.div
-    .class('card')
+  h.details
+    .class('card', 'install')
     .children(
-      h.h2('Comment ça marche'),
+      h.summary('Installation : comment la connexion marche'),
       h.ol
         .class('steps')
         .children(
           h.li(
-            "Tu entres ton email et ton mot de passe Garmin. L'app les envoie au SSO de Garmin (",
-            h.code('sso.garmin.com'),
-            "), comme le fait l'app mobile Garmin Connect."
+            "Tu entres ton email et ton mot de passe Garmin. L'app les envoie à la page de connexion de Garmin, comme le fait l'app mobile Garmin Connect."
           ),
           h.li(
             "Si ton compte a la double authentification, Garmin t'envoie un code (email ou app) : tu le saisis ici. L'étape attend 10 minutes au plus."
           ),
           h.li(
-            "Garmin renvoie un ticket, échangé contre un jeton d'accès (valable environ un jour) et un jeton de renouvellement. Seuls ces jetons sont gardés, dans un fichier à part (",
-            h.code('GARMIN_SESSION_PATH'),
-            ", permissions 0600), jamais dans la base ni dans les logs. Le mot de passe n'est jamais stocké."
+            "Garmin renvoie un jeton d'accès (valable environ un jour) et un jeton de renouvellement. Seuls ces jetons sont gardés, dans un fichier à part que seul le serveur lit, jamais dans la base ni dans les journaux. Le mot de passe n'est jamais stocké."
           ),
           h.li(
-            "Toutes les heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles activités (fichiers FIT), le sommeil, la HRV, la readiness, les pesées et le calendrier, puis les range en base. Le MCP lit cette base."
+            "Toutes les heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles activités, le sommeil, la HRV, la disponibilité, les pesées et le calendrier, puis les range en base, où Claude les lit. Pour ne pas attendre : « Synchroniser maintenant »."
           ),
           h.li(
-            "Si Garmin coupe la session, cette page et l'outil MCP ",
-            h.code('sync_status'),
-            " l'indiquent : il suffit de se reconnecter ici. En terminal : ",
-            h.code('pnpm garmin login'),
-            '.'
+            'Si Garmin coupe la session, cette page le dit (et Claude aussi) : il suffit de se reconnecter ici.'
           )
         )
     )
@@ -465,23 +458,27 @@ const WithingsCard = (
                   .children('Déconnecter')
             ),
         ]
-      : h.p.class('note').children(
-          'Pour récupérer les pesées de ta balance Withings, crée une application sur ',
-          h.a
-            .attrs({
-              href: 'https://developer.withings.com/dashboard/',
-              target: '_blank',
-              rel: 'noreferrer',
-            })
-            .children('developer.withings.com'),
-          " avec l'URL de callback ",
-          h.code(view.redirect_uri),
-          ', puis donne au serveur ',
-          h.code('WITHINGS_CLIENT_ID'),
-          ' et ',
-          h.code('WITHINGS_CLIENT_SECRET'),
-          '.'
-        )
+      : [
+          h.p
+            .class('note')
+            .children('Pas encore branché : les pesées de la balance Withings n’arrivent pas.'),
+          h.details.class('install').children(
+            h.summary('Installation'),
+            h.p.class('note').children(
+              'Crée une application sur ',
+              h.a
+                .attrs({
+                  href: 'https://developer.withings.com/dashboard/',
+                  target: '_blank',
+                  rel: 'noreferrer',
+                })
+                .children('developer.withings.com'),
+              " avec l'URL de callback ",
+              h.code(view.redirect_uri),
+              ', puis donne son identifiant et son secret à la configuration du serveur.'
+            )
+          ),
+        ]
   )
 }
 
@@ -610,80 +607,78 @@ const GarminPageNoDeps = Html.component({
       AsyncResult.isFailure(result) &&
         h.p.attr('role', 'alert').children('La connexion n’a pas pu être relue.'),
       model.failure !== null && h.p.attr('role', 'alert').children(model.failure),
-      h.div.class('grid', 'cols-2').children(
-        h.div.class('card').children(
-          h.h2('État'),
-          SessionStatus(h, session, refused),
-          session.logged_in && [
-            h.div
-              .class('table-wrap')
-              .children(
-                h.table(
-                  h.tbody(
-                    h.tr(
-                      h.td.class('muted').children('Session enregistrée'),
-                      h.td(when(session.saved_at))
-                    ),
-                    h.tr(
-                      h.td.class('muted').children("Jeton d'accès valable jusqu'au"),
-                      h.td(
-                        when(session.expires_at),
-                        h.span
-                          .class('muted')
-                          .children(
-                            session.refreshable
-                              ? ' (renouvelé automatiquement)'
-                              : ' (non renouvelable)'
-                          )
-                      )
-                    ),
-                    h.tr(
-                      h.td.class('muted').children('Synchro'),
-                      h.td(syncing ? 'en cours…' : `dernière le ${when(last?.finished_at ?? null)}`)
-                    ),
-                    backfilling &&
-                      h.tr(
-                        h.td.class('muted').children('Historique complet'),
-                        h.td(
-                          'en cours, depuis la plus ancienne activité, une requête par seconde ; si Garmin limite, il reprend tout seul une demi-heure plus tard'
+      h.div.class('card').children(
+        h.h2('État'),
+        SessionStatus(h, session, refused),
+        session.logged_in && [
+          h.div
+            .class('table-wrap')
+            .children(
+              h.table(
+                h.tbody(
+                  h.tr(
+                    h.td.class('muted').children('Session enregistrée'),
+                    h.td(when(session.saved_at))
+                  ),
+                  h.tr(
+                    h.td.class('muted').children("Jeton d'accès valable jusqu'au"),
+                    h.td(
+                      when(session.expires_at),
+                      h.span
+                        .class('muted')
+                        .children(
+                          session.refreshable
+                            ? ' (renouvelé automatiquement)'
+                            : ' (non renouvelable)'
                         )
+                    )
+                  ),
+                  h.tr(
+                    h.td.class('muted').children('Synchro'),
+                    h.td(syncing ? 'en cours…' : `dernière le ${when(last?.finished_at ?? null)}`)
+                  ),
+                  backfilling &&
+                    h.tr(
+                      h.td.class('muted').children('Historique complet'),
+                      h.td(
+                        'en cours, depuis la plus ancienne activité, une requête par seconde ; si Garmin limite, il reprend tout seul une demi-heure plus tard'
                       )
-                  )
+                    )
                 )
-              ),
-            h.div
-              .class('row')
-              .style({ marginTop: '12px' })
-              .children(
-                h.button
-                  .class('primary')
-                  .disabled(busy || syncing)
-                  .on('click', GarminPageMessage.ClickedSyncNow())
-                  .children(syncing ? 'Synchro en cours…' : 'Synchroniser maintenant'),
-                h.button
-                  .class('secondary')
-                  .disabled(busy || backfilling)
-                  .on('click', GarminPageMessage.ClickedBackfill())
-                  .children(backfilling ? 'Historique en cours…' : "Récupérer tout l'historique"),
-                h.button
-                  .class('secondary')
-                  .on('click', GarminPageMessage.ClickedChangeAccount())
-                  .children('Changer de compte'),
-                h.button
-                  .class('secondary')
-                  .on('click', GarminPageMessage.ClickedLogout({ account: 'garmin' }))
-                  .children('Déconnecter')
-              ),
-          ],
-          (!session.logged_in || refused || model.relogin) &&
-            h.div.style({ marginTop: '14px' }).children(GarminLoginForm(h, {}))
-        ),
-        HowItWorks(h)
+              )
+            ),
+          h.div
+            .class('row')
+            .style({ marginTop: '12px' })
+            .children(
+              h.button
+                .class('primary')
+                .disabled(busy || syncing)
+                .on('click', GarminPageMessage.ClickedSyncNow())
+                .children(syncing ? 'Synchro en cours…' : 'Synchroniser maintenant'),
+              h.button
+                .class('secondary')
+                .disabled(busy || backfilling)
+                .on('click', GarminPageMessage.ClickedBackfill())
+                .children(backfilling ? 'Historique en cours…' : "Récupérer tout l'historique"),
+              h.button
+                .class('secondary')
+                .on('click', GarminPageMessage.ClickedChangeAccount())
+                .children('Changer de compte'),
+              h.button
+                .class('secondary')
+                .on('click', GarminPageMessage.ClickedLogout({ account: 'garmin' }))
+                .children('Déconnecter')
+            ),
+        ],
+        (!session.logged_in || refused || model.relogin) &&
+          h.div.style({ marginTop: '14px' }).children(GarminLoginForm(h, {}))
       ),
+      RunsCard(h, runs),
       h.div
         .class('grid', 'cols-2')
         .children(WithingsCard(h, view.withings, h.props.route.search.withings)),
-      RunsCard(h, runs)
+      HowItWorks(h)
     )
   },
 })

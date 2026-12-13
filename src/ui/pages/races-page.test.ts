@@ -59,10 +59,10 @@ describe('RacesPage', () => {
   test.effect('shows the loading line until the races arrive, the form already there', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RacesPage, { route: AppRoute.Races() })
-      assert.strictEqual(play.root.head().title, 'Préparateur de course')
+      assert.strictEqual(play.root.head().title, 'Objectifs')
       yield* play.expect(Locator.text('Chargement…')).toHaveAttribute('class', 'muted')
       yield* play.expect(HtmlLocator.role('heading', { name: 'Objectifs' })).toExist()
-      yield* play.expect(Locator.className('hud-kicker')).toHaveText('Préparateur de course')
+      yield* play.expect(Locator.className('hud-kicker')).toHaveText('Préparation')
       yield* play.expect(form).toExist()
       yield* play.expect(alert).toBeAbsent()
     }).pipe(over(hostOf(Effect.never)))
@@ -71,7 +71,7 @@ describe('RacesPage', () => {
   test.effect('says so when the races do not load', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RacesPage, { route: AppRoute.Races() })
-      yield* play.expect(alert).toHaveText('Les courses ne se chargent pas.')
+      yield* play.expect(alert).toHaveText('Les objectifs ne se chargent pas.')
       yield* play.expect(form).toExist()
     }).pipe(over(hostOf(Effect.fail(new Refused({ status: 500, message: 'boom' })))))
   )
@@ -79,7 +79,9 @@ describe('RacesPage', () => {
   test.effect('invites to drop a GPX when there is no race yet', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RacesPage, { route: AppRoute.Races() })
-      yield* play.expect(Locator.text('Pas encore de course : dépose un GPX ci-dessous.')).toExist()
+      yield* play
+        .expect(Locator.text('Pas encore d’objectif : ajoute une course avec son GPX ci-dessous.'))
+        .toExist()
       yield* play.expect(HtmlLocator.role('table')).toBeAbsent()
     }).pipe(over(hostOf(Effect.succeed([]))))
   )
@@ -91,7 +93,7 @@ describe('RacesPage', () => {
       yield* play.expect(rows).toHaveCount(4)
       yield* play
         .expect(Locator.tag('thead'))
-        .toHaveText('CourseDateDistanceD+ / D−km-effortPrévisionPlan')
+        .toHaveText('ObjectifDateDistanceD+ / D−km-effortPrévisionPlan')
       yield* play
         .expect(HtmlLocator.role('link', { name: 'Trail des Crêtes' }))
         .toHaveAttribute('href', '/races/trail-des-cretes-2027')
@@ -158,8 +160,8 @@ describe('RacesPage', () => {
       'Il faut un nom (avec au moins une lettre ou un chiffre), une date et un fichier GPX.',
     ],
     ['gpx', 'Ce fichier n’est pas un GPX lisible.'],
-    ['exists', 'Une course de ce nom cette année existe déjà.'],
-    ['file', 'La course n’a pas pu être enregistrée sur le disque.'],
+    ['exists', 'Un objectif de ce nom existe déjà cette année.'],
+    ['file', 'L’objectif n’a pas pu être enregistré sur le disque.'],
     [
       'terrain',
       'Le GPX n’a pas d’altitudes et les tuiles d’élévation n’ont pas répondu : réessaie.',

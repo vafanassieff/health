@@ -718,7 +718,7 @@ layer(Project.layer)((test) => {
         })
     )
 
-    test.effect('shows the tab bar and its sheet on a phone only', () =>
+    test.effect('shows the tab bar on a phone only, the Réglages menu once opened', () =>
       Effect.gen(function* () {
         const { rules, at } = yield* sheet
         const hidden = Option.getOrUndefined(
@@ -727,11 +727,16 @@ layer(Project.layer)((test) => {
             (d) => d.within.length === 1 && Str.split(d.within[0] ?? '', ', ').includes('.tabs')
           )
         )
-        expect(hidden?.within[0]).toContain('.sheet')
+        expect(hidden?.within[0]).toContain('.menu')
         expect(hidden).toMatchObject({ property: 'display', value: 'none' })
         expect(at(PHONE, '.tabs', 'position')).toBe('fixed')
-        expect(at(PHONE, '.sheet:popover-open', 'display')).toBe('grid')
-        expect(at(PHONE, '.top nav, .top form', 'display')).toBe('none')
+        // The header's tabs give way to the tab bar; Réglages stays, its menu at every width
+        expect(at(PHONE, '.top nav', 'display')).toBe('none')
+        const open = Arr.filter(
+          rules,
+          (d) => d.within.at(-1) === '.menu:popover-open' && d.property === 'display'
+        )
+        expect(Arr.map(open, (d) => [d.within.length, d.value])).toStrictEqual([[1, 'grid']])
       })
     )
 

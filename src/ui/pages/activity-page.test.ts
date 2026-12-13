@@ -225,7 +225,7 @@ describe('ActivityPage', () => {
   test.effect('shows the loading line until the activity arrives', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(ActivityPage, { route })
-      assert.strictEqual(play.root.head().title, 'Activité')
+      assert.strictEqual(play.root.head().title, 'Séance')
       yield* play.expect(Locator.text('Chargement…')).toHaveAttribute('class', 'muted')
     }).pipe(over(hostOf([], Effect.never)))
   )
@@ -241,15 +241,15 @@ describe('ActivityPage', () => {
     const asked: Array<number> = []
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(ActivityPage, { route })
-      yield* play.expect(heading('Activité introuvable')).toExist()
+      yield* play.expect(heading('Séance introuvable')).toExist()
       yield* play
         .expect(Locator.className('note'))
-        .toHaveText("Elle n'est pas (encore) en base. Retour aux courses")
+        .toHaveText("Elle n'est pas (encore) en base. Retour aux séances")
       yield* play
-        .expect(HtmlLocator.role('link', { name: 'Retour aux courses' }))
-        .toHaveAttribute('href', '/runs')
+        .expect(HtmlLocator.role('link', { name: 'Retour aux séances' }))
+        .toHaveAttribute('href', '/activities')
       assert.deepStrictEqual(asked, [31])
-      assert.strictEqual(play.root.head().title, 'Activité')
+      assert.strictEqual(play.root.head().title, 'Séance')
     }).pipe(over(hostOf([], Effect.succeed(null), asked)))
   })
 
@@ -260,7 +260,7 @@ describe('ActivityPage', () => {
         const play = yield* HtmlPlay.make(ActivityPage, {
           route: AppRoute.Activity({ params: { id } }),
         })
-        yield* play.expect(heading('Activité introuvable')).toExist()
+        yield* play.expect(heading('Séance introuvable')).toExist()
         assert.deepStrictEqual(asked, [])
       }).pipe(over(hostOf([], Effect.succeed(run), asked)))
     })
@@ -271,8 +271,8 @@ describe('ActivityPage', () => {
       const play = yield* HtmlPlay.make(ActivityPage, { route })
       assert.strictEqual(play.root.head().title, 'Sortie longue')
       yield* play
-        .expect(HtmlLocator.role('link', { name: '← Courses' }))
-        .toHaveAttribute('href', '/runs')
+        .expect(HtmlLocator.role('link', { name: '← Séances' }))
+        .toHaveAttribute('href', '/activities')
       yield* play.expect(heading('Sortie longue')).toExist()
       yield* play
         .expect(Locator.text('Trail · samedi 14 mars à 08:47'))
@@ -356,8 +356,11 @@ describe('ActivityPage', () => {
   test.effect('shows a ride with a speed, and only the charts it has data for', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(ActivityPage, { route })
-      assert.strictEqual(play.root.head().title, 'Activité')
-      yield* play.expect(HtmlLocator.role('link', { name: '← Stats' })).toHaveAttribute('href', '/')
+      assert.strictEqual(play.root.head().title, 'Séance')
+      // Every session goes back to the one list of them
+      yield* play
+        .expect(HtmlLocator.role('link', { name: '← Séances' }))
+        .toHaveAttribute('href', '/activities')
       yield* play.expect(heading('Vélo route')).toExist()
       yield* play.expect(Locator.text('Vélo route · samedi 14 mars à 08:47')).toExist()
       yield* play
