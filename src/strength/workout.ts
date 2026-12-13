@@ -58,7 +58,9 @@ export const strengthWorkout = (
   description: pipe(
     [
       `${plan.phase.label}. ${plan.session.focus}.`,
-      'Échauffement 5–10 min (vélo, rameur) avant ; douleur ≤ 3/10 pendant et le lendemain.',
+      plan.variant === 'maison'
+        ? 'Échauffement 5 min (marche genoux hauts, jumping jacks, squats) avant ; douleur ≤ 3/10 pendant et le lendemain.'
+        : 'Échauffement 5–10 min (vélo, rameur) avant ; douleur ≤ 3/10 pendant et le lendemain.',
       ...painNotes,
     ],
     Arr.join(' '),

@@ -106,7 +106,7 @@ export const exerciseOf = (
   harder: 'Sur une jambe.',
   machine: null,
   flag: null,
-  demo: { key: null, move: 'chair_squat', note: null, search: '' },
+  demo: { key: null, move: 'wall_sit', note: null, search: '' },
   ...exercise,
   advice: {
     equipment: 'dumbbell',

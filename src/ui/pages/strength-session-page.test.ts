@@ -190,7 +190,7 @@ describe('StrengthSessionPage', () => {
       // The server knows nothing of this browser's storage: every visitor gets the overview
       assert.include(result.html, 'Séance A')
       assert.include(result.html, '▶ Commencer')
-      assert.include(result.html, '<span class="move3d move3d-wait"></span>')
+      assert.include(result.html, '<div class="studio-stage studio-wait"></div>')
       assert.include(result.adopted, '/StrengthSessionPage/SessionPlayer[program/A/gym]')
       assert.include(
         result.adopted,

@@ -7,8 +7,9 @@ import { GetStrengthLibrary } from '../queries/get-strength-library.ts'
 import { AppRoute } from '../routes.ts'
 import { Demonstration } from '../strength/demo-view.ts'
 
-// Every exercise the app runs, shown done: the programme's at the gym and at home, the home
-// sessions', the warm-ups' and stretches', each with its animation and how to do it
+// Every exercise the app runs, shown done in 3D: the programme's at the gym and at home, the home
+// sessions', the warm-ups' and stretches', each with Garmin's animation or the studio mannequin,
+// and how to do it
 
 const StrengthExercisesPageNoDeps = Html.component({
   name: 'StrengthExercisesPage',
@@ -26,7 +27,7 @@ const StrengthExercisesPageNoDeps = Html.component({
       h.p
         .class('sub')
         .children(
-          'Tous les exercices des séances, montrés faits : l’animation Garmin quand elle existe, sinon un dessin au trait.'
+          'Tous les exercices des séances en 3D : l’animation Garmin quand elle existe, sinon notre mannequin 3D de studio (glisse pour tourner autour, 5 angles, ralenti 0,5×).'
         ),
       AsyncResult.match(h.queries.library, {
         onInitial: () => h.p.class('muted').children('Chargement…'),

@@ -290,10 +290,10 @@ const HOOKS = new Set([
   'player-rest',
   'player-work',
   'player-timer',
-  // Drawn by their attributes: the gauge's ring, a GPS track, a 3D move before it loads
+  // Drawn by their attributes: the gauge's ring, a GPS track, a 3D move's stage before it loads
   'ring',
   'route',
-  'move3d-wait',
+  'studio-wait',
 ])
 
 // The custom properties the pages read: `var(--x)` in an inline style or an SVG attribute, and a

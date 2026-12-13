@@ -1671,18 +1671,97 @@ p.renfo-warn {
   background: var(--accent);
   color: var(--accent-ink);
 }
-/* A drawn move: the 3D mannequin on the same white stage */
-.move3d {
+/* A studio move: the 3D mannequin on the same white stage (white in the dark too), turned by a
+   drag, its pause and half speed in a corner, its five angles under it */
+.studio-stage {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: #fff;
   border: 1px solid var(--grid);
   border-radius: 8px;
 }
-.demo.compact .move3d {
+.demo.compact .studio-stage {
   max-width: 320px;
   margin: 4px 0 8px;
+}
+.studio-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.studio-canvas:active {
+  cursor: grabbing;
+}
+.studio-canvas.still-mode {
+  cursor: inherit;
+  pointer-events: none;
+}
+.studio-controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+}
+/* On the white stage: the same ink in the dark */
+.studio-btn {
+  min-width: 34px;
+  padding: 4px 8px;
+  border: 1px solid #e1e0d9;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.92);
+  color: #0b0b0b;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.studio-btn:hover {
+  border-color: #6c6a64;
+}
+.studio-mark {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 2px auto;
+  fill: currentColor;
+}
+.studio-btn[aria-pressed='true'] {
+  background: #2671cd;
+  border-color: #2671cd;
+  color: #fff;
+}
+.studio-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.studio-views button {
+  padding: 4px 10px;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.studio-views button:hover {
+  background: var(--wash);
+}
+.studio-views button[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.demo-start .studio-stage {
+  pointer-events: none;
 }
 .player-plan div.still {
   line-height: 0;

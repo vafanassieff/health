@@ -26,10 +26,10 @@ const press: LibraryEntry = {
 }
 const squat: LibraryEntry = {
   id: 'squat',
-  name: 'Squat sur chaise',
-  cue: 'Effleure la chaise.',
+  name: 'Chaise au mur',
+  cue: 'Les cuisses parallèles au sol.',
   where: ['Séance maison'],
-  demo: { key: null, move: 'chair_squat', note: 'Sans la chaise.', search: '' },
+  demo: { key: null, move: 'wall_sit', note: 'Dos collé au mur.', search: '' },
 }
 const stretch: LibraryEntry = {
   id: 'stretch',
@@ -56,7 +56,10 @@ const card = (name: string) =>
   Locator.make(`the card of ${name}`, (root) =>
     Arr.filter(cards.all(root), (node) => Str.startsWith(Locator.textOf(node), name))
   )
-const start = (name: string) => HtmlLocator.role('button', { name: `Voir l’animation : ${name}` })
+const start = (name: string) =>
+  HtmlLocator.role('button', { name: `Voir la démonstration : ${name}` })
+const figure = (still: boolean) =>
+  ShowMove({ id: 'wall_sit', still, playing: !still, slow: false, view: 0 })
 
 describe('StrengthExercisesPage', () => {
   test.effect('lists every exercise, each with how it is shown done', () =>
@@ -71,7 +74,7 @@ describe('StrengthExercisesPage', () => {
       yield* play
         .expect(Locator.className('sub'))
         .toHaveText(
-          'Tous les exercices des séances, montrés faits : l’animation Garmin quand elle existe, sinon un dessin au trait.'
+          'Tous les exercices des séances en 3D : l’animation Garmin quand elle existe, sinon notre mannequin 3D de studio (glisse pour tourner autour, 5 angles, ralenti 0,5×).'
         )
       yield* play.expect(Locator.className('grid')).toHaveAttribute('class', 'grid cols-3')
       yield* play.expect(cards).toHaveCount(4)
@@ -87,8 +90,8 @@ describe('StrengthExercisesPage', () => {
         .toHaveAttribute('src', `/demo/${KEY}/0.jpg`)
       yield* play.expect(Locator.tag('video')).toBeAbsent()
 
-      // The app's drawing, still
-      yield* play.expect(start('Squat sur chaise')).toExist()
+      // The studio mannequin, still
+      yield* play.expect(start('Chaise au mur')).toExist()
 
       // A video search, and nothing at all
       yield* play
@@ -111,23 +114,23 @@ describe('StrengthExercisesPage', () => {
       })
       yield* play.expect(HtmlLocator.role('group', { name: 'Angle de vue' })).toExist()
       yield* play.expect(start('Développé couché')).toBeAbsent()
-      yield* play.expect(start('Squat sur chaise')).toExist()
+      yield* play.expect(start('Chaise au mur')).toExist()
     }).pipe(over(hostOf({ StrengthLibrary: () => Effect.succeed(LIBRARY) })))
   )
 
-  test.effect('draws a move still, then moving once tapped', () =>
+  test.effect('shows the studio mannequin still, then moving once tapped', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(StrengthExercisesPage, {})
       yield* play.mounted(LoadEngine, true)
-      yield* play.expectMount(ShowMove({ id: 'chair_squat', still: true }))
+      yield* play.expectMount(figure(true))
 
-      yield* play.click(start('Squat sur chaise'))
+      yield* play.click(start('Chaise au mur'))
       yield* play.mounted(LoadEngine, true)
       yield* play.expectMount(
-        HtmlLocator.role('img', { name: 'Animation : Squat sur chaise' }),
-        ShowMove({ id: 'chair_squat', still: false })
+        HtmlLocator.role('img', { name: 'Démonstration 3D : Chaise au mur' }),
+        figure(false)
       )
-      yield* play.expect(Locator.tag('figcaption')).toHaveText('Sans la chaise.')
+      yield* play.expect(Locator.tag('figcaption')).toHaveText('Dos collé au mur.')
     }).pipe(over(hostOf({ StrengthLibrary: () => Effect.succeed(LIBRARY) })))
   )
 
@@ -158,7 +161,7 @@ describe('StrengthExercisesPage', () => {
       const result = yield* ssr(StrengthExercisesPage, {})
       assert.include(result.html, 'Développé couché')
       assert.include(result.html, `/demo/${KEY}/0.jpg`)
-      assert.include(result.html, 'move3d-wait')
+      assert.include(result.html, 'studio-wait')
       assert.notInclude(result.html, '<video')
       assert.include(result.adopted, '/StrengthExercisesPage/DemoView[press]')
       assert.include(result.adopted, '/StrengthExercisesPage/DemoView[squat]/Move3D[still]')

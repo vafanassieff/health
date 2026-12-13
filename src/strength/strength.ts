@@ -65,7 +65,7 @@ import type {
 } from './program.ts'
 import { placeSessions } from './schedule.ts'
 import type { WeekDay, WeekPlacement } from './schedule.ts'
-import { GYM_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
+import { GYM_WARMUP, HOME_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
 import type { Step } from './steps.ts'
 import { strengthWorkout } from './workout.ts'
 
@@ -215,6 +215,7 @@ const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> =
   }
   for (const [where, drills] of [
     ['Échauffement à la salle', GYM_WARMUP],
+    ['Échauffement à la maison', HOME_WARMUP],
     ...Arr.flatMap(HOME_SESSIONS, (session) => [
       [`Échauffement · ${session.name}`, session.warmup] as const,
       [`Étirements · ${session.name}`, session.cooldown] as const,
@@ -1139,7 +1140,8 @@ export class Strength extends Context.Service<
             })
           )
           const steps = programSteps(
-            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) }))
+            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) })),
+            variant
           )
           return {
             source,

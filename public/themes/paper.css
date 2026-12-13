@@ -1480,17 +1480,95 @@ textarea:focus {
   background: var(--accent);
   color: var(--accent-ink);
 }
-/* A drawn move (components/move-3d.tsx): the 3D mannequin on Garmin's white stage */
-.move3d {
+/* A studio move (ui/strength/move-3d.ts): the 3D mannequin on Garmin's white stage, turned by a
+   drag, its pause and half speed in a corner, its five angles under it */
+.studio-stage {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: #fff;
   border: 1px solid var(--grid);
 }
-.demo.compact .move3d {
+.demo.compact .studio-stage {
   max-width: 320px;
   margin: 4px 0 8px;
+}
+.studio-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.studio-canvas:active {
+  cursor: grabbing;
+}
+.studio-canvas.still-mode {
+  cursor: inherit;
+  pointer-events: none;
+}
+.studio-controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+}
+/* On the white stage: the same ink however the page is drawn */
+.studio-btn {
+  min-width: 34px;
+  padding: 4px 8px;
+  border: 1px solid #c9c9c5;
+  background: rgb(255 255 255 / 0.92);
+  color: #0a0a0a;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.studio-btn:hover {
+  border-color: #0a0a0a;
+}
+.studio-mark {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 2px auto;
+  fill: currentColor;
+}
+.studio-btn[aria-pressed='true'] {
+  background: #0a0a0a;
+  border-color: #0a0a0a;
+  color: #fff;
+}
+.studio-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.studio-views button {
+  padding: 4px 9px;
+  border: 1px solid var(--grid);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.studio-views button:hover {
+  border-color: var(--ink);
+}
+.studio-views button[aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  font-weight: 600;
+}
+.demo-start .studio-stage {
+  pointer-events: none;
 }
 .player-plan div.still {
   line-height: 0;
