@@ -9,10 +9,12 @@ import {
   Schema,
   pipe,
 } from 'effect'
+import { Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql'
 
 import { addDays, parisToday } from './days.ts'
 import { Database } from './db.ts'
+import type { Stride } from './fit.ts'
 import type { BodyNote } from './journal/history.ts'
 import { NoteBodyJson } from './journal/note.ts'
 import { clock, mean, present, round } from './numbers.ts'
@@ -24,7 +26,7 @@ type Row = Record<string, unknown>
 // A pinned pain, as the journal table keeps it: its JSON text
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson))
 
-export interface Split {
+export interface Split extends Stride {
   readonly km: number
   // The last split is partial: its distance in km
   readonly distance_km: number
@@ -37,7 +39,7 @@ export interface Split {
   readonly descent_m: number
 }
 
-export interface SamplePoint {
+export interface SamplePoint extends Stride {
   readonly t: number
   readonly hr: number | null
   readonly speed: number | null
@@ -46,6 +48,24 @@ export interface SamplePoint {
   readonly distance: number | null
   readonly power: number | null
 }
+
+// A SamplePoint's columns of samples
+export const SAMPLE_COLUMNS = Statement.literal(`t, hr, speed, cadence, alt, distance, power,
+  ground_contact_ms, vertical_oscillation_cm, vertical_ratio_pct, step_length_m`)
+
+// A lap's or an activity's stride, in the digits Garmin Connect shows
+export const AVG_STRIDE = Statement.literal(`round(avg_ground_contact_ms) AS ground_contact_ms,
+  round(avg_vertical_oscillation_cm, 1) AS vertical_oscillation_cm,
+  round(avg_vertical_ratio_pct, 1) AS vertical_ratio_pct,
+  round(avg_step_length_m, 2) AS step_length_m`)
+
+// The samples' mean stride, in the same digits
+const strideOf = (part: ReadonlyArray<Stride>): Stride => ({
+  ground_contact_ms: round(mean(present(Arr.map(part, (s) => s.ground_contact_ms)))),
+  vertical_oscillation_cm: round(mean(present(Arr.map(part, (s) => s.vertical_oscillation_cm))), 1),
+  vertical_ratio_pct: round(mean(present(Arr.map(part, (s) => s.vertical_ratio_pct))), 1),
+  step_length_m: round(mean(present(Arr.map(part, (s) => s.step_length_m))), 2),
+})
 
 // Samples further apart than this, the timer was paused between them: 10 s for a watch that
 // records every second, 30 s with smart recording (a sample every few seconds, gaps up to ~20 s
@@ -59,7 +79,8 @@ const pauseAfter = (samples: ReadonlyArray<SamplePoint>) => {
   return (sorted[Math.floor(sorted.length / 2)] ?? 1) <= 1 ? 10 : 30
 }
 
-// Per kilometre from the samples' distance: time (pauses excluded), pace, HR, cadence, climb
+// Per kilometre from the samples' distance: time (pauses excluded), pace, HR, cadence, stride,
+// climb
 export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
   const splits: Array<Split> = []
   const pause = pauseAfter(samples)
@@ -101,6 +122,7 @@ export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
       avg_hr: round(mean(hrs)),
       max_hr: Arr.isArrayNonEmpty(hrs) ? Arr.max(hrs, Order.Number) : null,
       cadence: round(mean(Arr.filter(present(Arr.map(part, (s) => s.cadence)), (c) => c > 0))),
+      ...strideOf(part),
       ascent_m: Math.round(ascent),
       descent_m: Math.round(descent),
     })
@@ -160,6 +182,7 @@ const perMinute = (samples: ReadonlyArray<SamplePoint>) => {
         ? clock(1000 / (mean(present(Arr.map(part, (s) => s.speed))) ?? 1))
         : null,
     cadence: round(mean(present(Arr.map(part, (s) => s.cadence)))),
+    ...strideOf(part),
     alt: round(mean(present(Arr.map(part, (s) => s.alt))), 1),
     power: round(mean(present(Arr.map(part, (s) => s.power)))),
     distance_km: round((part.at(-1)?.distance ?? 0) / 1000, 2),
@@ -211,8 +234,7 @@ export class Tools extends Context.Service<
 
       const samplesOf = (id: number) =>
         sql<SamplePoint>`
-          SELECT t, hr, speed, cadence, alt, distance, power FROM samples
-          WHERE activity_id = ${id} ORDER BY t`
+          SELECT ${SAMPLE_COLUMNS} FROM samples WHERE activity_id = ${id} ORDER BY t`
 
       const listActivities = Effect.fn('Tools.listActivities')(function* (options: {
         readonly from?: string | undefined
@@ -246,8 +268,9 @@ export class Tools extends Context.Service<
             printf('%d:%02d', CAST(moving_s AS INTEGER) / 60, CAST(moving_s AS INTEGER) % 60) AS time,
             CASE WHEN avg_speed > 0 THEN printf('%d:%02d', CAST(round(1000 / avg_speed) AS INTEGER) / 60,
               CAST(round(1000 / avg_speed) AS INTEGER) % 60) END AS pace,
-            avg_hr, max_hr, round(avg_cadence) AS cadence, avg_power, round(ascent_m) AS ascent_m,
-            round(descent_m) AS descent_m, intensity, trigger, workout_step
+            avg_hr, max_hr, round(avg_cadence) AS cadence, ${AVG_STRIDE}, avg_power,
+            round(ascent_m) AS ascent_m, round(descent_m) AS descent_m, intensity, trigger,
+            workout_step
           FROM laps WHERE activity_id = ${options.id} ORDER BY idx`
         const samples = yield* samplesOf(options.id)
         return {
@@ -264,8 +287,9 @@ export class Tools extends Context.Service<
           Effect.gen(function* () {
             const [activity] = yield* sql<Row>`
               SELECT s.id, s.day, s.name, s.sport, s.distance_km, s.moving_min, s.pace_min_km,
-                s.avg_hr, s.max_hr, s.ascent_m, s.cadence, s.training_load, s.aerobic_te,
-                s.z1_min, s.z2_min, s.z3_min, s.z4_min, s.z5_min, a.avg_speed
+                s.avg_hr, s.max_hr, s.ascent_m, s.cadence, s.ground_contact_ms,
+                s.vertical_oscillation_cm, s.vertical_ratio_pct, s.step_length_m, s.training_load,
+                s.aerobic_te, s.z1_min, s.z2_min, s.z3_min, s.z4_min, s.z5_min, a.avg_speed
               FROM activity_summary s JOIN activities a USING (id) WHERE id = ${id}`
             if (activity === undefined) {
               return { id, error: 'no such activity' }

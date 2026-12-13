@@ -84,6 +84,10 @@ const run: Activity = {
   ascent_m: 310,
   descent_m: 305,
   cadence: 172,
+  ground_contact_ms: 251,
+  vertical_oscillation_cm: 8.9,
+  vertical_ratio_pct: 8.2,
+  step_length_m: 1.08,
   avg_power: null,
   calories: 820,
   training_load: 95,
@@ -114,6 +118,10 @@ const run: Activity = {
       avg_hr: 140,
       max_hr: 150,
       cadence: 170,
+      ground_contact_ms: 252,
+      vertical_oscillation_cm: 8.9,
+      vertical_ratio_pct: 8.3,
+      step_length_m: 1.07,
       ascent_m: 20,
       descent_m: 5,
     },
@@ -125,6 +133,10 @@ const run: Activity = {
       avg_hr: 150,
       max_hr: 160,
       cadence: null,
+      ground_contact_ms: null,
+      vertical_oscillation_cm: null,
+      vertical_ratio_pct: null,
+      step_length_m: null,
       ascent_m: 3,
       descent_m: 12,
     },
@@ -168,6 +180,10 @@ const ride: Activity = {
   elapsed_s: 4030,
   speed_kmh: 27.4,
   cadence: 84,
+  ground_contact_ms: null,
+  vertical_oscillation_cm: null,
+  vertical_ratio_pct: null,
+  step_length_m: null,
   avg_power: 185,
   rpe: null,
   workout_name: null,
@@ -281,10 +297,13 @@ describe('ActivityPage', () => {
       yield* play
         .expect(Locator.className('facts'))
         .toHaveText(
-          'Durée1:06:40Pauses comprises1:10:00Allure5:24/kmFC moyenne148bpmFC max171bpmD+310mCadence172pas/minCharge95Effet aérobie / anaérobie3,1 / 0,4Découplage allure/FC3,2%Effort ressenti6/ 10Calories820kcal'
+          'Durée1:06:40Pauses comprises1:10:00Allure5:24/kmFC moyenne148bpmFC max171bpmD+310mCadence172pas/minContact au sol251msOscillation verticale8,9cmRapport vertical8,2%Longueur de pas1,08mCharge95Effet aérobie / anaérobie3,1 / 0,4Découplage allure/FC3,2%Effort ressenti6/ 10Calories820kcal'
         )
       yield* play
         .expect(Locator.text('Découplage : de combien la vitesse par battement baisse'))
+        .toHaveAttribute('class', 'note muted')
+      yield* play
+        .expect(Locator.text('mesurés au poignet, ils suivent la vitesse'))
         .toHaveAttribute('class', 'note muted')
 
       yield* play.expect(heading('Kilomètre par kilomètre')).toExist()
@@ -365,6 +384,7 @@ describe('ActivityPage', () => {
         .toHaveText(
           'Durée1:06:40Vitesse27,4km/hFC moyenne148bpmFC max171bpmD+310mCadence84tr/minPuissance185WCharge95Effet aérobie / anaérobie3,1 / 0,4Calories820kcal'
         )
+      yield* play.expect(Locator.text('mesurés au poignet, ils suivent la vitesse')).toBeAbsent()
       yield* play.expect(flatRoute('l’activité')).toExist()
       yield* play.expect(Locator.text('Pas de zones pour cette activité.')).toExist()
       yield* play.expect(heading('Vitesse (km/h)')).toExist()

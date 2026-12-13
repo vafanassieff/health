@@ -16,6 +16,7 @@ import {
   dataDir,
   exerciseSetsAnswer,
   fitRun,
+  noStride,
   put,
   rows,
   sql,
@@ -99,6 +100,54 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
       expect(
         yield* rows(sql`SELECT pace_min_km, z4_min FROM activity_summary WHERE id = 101`)
       ).toStrictEqual([{ pace_min_km: '5:33', z4_min: 8.3 }])
+      // The run's stride: the activity's, a lap's, a second's (none on the first), and the view's
+      // in the digits Garmin Connect shows
+      const stride = {
+        avg_ground_contact_ms: 272.9,
+        avg_vertical_oscillation_cm: 9.42,
+        avg_vertical_ratio_pct: 9.14,
+        avg_step_length_m: 1.0326,
+      }
+      expect(
+        yield* rows(sql`SELECT avg_ground_contact_ms, avg_vertical_oscillation_cm,
+          avg_vertical_ratio_pct, avg_step_length_m FROM activities ORDER BY id`)
+      ).toStrictEqual([
+        stride,
+        // No FIT file: no stride
+        {
+          avg_ground_contact_ms: null,
+          avg_vertical_oscillation_cm: null,
+          avg_vertical_ratio_pct: null,
+          avg_step_length_m: null,
+        },
+      ])
+      expect(
+        yield* rows(sql`SELECT avg_ground_contact_ms, avg_vertical_oscillation_cm,
+          avg_vertical_ratio_pct, avg_step_length_m FROM laps WHERE idx = 1`)
+      ).toStrictEqual([stride])
+      expect(
+        yield* rows(sql`SELECT t, ground_contact_ms, vertical_oscillation_cm, vertical_ratio_pct,
+          step_length_m FROM samples WHERE t IN (0, 600) ORDER BY t`)
+      ).toStrictEqual([
+        { t: 0, ...noStride },
+        {
+          t: 600,
+          ground_contact_ms: 272,
+          vertical_oscillation_cm: 9.42,
+          vertical_ratio_pct: 9.14,
+          step_length_m: 1.032,
+        },
+      ])
+      const shown = {
+        ground_contact_ms: 273,
+        vertical_oscillation_cm: 9.4,
+        vertical_ratio_pct: 9.1,
+        step_length_m: 1.03,
+      }
+      expect(
+        yield* rows(sql`SELECT ground_contact_ms, vertical_oscillation_cm, vertical_ratio_pct,
+          step_length_m FROM activity_summary WHERE id = 101`)
+      ).toStrictEqual([shown])
 
       expect(yield* run()).toMatchObject({ files: 0, activities: 0 })
 
@@ -113,7 +162,25 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
 
       const tools = yield* Tools
       const activity = yield* tools.getActivity({ id: 101 })
-      expect(activity).toMatchObject({ name: 'Renamed', decoupling_pct: expect.any(Number) })
+      expect(activity).toMatchObject({
+        name: 'Renamed',
+        decoupling_pct: expect.any(Number),
+        ...shown,
+        laps: [shown, shown],
+        // From the samples: the watch's own 1.032 m a step
+        km_splits: [
+          { km: 1, ...shown, ground_contact_ms: 272 },
+          { km: 2, ...shown, ground_contact_ms: 272 },
+          { km: 3, ...shown, ground_contact_ms: 272 },
+          { km: 4, ...shown, ground_contact_ms: 272 },
+        ],
+      })
+      const minutes = yield* tools.getActivity({ id: 101, samples: 'minute' })
+      expect(minutes?.['per_minute']).toContainEqual(
+        expect.objectContaining({ minute: 5, ...shown, ground_contact_ms: 272 })
+      )
+      expect(yield* tools.compareRuns([101])).toMatchObject([{ id: 101, ...shown }])
+      expect(yield* tools.listActivities({})).toMatchObject([{ id: 101, ...shown }, { id: 102 }])
       const readiness = yield* tools.dailyReadiness({ day: '2026-10-31', days: 1 })
       expect(readiness).toMatchObject({
         days: [{ day: '2026-10-31', readiness: 88, hrv: 52, sleep_h: 7.33 }],
@@ -333,7 +400,7 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
 
   test.effect('writes a long activity in more than one statement', () =>
     Effect.gen(function* () {
-      // More samples than one INSERT can bind: 10 columns each, 32766 parameters a statement
+      // More samples than one INSERT can bind: 14 columns each, 32766 parameters a statement
       yield* put(
         'fit/2026/201.fit',
         fitRun({ start: start('2026-11-05T06:00:00Z'), seconds: 4000 })
@@ -343,6 +410,9 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
         yield* rows(sql`SELECT count(*) AS n, min(t) AS first, max(t) AS last, count(DISTINCT t) AS seconds
           FROM samples WHERE activity_id = 201`)
       ).toStrictEqual([{ n: 4001, first: 0, last: 4000, seconds: 4001 }])
+      expect(
+        yield* rows(sql`SELECT count(step_length_m) AS stride FROM samples WHERE activity_id = 201`)
+      ).toStrictEqual([{ stride: 4000 }])
       expect(
         yield* rows(sql`SELECT count(*) AS n FROM laps WHERE activity_id = 201`)
       ).toStrictEqual([{ n: 7 }])

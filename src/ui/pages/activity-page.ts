@@ -97,6 +97,12 @@ const Numbers = <M>(h: Html.H<M>, a: Activity) =>
           Fact(h, 'D+', fmt(a.ascent_m), 'm'),
           a.cadence !== null &&
             Fact(h, 'Cadence', fmt(a.cadence), a.on_foot ? 'pas/min' : 'tr/min'),
+          a.ground_contact_ms !== null && Fact(h, 'Contact au sol', fmt(a.ground_contact_ms), 'ms'),
+          a.vertical_oscillation_cm !== null &&
+            Fact(h, 'Oscillation verticale', fmt(a.vertical_oscillation_cm, 1), 'cm'),
+          a.vertical_ratio_pct !== null &&
+            Fact(h, 'Rapport vertical', fmt(a.vertical_ratio_pct, 1), '%'),
+          a.step_length_m !== null && Fact(h, 'Longueur de pas', fmt(a.step_length_m, 2), 'm'),
           a.avg_power !== null && Fact(h, 'Puissance', fmt(a.avg_power), 'W'),
           Fact(h, 'Charge', fmt(a.training_load)),
           Fact(
@@ -120,6 +126,13 @@ const Numbers = <M>(h: Html.H<M>, a: Activity) =>
           .style({ marginBottom: '0' })
           .children(
             "Découplage : de combien la vitesse par battement baisse de la 1re à la 2e moitié. Sous 5 %, l'effort est resté aérobie."
+          ),
+      a.ground_contact_ms !== null &&
+        h.p
+          .class('note', 'muted')
+          .style({ marginBottom: '0' })
+          .children(
+            'Contact au sol, oscillation, rapport vertical et longueur de pas : mesurés au poignet, ils suivent la vitesse. Compare deux sorties à la même allure.'
           )
     )
 

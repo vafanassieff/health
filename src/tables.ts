@@ -56,6 +56,11 @@ export interface ActivityRow {
   readonly avg_power: number | null
   readonly max_power: number | null
   readonly norm_power: number | null
+  // A run's stride, the watch's running dynamics (fit.ts's Stride): ms, cm, %, m
+  readonly avg_ground_contact_ms: number | null
+  readonly avg_vertical_oscillation_cm: number | null
+  readonly avg_vertical_ratio_pct: number | null
+  readonly avg_step_length_m: number | null
   readonly calories: number | null
   // Garmin's training load (EPOC), aerobic and anaerobic training effect (0-5)
   readonly training_load: number | null
@@ -112,6 +117,10 @@ export const activities = table<ActivityRow>()('activities', [
   'avg_power',
   'max_power',
   'norm_power',
+  'avg_ground_contact_ms',
+  'avg_vertical_oscillation_cm',
+  'avg_vertical_ratio_pct',
+  'avg_step_length_m',
   'calories',
   'training_load',
   'aerobic_te',
@@ -151,6 +160,10 @@ export interface LapRow {
   readonly max_speed: number | null
   readonly avg_cadence: number | null
   readonly avg_power: number | null
+  readonly avg_ground_contact_ms: number | null
+  readonly avg_vertical_oscillation_cm: number | null
+  readonly avg_vertical_ratio_pct: number | null
+  readonly avg_step_length_m: number | null
   readonly ascent_m: number | null
   readonly descent_m: number | null
   // active, rest, warmup, cooldown, recovery…
@@ -174,6 +187,10 @@ export const laps = table<LapRow>()('laps', [
   'max_speed',
   'avg_cadence',
   'avg_power',
+  'avg_ground_contact_ms',
+  'avg_vertical_oscillation_cm',
+  'avg_vertical_ratio_pct',
+  'avg_step_length_m',
   'ascent_m',
   'descent_m',
   'intensity',
@@ -194,6 +211,10 @@ export interface SampleRow {
   readonly cadence: number | null
   readonly power: number | null
   readonly distance: number | null
+  readonly ground_contact_ms: number | null
+  readonly vertical_oscillation_cm: number | null
+  readonly vertical_ratio_pct: number | null
+  readonly step_length_m: number | null
 }
 
 export const samples = table<SampleRow>()('samples', [
@@ -207,6 +228,10 @@ export const samples = table<SampleRow>()('samples', [
   'cadence',
   'power',
   'distance',
+  'ground_contact_ms',
+  'vertical_oscillation_cm',
+  'vertical_ratio_pct',
+  'step_length_m',
 ])
 
 // A strength session's active sets, in order (see strength/sets.ts): Garmin Connect's exercise
@@ -511,5 +536,6 @@ export interface SyncRunRow {
   readonly error: string | null
 }
 
-// Two views for the MCP's SQL (migrations/app/0001_init.sql): activity_summary, one row per
-// activity in the units Garmin Connect shows, and weekly, per ISO week (week = its Monday) and sport
+// Two views for the MCP's SQL (migrations/app/: 0001_init.sql, activity_summary redone in
+// 0009_running_dynamics.sql): activity_summary, one row per activity in the units Garmin Connect
+// shows, and weekly, per ISO week (week = its Monday) and sport

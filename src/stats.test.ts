@@ -2,7 +2,15 @@ import { expect, layer } from '@effect/vitest'
 import { Effect, Layer, Array as Arr, String as Str, pipe } from 'effect'
 import { describe, test } from 'vitest'
 
-import { anatomyCatalog, apiSummary, dailyFile, fitRun, put, testLayer } from '../test/fixtures.ts'
+import {
+  anatomyCatalog,
+  apiSummary,
+  dailyFile,
+  fitRun,
+  noStride,
+  put,
+  testLayer,
+} from '../test/fixtures.ts'
 
 import { Anatomy } from './anatomy/anatomy.ts'
 import { addDays, parisToday } from './days.ts'
@@ -338,9 +346,18 @@ describe('stats helpers', () => {
 
   test('averages the samples per minute, a pace only when moving', () => {
     const minutes = minutesOf([
-      { t: 0, hr: 100, speed: 2, cadence: 160, alt: 10, distance: 0, power: null },
-      { t: 30, hr: 110, speed: 4, cadence: 170, alt: 12, distance: 90, power: null },
-      { t: 60, hr: 120, speed: 0.2, cadence: null, alt: 12, distance: 92, power: null },
+      { t: 0, hr: 100, speed: 2, cadence: 160, alt: 10, distance: 0, power: null, ...noStride },
+      { t: 30, hr: 110, speed: 4, cadence: 170, alt: 12, distance: 90, power: null, ...noStride },
+      {
+        t: 60,
+        hr: 120,
+        speed: 0.2,
+        cadence: null,
+        alt: 12,
+        distance: 92,
+        power: null,
+        ...noStride,
+      },
     ])
     expect(minutes).toStrictEqual([
       { minute: 0, hr: 105, pace_s: 333, speed_kmh: 10.8, alt: 11, cadence: 165 },
@@ -348,8 +365,8 @@ describe('stats helpers', () => {
     ])
     // A pause: the minutes without samples are there, empty
     const paused = minutesOf([
-      { t: 0, hr: 100, speed: 3, cadence: 160, alt: 10, distance: 0, power: null },
-      { t: 190, hr: 110, speed: 3, cadence: 160, alt: 10, distance: 570, power: null },
+      { t: 0, hr: 100, speed: 3, cadence: 160, alt: 10, distance: 0, power: null, ...noStride },
+      { t: 190, hr: 110, speed: 3, cadence: 160, alt: 10, distance: 570, power: null, ...noStride },
     ])
     expect(Arr.map(paused, (minute) => [minute.minute, minute.hr])).toStrictEqual([
       [0, 100],

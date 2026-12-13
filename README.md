@@ -420,11 +420,15 @@ Tables and views:
 - `activities`: one row per activity.
   - Its identity and time: sport, name, start (UTC and local).
   - Its effort: distance, ascent, HR, speed, cadence, power, calories.
+  - A run's stride, as the watch measures it at the wrist: ground contact time, vertical
+    oscillation, vertical ratio and step length. All four follow the speed: compare at the same
+    pace.
   - Garmin's analysis: training load and effect, time in each HR zone (with the zone bounds).
   - The rest: gear, start point, and a simplified polyline for maps.
-- `laps`: durations, distance, HR, speed, cadence, power, intensity, and the workout step run.
-- `samples`: one row per second (lat, lon, alt, hr, speed, cadence, power, distance),
-  `WITHOUT ROWID`.
+- `laps`: durations, distance, HR, speed, cadence, power, stride, intensity, and the workout step
+  run.
+- `samples`: one row per second (lat, lon, alt, hr, speed, cadence, power, distance, and the
+  stride's four measures), `WITHOUT ROWID`.
 - `strength_sets`: a strength session's active sets in order: the exercise as Garmin's catalog
   keys, reps, weight, duration; Garmin Connect's (as corrected there) over the FIT file's.
 - `strength_log`: the sets of the sessions followed in the web app's session player, one file a

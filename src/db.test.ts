@@ -32,6 +32,7 @@ const MIGRATED = [
   { migration_id: 6, name: 'caffeine' },
   { migration_id: 7, name: 'meals' },
   { migration_id: 8, name: 'strength_log' },
+  { migration_id: 9, name: 'running_dynamics' },
 ]
 
 const TABLES = [
@@ -201,5 +202,34 @@ describe('Database.connect', () => {
 
       expect(yield* stateOf(path)).toStrictEqual(state)
     }).pipe(over(NodeServices.layer))
+  )
+
+  test.effect(
+    'forgets the FIT files when the stride’s columns arrive, so the next ingest fills them',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* freshPath
+        // A database from before the stride, an activity ingested
+        yield* legacy(
+          path,
+          DRIZZLE,
+          `INSERT INTO raw_files (path, size, mtime_ms)
+           VALUES ('fit/2026/101.fit', 1, 1), ('connect/activities/2026/101.json', 1, 1);
+         INSERT INTO activities (id, sport, start_time, start_local, day, avg_cadence)
+           VALUES (101, 'running', '2026-10-31T06:12:40.000Z', '2026-10-31T07:12:40', '2026-10-31', 161);
+         INSERT INTO samples (activity_id, t, hr) VALUES (101, 0, 120);`
+        )
+        const { sql } = yield* connect(path, yield* migrations)
+        // The FIT file is new again to the ingest; the rest is as it was
+        expect(yield* sql`SELECT path FROM raw_files`).toStrictEqual([
+          { path: 'connect/activities/2026/101.json' },
+        ])
+        expect(yield* sql`SELECT t, hr, step_length_m FROM samples`).toStrictEqual([
+          { t: 0, hr: 120, step_length_m: null },
+        ])
+        expect(
+          yield* sql`SELECT id, cadence, ground_contact_ms FROM activity_summary`
+        ).toStrictEqual([{ id: 101, cadence: 161, ground_contact_ms: null }])
+      }).pipe(Effect.scoped, over(NodeServices.layer))
   )
 })

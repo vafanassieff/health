@@ -42,7 +42,7 @@ layer(withTimeout(Reader.layer), { excludeTestServices: true })('Reader', (test)
         rows: [{ n: 0 }],
         total: 1,
       })
-      expect((yield* reader.query('PRAGMA table_info(samples)')).total).toBe(10)
+      expect((yield* reader.query('PRAGMA table_info(samples)')).total).toBe(14)
       expect(yield* failure('SELECT 1; SELECT 2')).toBe('Only one statement per query.')
       expect(yield* failure('SELECT 1; DELETE FROM daily')).toBe('Only one statement per query.')
       expect((yield* reader.query('SELECT 1 AS one; -- done\n;')).rows).toStrictEqual([{ one: 1 }])
