@@ -1,8 +1,8 @@
 import { describe, expect, it as test } from '@effect/vitest'
-import { Effect, Layer, Schema, String as Str, Array as Arr, Record as Rec } from 'effect'
+import { Effect, Layer, Option, Schema, String as Str, Array as Arr, Record as Rec } from 'effect'
 import { HttpRouter } from 'effect/http'
 
-import type { SettingsJson } from '../features.ts'
+import type { Feature, SettingsJson } from '../features.ts'
 import { Settings } from '../settings.ts'
 
 import * as Mcp from './mcp.ts'
@@ -80,7 +80,30 @@ const coffee = tool(
   { handler: () => Effect.succeed({ cups: 2 }) }
 )
 
-const tools = [echo, write, coffee]
+// A tool whose spec and input follow the parts on, as the guide's topics do
+const menuOf = (on: ReadonlyArray<Feature>) => {
+  const items: ReadonlyArray<string> = on.includes('caffeine') ? ['water', 'coffee'] : ['water']
+  return tool(
+    {
+      name: 'menu',
+      title: 'Menu',
+      description: `One of: ${Arr.join(items, ', ')}`,
+      method: 'GET',
+      path: '/menu/{item}',
+      tags: ['test'],
+      readOnly: true,
+      openWorld: false,
+    },
+    {
+      input: Schema.Struct({ item: Schema.Literals(items) }),
+      handler: ({ item }) => Effect.succeed({ item }),
+    }
+  )
+}
+
+const menu = { ...menuOf(['caffeine']), within: menuOf }
+
+const tools = [echo, write, coffee, menu]
 
 const serve = (features: SettingsJson['features']) => {
   let current: SettingsJson = { theme: 'classic', features }
@@ -165,6 +188,7 @@ const rpc = (
 
 interface Listed {
   readonly name: string
+  readonly description: string
   readonly inputSchema: { readonly type: string; readonly required?: ReadonlyArray<string> }
   readonly annotations: Record<string, boolean | string>
 }
@@ -214,7 +238,11 @@ describe('the MCP', () => {
       [],
       Effect.fnUntraced(function* (fetch) {
         const { result } = yield* answer(yield* fetch('/mcp', rpc('tools/list', {})))
-        expect(Arr.map(result.tools, (listed) => listed.name)).toStrictEqual(['echo', 'write'])
+        expect(Arr.map(result.tools, (listed) => listed.name)).toStrictEqual([
+          'echo',
+          'write',
+          'menu',
+        ])
         const [first, second] = result.tools
         expect(first?.inputSchema.type).toBe('object')
         expect(first?.inputSchema.required).toStrictEqual(['id'])
@@ -273,6 +301,40 @@ describe('the MCP', () => {
     )
   )
 
+  test.effect('lists and calls a tool as the parts on make it', () =>
+    Effect.gen(function* () {
+      const menuWith = (features: SettingsJson['features']) =>
+        withServer(
+          features,
+          Effect.fnUntraced(function* (fetch) {
+            const { result } = yield* answer(yield* fetch('/mcp', rpc('tools/list', {})))
+            const listed = Arr.findFirst(result.tools, (one) => one.name === 'menu')
+            const order = Effect.fnUntraced(function* (item: string) {
+              const called = yield* answer(
+                yield* fetch('/mcp', rpc('tools/call', { name: 'menu', arguments: { item } }))
+              )
+              return called.result.isError === true
+            })
+            return {
+              description: Option.getOrUndefined(listed)?.description,
+              water: yield* order('water'),
+              coffee: yield* order('coffee'),
+            }
+          })
+        )
+      expect(yield* menuWith([])).toStrictEqual({
+        description: 'One of: water',
+        water: false,
+        coffee: true,
+      })
+      expect(yield* menuWith(['caffeine'])).toStrictEqual({
+        description: 'One of: water, coffee',
+        water: false,
+        coffee: false,
+      })
+    })
+  )
+
   test.effect('answers a 2025 client in the session its initialize opens', () =>
     withServer(
       [],
@@ -303,7 +365,7 @@ describe('the MCP', () => {
         const listed = yield* answer(
           yield* post({ id: 2, method: 'tools/list', params: {} }, session)
         )
-        expect(listed.result.tools).toHaveLength(2)
+        expect(listed.result.tools).toHaveLength(3)
         // Without the session: refused
         expect((yield* post({ id: 3, method: 'tools/list', params: {} })).status).toBe(400)
       })
@@ -357,7 +419,11 @@ describe('/api', () => {
       Effect.fnUntraced(function* (fetch) {
         expect((yield* fetch('/api/coffee')).status).toBe(404)
         const document = yield* json<Document>(yield* fetch('/api/openapi.json'))
-        expect(Rec.keys(document.paths)).toStrictEqual(['/echo/{id}', '/things/{id}'])
+        expect(Rec.keys(document.paths)).toStrictEqual([
+          '/echo/{id}',
+          '/things/{id}',
+          '/menu/{item}',
+        ])
         const operation = document.paths['/echo/{id}']?.['get']
         expect(operation?.operationId).toBe('echo')
         expect(
@@ -378,6 +444,20 @@ describe('/api', () => {
       ['caffeine'],
       Effect.fnUntraced(function* (fetch) {
         expect(yield* json(yield* fetch('/api/coffee'))).toStrictEqual({ cups: 2 })
+      })
+    )
+  )
+
+  test.effect('serves a tool as the parts on make it, in its routes and the document', () =>
+    withServer(
+      [],
+      Effect.fnUntraced(function* (fetch) {
+        expect(yield* json(yield* fetch('/api/menu/water'))).toStrictEqual({ item: 'water' })
+        expect((yield* fetch('/api/menu/coffee')).status).toBe(400)
+        const document = yield* json<{
+          paths: Record<string, Record<string, { description: string }>>
+        }>(yield* fetch('/api/openapi.json'))
+        expect(document.paths['/menu/{item}']?.['get']?.description).toBe('One of: water')
       })
     )
   )

@@ -462,6 +462,9 @@ describe('GarminPage', () => {
           .expect(Locator.inside(cardOf('Comment ça marche'), Locator.tag('li')))
           .toHaveCount(5)
         yield* play.expect(Locator.text('Toutes les heures, l')).toExist()
+        // Said in words: no tool name on a page
+        yield* play.expect(Locator.text('ou demande à Claude de synchroniser')).toExist()
+        yield* play.expect(Locator.text('sync_now')).toBeAbsent()
       }).pipe(over(layer))
     })
 

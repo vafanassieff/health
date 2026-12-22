@@ -383,7 +383,7 @@ const HowItWorks = <M>(h: Html.H<M>) =>
             ", permissions 0600), jamais dans la base ni dans les logs. Le mot de passe n'est jamais stocké."
           ),
           h.li(
-            "Toutes les heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles activités (fichiers FIT), le sommeil, la HRV, la readiness, les pesées et le calendrier, puis les range en base. Le MCP lit cette base."
+            "Toutes les heures, l'app renouvelle le jeton si besoin, télécharge les nouvelles activités (fichiers FIT), le sommeil, la HRV, la readiness, les pesées et le calendrier, puis les range en base. Le MCP lit cette base. Pour ne pas attendre : le bouton « Synchroniser maintenant », ou demande à Claude de synchroniser."
           ),
           h.li(
             "Si Garmin coupe la session, cette page et l'outil MCP ",

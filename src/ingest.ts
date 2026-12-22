@@ -34,7 +34,7 @@ import type { ActivitySummary, BodyRow, CalendarMonth, DailyRow } from './connec
 import { Database } from './db.ts'
 import { parseFit } from './fit.ts'
 import type { FitActivity } from './fit.ts'
-import { decodeNote, NoteBodyJson } from './journal/note.ts'
+import { journalRows } from './journal/note.ts'
 import { runMain } from './main.ts'
 import { mealRows } from './meals/meal.ts'
 import { logRows } from './strength/log.ts'
@@ -45,6 +45,7 @@ import {
   body,
   caffeine,
   daily,
+  journal,
   laps,
   meals,
   plannedWorkouts,
@@ -143,9 +144,6 @@ class NotJson extends Schema.TaggedError<NotJson>()('NotJson', {
 }) {}
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
-
-// A note's body as the journal table keeps it: its JSON text
-const encodeBody = Schema.encodeEffect(Schema.fromJsonString(NoteBodyJson))
 
 // The local wall time of an activity: at its FIT file's offset, in Paris for a file without one
 const localOf = (fit: FitActivity) =>
@@ -508,26 +506,9 @@ export class Ingest extends Context.Service<
         return weighIns
       })
 
-      const readJournal = Effect.fnUntraced(function* (pass: Pass) {
-        for (const file of ofKind(pass.changed, 'journal')) {
-          const json = yield* readJson(file.path).pipe(Effect.option)
-          const note = Option.flatMap(json, decodeNote)
-          if (Option.isSome(note)) {
-            const { time, day, text, body: pinned } = note.value
-            const pinnedJson = pinned === undefined ? null : yield* Effect.orDie(encodeBody(pinned))
-            yield* transaction(sql`
-              INSERT INTO journal (time, day, text, body)
-              VALUES (${time}, ${day}, ${text}, ${pinnedJson})
-              ON CONFLICT (time) DO UPDATE SET day = excluded.day, text = excluded.text,
-                body = excluded.body`)
-          }
-          yield* pass.done(file, Option.isNone(note) ? 'not a journal note' : null)
-        }
-      })
-
-      // A table of files of their own (caffeine, meals: a row each; strength_log: a session's
-      // sets): rebuilt from every file of its kind once one of them changed or went (a deleted
-      // file's rows go with it, and its path leaves raw_files)
+      // A table of files of their own (journal, caffeine, meals: a row each; strength_log: a
+      // session's sets): rebuilt from every file of its kind once one of them changed or went (a
+      // deleted file's rows go with it, and its path leaves raw_files)
       const rebuildFiled = Effect.fnUntraced(function* <Row>(
         pass: Pass,
         table: Table<Row>,
@@ -760,7 +741,7 @@ export class Ingest extends Context.Service<
         const days = yield* readDays(pass)
         const garmin = yield* readBody(pass)
         const withings = yield* readWithings(pass)
-        yield* readJournal(pass)
+        yield* rebuildFiled(pass, journal, journalRows)
         yield* rebuildFiled(pass, caffeine, caffeineRows)
         yield* rebuildFiled(pass, meals, mealRows)
         yield* rebuildFiled(pass, strengthLog, logRows)

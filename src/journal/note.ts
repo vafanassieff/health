@@ -1,4 +1,6 @@
-import { Schema, String as Str } from 'effect'
+import { Option, Schema, String as Str } from 'effect'
+
+import type { JournalRow } from '../tables.ts'
 
 import { PAIN_KINDS, PAIN_WHEN, SIDES } from './body-terms.ts'
 
@@ -43,3 +45,30 @@ export const notePath = (time: string) =>
   `journal/${Str.slice(time, 0, 4)}/${Str.replaceAll(time, ':', '-')}.json`
 
 export const decodeNote = Schema.decodeUnknownOption(JournalNoteJson)
+
+// A pinned pain as the journal table keeps it: its JSON text
+const encodeBody = Schema.encodeOption(Schema.fromJsonString(NoteBodyJson))
+
+// The journal table from the note files read (the ingest's part without I/O), and why each refused
+// file was. Two files of the same instant (one copied by hand) make one row: the last one read.
+export const journalRows = (
+  files: ReadonlyArray<{ readonly path: string; readonly json: Option.Option<unknown> }>
+) => {
+  const rows = new Map<string, JournalRow>()
+  const errors = new Map<string, string>()
+  for (const file of files) {
+    const row = Option.flatMap(
+      Option.flatMap(file.json, decodeNote),
+      (note): Option.Option<JournalRow> =>
+        note.body === undefined
+          ? Option.some({ ...note, body: null })
+          : Option.map(encodeBody(note.body), (body) => ({ ...note, body }))
+    )
+    if (Option.isSome(row)) {
+      rows.set(row.value.time, row.value)
+    } else {
+      errors.set(file.path, 'not a journal note')
+    }
+  }
+  return { rows: [...rows.values()], errors }
+}

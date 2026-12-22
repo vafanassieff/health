@@ -113,6 +113,9 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
 
       const tools = yield* Tools
       const activity = yield* tools.getActivity({ id: 101 })
+      // The route's polyline only when asked: it is long
+      expect(activity).not.toHaveProperty('polyline')
+      expect(yield* tools.getActivity({ id: 101, polyline: true })).toHaveProperty('polyline')
       expect(activity).toMatchObject({ name: 'Renamed', decoupling_pct: expect.any(Number) })
       const readiness = yield* tools.dailyReadiness({ day: '2026-10-31', days: 1 })
       expect(readiness).toMatchObject({
@@ -128,6 +131,16 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
 
       const rebuilt = yield* run({ rebuild: true })
       expect(rebuilt).toMatchObject({ files: 5, activities: 2, days: 1 })
+      // A page at a time, newest first
+      const ids = (page: { limit: number; offset?: number }) =>
+        Effect.map(
+          tools.listActivities(page),
+          Arr.map((row) => row['id'])
+        )
+      const both = yield* ids({ limit: 2 })
+      expect(both).toHaveLength(2)
+      expect(yield* ids({ limit: 1, offset: 1 })).toStrictEqual([both[1]])
+      expect(yield* ids({ limit: 1, offset: 2 })).toStrictEqual([])
     })
   )
 
@@ -328,6 +341,12 @@ layer(TestLayer, { excludeTestServices: true })('Ingest', (test) => {
       expect(yield* notes).toStrictEqual(filed)
       yield* run({ rebuild: true })
       expect(yield* notes).toStrictEqual(filed)
+      // A file deleted: its row goes at the next pass
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      yield* fs.remove(path.join(yield* dataDir, 'journal/2024/2024-04-02T18-30-00.000Z.json'))
+      yield* run()
+      expect(yield* notes).toStrictEqual([filed[1]])
     })
   )
 
