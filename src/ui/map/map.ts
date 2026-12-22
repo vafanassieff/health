@@ -37,9 +37,20 @@ setWorkerUrl(workerUrl)
 
 // An Orbite press under reduced motion (°)
 const ORBIT_STEP = 45
-// On a touch screen one finger scrolls the page over the map and two move it: MapLibre's own
-// help, in French
-const GESTURES_FR = {
+// MapLibre's words in French: its buttons' titles, and the gestures' help (on a touch screen one
+// finger scrolls the page over the map and two move it)
+const MAP_FR = {
+  'AttributionControl.ToggleAttribution': 'Afficher ou masquer les crédits',
+  'AttributionControl.MapFeedback': 'Signaler une erreur sur la carte',
+  'FullscreenControl.Enter': 'Plein écran',
+  'FullscreenControl.Exit': 'Quitter le plein écran',
+  'Map.Title': 'Carte',
+  'Marker.Title': 'Repère',
+  'NavigationControl.ResetBearing': 'Remettre le nord en haut',
+  'NavigationControl.ZoomIn': 'Zoomer',
+  'NavigationControl.ZoomOut': 'Dézoomer',
+  'TerrainControl.Enable': 'Afficher le relief',
+  'TerrainControl.Disable': 'Masquer le relief',
   'CooperativeGesturesHandler.WindowsHelpText': 'Ctrl + molette pour zoomer la carte',
   'CooperativeGesturesHandler.MacHelpText': '⌘ + molette pour zoomer la carte',
   'CooperativeGesturesHandler.MobileHelpText': 'Deux doigts pour déplacer la carte',
@@ -96,7 +107,7 @@ export const openMap = (element: HTMLElement, scene: MapScene, events: MapEvents
     fitBoundsOptions: { padding: PADDING },
     attributionControl: { compact: true },
     cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
-    locale: GESTURES_FR,
+    locale: MAP_FR,
     style: styleOf(scene, { palette, ground: scene.ground, origin: window.location.origin }),
   })
   map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right')

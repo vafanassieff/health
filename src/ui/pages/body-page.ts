@@ -332,10 +332,18 @@ export const BodyPageNoDeps = BodyPageDef.make({
         return h.p.class('note').children('Chargement du modèle…')
       }
       if (catalog.tag === 'absent') {
-        return h.p
+        return h.div
           .class('note')
           .children(
-            'Modèle absent : copie le dossier anatomy/ (runner.glb, structures.json) dans le DATA_DIR du serveur.'
+            h.p('Le modèle 3D du corps n’est pas installé sur le serveur.'),
+            h.details
+              .class('install')
+              .children(
+                h.summary('Installation'),
+                h.p(
+                  'Copie le dossier anatomy/ (runner.glb, structures.json) dans le dossier de données du serveur, puis recharge la page.'
+                )
+              )
           )
       }
       if (catalog.tag === 'failed') {
@@ -357,9 +365,7 @@ export const BodyPageNoDeps = BodyPageDef.make({
           h.h1('Carte du corps'),
           h.p
             .class('sub')
-            .children(
-              'Clique là où ça fait mal : la douleur va au journal, Claude la lit avec body_history'
-            )
+            .children('Montre où ça fait mal : la douleur va au journal, où Claude la retrouve')
         ),
         h.nav
           .class('periods')

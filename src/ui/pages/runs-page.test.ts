@@ -82,9 +82,9 @@ describe('RunsPage', () => {
   test.effect('shows the loading line until the runs arrive', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RunsPage, { route: AppRoute.Runs() })
-      assert.strictEqual(play.root.head().title, 'Courses')
+      assert.strictEqual(play.root.head().title, 'Sorties')
       yield* play.expect(Locator.text('Chargement…')).toExist()
-      yield* play.expect(HtmlLocator.role('heading', { name: 'Courses' })).toExist()
+      yield* play.expect(HtmlLocator.role('heading', { name: 'Sorties' })).toExist()
       // The period switch does not wait for the data
       yield* play.expect(periodLink('26 semaines')).toHaveAttribute('aria-current', 'page')
     }).pipe(over(hostOf(() => Effect.never)))
@@ -93,14 +93,16 @@ describe('RunsPage', () => {
   test.effect('says so when the runs do not load', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RunsPage, { route: AppRoute.Runs() })
-      yield* play.expect(HtmlLocator.role('alert')).toHaveText('Les courses ne se chargent pas.')
+      yield* play.expect(HtmlLocator.role('alert')).toHaveText('Les sorties ne se chargent pas.')
     }).pipe(over(hostOf(() => Effect.fail(new Refused({ status: 500, message: 'boom' })))))
   )
 
   test.effect('shows a period without a run', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(RunsPage, { route: AppRoute.Runs() })
-      yield* play.expect(Locator.text('Aucune course sur la période.')).toExist()
+      yield* play
+        .expect(HtmlLocator.role('link', { name: 'Toutes les séances →' }))
+        .toHaveAttribute('href', '/activities')
       yield* play.expect(HtmlLocator.role('table')).toBeAbsent()
       yield* play.expect(Locator.className('facts')).toHaveText(/Plus longue sortie\s*–/u)
     }).pipe(over(hostOf((span) => Effect.succeed(runsView(span, [])))))
@@ -127,23 +129,24 @@ describe('RunsPage', () => {
       yield* play
         .expect(Locator.className('sub').pipe(Locator.inside(Locator.className('heading'))))
         .toHaveText('21 sorties depuis le 1er janvier · 240 km · 26 h · 5 100 m de D+')
-      yield* play.expect(Locator.text('2 · 52 dernières semaines')).toExist()
+      yield* play.expect(Locator.text('52 dernières semaines')).toExist()
       // Against the 4 weeks before: more distance, a faster pace, the same heart rate
       yield* play.expect(Locator.text("▲ 11,5 km  vs les 4 semaines d'avant")).toExist()
       yield* play.expect(Locator.text("▼ 0:15 /km plus rapide vs les 4 semaines d'avant")).toExist()
       yield* play.expect(Locator.text("= les 4 semaines d'avant")).toExist()
-      // A run links to its activity, under its name or its sport's
+      // The runs one by one are in Séances, the longest links to its activity
       yield* play
-        .expect(HtmlLocator.role('link', { name: 'Sortie longue' }))
-        .toHaveAttribute('href', '/activities/12')
-      yield* play
-        .expect(HtmlLocator.role('link', { name: 'Trail' }))
-        .toHaveAttribute('href', '/activities/11')
+        .expect(
+          HtmlLocator.role('link', {
+            name: 'Les 2 sorties de la période, une à une, sont dans Séances →',
+          })
+        )
+        .toHaveAttribute('href', '/activities')
       yield* play
         .expect(HtmlLocator.role('link', { name: '12,3 km' }))
         .toHaveAttribute('href', '/activities/12')
       yield* play.expect(Locator.text('Prédictions Garmin du lun. 9 mars')).toExist()
-      yield* play.expect(HtmlLocator.role('row')).toHaveCount(3)
+      yield* play.expect(HtmlLocator.role('link', { name: 'Sortie longue' })).toBeAbsent()
     }).pipe(over(hostOf((span) => Effect.succeed(runsView(span, RUNS)), asked)))
   })
 
@@ -151,12 +154,12 @@ describe('RunsPage', () => {
     const asked: Array<RunsSpan> = []
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-      yield* play.expect(Locator.text('2 · 26 dernières semaines')).toExist()
+      yield* play.expect(Locator.text('26 dernières semaines')).toExist()
       const href = AppRoute.Runs.href({ search: { span: 'all' } })
       yield* play.expect(periodLink('Tout')).toHaveAttribute('href', href)
       const router = yield* Router.Router
       yield* router.navigate(href)
-      yield* play.expect(Locator.text('2 · depuis la première course')).toExist()
+      yield* play.expect(Locator.text('depuis la première sortie')).toExist()
       yield* play.expect(periodLink('Tout')).toHaveAttribute('aria-current', 'page')
       assert.deepStrictEqual(asked, [26, 'all'])
     }).pipe(

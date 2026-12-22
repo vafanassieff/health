@@ -33,7 +33,7 @@ export const LoginPage = Html.component({
       .children(
         h.div.class('card').children(
           h.h1('Health'),
-          h.p.class('sub').children("Le mot de passe de l'app (le même que le jeton du MCP)."),
+          h.p.class('sub').children("Le mot de passe de l'app, le même que celui donné à Claude."),
           h.form
             .class('stack')
             .attrs({ method: 'post', action: '/auth/login' })

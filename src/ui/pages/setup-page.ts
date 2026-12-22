@@ -34,7 +34,7 @@ export const SetupPage = Html.component({
           h.p
             .class('sub')
             .children(
-              "Choisis le mot de passe de l'app. Il protège tes données, et c'est aussi le jeton du MCP. Seul son hash est gardé, sur le serveur."
+              "Choisis le mot de passe de l'app. Il protège tes données, et Claude s'en sert aussi pour les lire. Seule son empreinte est gardée, sur le serveur."
             ),
           h.form
             .class('stack')

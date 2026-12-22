@@ -20,7 +20,7 @@ const StrengthSessionPageNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  head: () => [Head.title('Séance')],
+  head: () => [Head.title('Séance de renfo')],
   view: (h) => {
     // The session last read stays up when a later read fails: a run under way is not taken off
     // the screen by a gym's network

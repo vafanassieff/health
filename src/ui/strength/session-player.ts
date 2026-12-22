@@ -247,7 +247,7 @@ const Overview = Def.fragment((h, session: SessionRun) => {
   const drills = Arr.filter(session.steps, (step) => !step.logged).length
   return h.div.class('player').children(
     h.p.class('player-block').children(session.subtitle),
-    h.h1(session.title),
+    h.h1.class('as-is').children(session.title),
     h.p
       .class('sub')
       .children(
@@ -333,7 +333,7 @@ const Summary = Def.fragment((h, model: Model) => {
   const started = startedMs(run)
   return h.div.class('player').children(
     h.p.class('player-block').children('Terminé'),
-    h.h1(session.title),
+    h.h1.class('as-is').children(session.title),
     h.div
       .class('grid', 'cols-3', 'player-totals')
       .children(
@@ -464,7 +464,7 @@ const Work = Def.fragment((h, model: Model, current: NonNullable<ReturnType<type
   return h.div.class('player-work').children(
     Demonstration(h, { demo: exercise?.demo ?? step.demo, name: step.name }),
     h.p.class('player-block').children(setLabel(step)),
-    h.h1.class('player-name').children(step.name),
+    h.h1.class('player-name', 'as-is').children(step.name),
     h.p.class('player-target').children(targetLabel(step, exercise)),
     exercise !== undefined &&
       exercise.flag !== null &&

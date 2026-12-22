@@ -67,7 +67,7 @@ const AccessPageNoDeps = Html.component({
       h.p
         .class('sub')
         .children(
-          'Les applications autorisées à lire tes données par le MCP. Changer le mot de passe les révoque toutes.'
+          'Les applications autorisées à lire tes données, Claude en tête. Changer le mot de passe les révoque toutes.'
         ),
       AsyncResult.match(h.queries.access, {
         onInitial: () => [h.p.class('muted').children('Chargement…')],
@@ -107,10 +107,11 @@ const AccessPageNoDeps = Html.component({
                   ),
               model.failed && h.p.attr('role', 'alert').children('L’accès n’a pas pu être révoqué.')
             ),
-          h.section
-            .class('card')
+          // The command and its steps, folded under their name
+          h.details
+            .class('card', 'install')
             .children(
-              h.h2('Connecter Claude Code'),
+              h.summary('Installation : connecter Claude Code'),
               h.ol
                 .class('steps')
                 .children(

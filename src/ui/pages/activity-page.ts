@@ -60,12 +60,12 @@ const Fact = <M>(h: Html.H<M>, label: string, value: string, unit?: string) =>
 
 const NotFound = <M>(h: Html.H<M>) =>
   h.main(
-    h.h1('Activité introuvable'),
+    h.h1('Séance introuvable'),
     h.p
       .class('note')
       .children(
         "Elle n'est pas (encore) en base. ",
-        h.a.attr('href', AppRoute.Runs.href()).children('Retour aux courses')
+        h.a.attr('href', AppRoute.Activities.href()).children('Retour aux séances')
       )
   )
 
@@ -252,7 +252,7 @@ const ActivityPageNoDeps = Html.component({
   },
   head: ({ queries }) => [
     Head.title(
-      (AsyncResult.isSuccess(queries.activity) ? queries.activity.value?.name : null) ?? 'Activité'
+      (AsyncResult.isSuccess(queries.activity) ? queries.activity.value?.name : null) ?? 'Séance'
     ),
   ],
   view: (h, model) => {
@@ -373,12 +373,8 @@ const ActivityPageNoDeps = Html.component({
       return h.main(
         h.p
           .class('note')
-          .children(
-            h.a
-              .attr('href', a.on_foot ? AppRoute.Runs.href() : AppRoute.Home.href())
-              .children(`← ${a.on_foot ? 'Courses' : 'Stats'}`)
-          ),
-        h.h1(a.name ?? sport(a.sport)),
+          .children(h.a.attr('href', AppRoute.Activities.href()).children('← Séances')),
+        h.h1.class('as-is').children(a.name ?? sport(a.sport)),
         h.p
           .class('sub')
           .children(

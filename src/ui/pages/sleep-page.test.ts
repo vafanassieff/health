@@ -159,7 +159,7 @@ describe('SleepPage', () => {
         /^HRV :/u,
         /^Score :/u,
         /^FC au repos :/u,
-        /^Body battery au réveil :/u,
+        /^Body Battery au réveil :/u,
       ]) {
         yield* play.expect(chart(name)).toExist()
       }

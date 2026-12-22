@@ -4,7 +4,7 @@ import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { RUNS_SPANS } from '../../api/periods.ts'
-import { dayLabel, duration, fmt, localTime, pace, sport } from '../../format.ts'
+import { dayLabel, duration, fmt, pace, sport } from '../../format.ts'
 import type { RunPeriod, RunRow, RunsSpan, RunsView } from '../../stats.ts'
 import { LineChart } from '../charts/line-chart.ts'
 import { zoneParts } from '../charts/parts.ts'
@@ -14,14 +14,15 @@ import { StackedColumns } from '../charts/stacked-columns.ts'
 import { GetRuns } from '../queries/get-runs.ts'
 import { AppRoute } from '../routes.ts'
 
-// Running: the last 4 weeks against the 4 before, 26 weeks of distance, each run's pace, the time
-// per HR zone, the records and Garmin's race predictions, every run of the period
+// Sorties, Entraînement's running trends: the last 4 weeks against the 4 before, 26 weeks of
+// distance, each run's pace, the time per HR zone, the records and Garmin's race predictions. The
+// runs themselves are listed once, in Séances (the activities page)
 
 const SPAN_LABEL: Record<RunsSpan, string> = { 26: '26 semaines', 52: '1 an', all: 'Tout' }
 const SPAN_TEXT: Record<RunsSpan, string> = {
   26: '26 dernières semaines',
   52: '52 dernières semaines',
-  all: 'depuis la première course',
+  all: 'depuis la première sortie',
 }
 
 // The change against the 4 weeks before, worded for its direction
@@ -134,46 +135,6 @@ const Records = <M>(h: Html.H<M>, view: RunsView) => {
     )
 }
 
-const RunsTable = <M>(h: Html.H<M>, runs: ReadonlyArray<RunRow>) =>
-  h.div
-    .class('table-wrap')
-    .children(
-      h.table(
-        h.thead(
-          h.tr(
-            h.th('Jour'),
-            h.th('Nom'),
-            h.th.class('num').children('km'),
-            h.th.class('num').children('Durée'),
-            h.th.class('num').children('Allure'),
-            h.th.class('num').children('FC moy.'),
-            h.th.class('num').children('D+'),
-            h.th.class('num').children('Charge')
-          )
-        ),
-        h.tbody(
-          Arr.map(runs, (run) =>
-            h.tr
-              .key(String(run.id))
-              .children(
-                h.td(
-                  dayLabel(run.day),
-                  ' ',
-                  h.span.class('muted').children(localTime(run.start_local))
-                ),
-                h.td(h.a.attr('href', activityHref(run)).children(name(run))),
-                h.td.class('num').children(fmt(run.distance_km, 1)),
-                h.td.class('num').children(duration(run.moving_s)),
-                h.td.class('num').children(pace(run.pace_s)),
-                h.td.class('num').children(fmt(run.avg_hr)),
-                h.td.class('num').children(fmt(run.ascent_m)),
-                h.td.class('num').children(fmt(run.training_load))
-              )
-          )
-        )
-      )
-    )
-
 // The period's sections. Their words follow the span the data was read for, which is the one
 // asked once the query has caught up with the link.
 const Sections = <M>(h: Html.H<M>, view: RunsView) => {
@@ -228,7 +189,7 @@ const Sections = <M>(h: Html.H<M>, view: RunsView) => {
           .style({ marginTop: '0' })
           .children(
             h.h2('Temps par zone de FC'),
-            h.p.class('sub').children('Toutes les courses des 28 derniers jours'),
+            h.p.class('sub').children('Toutes les sorties des 28 derniers jours'),
             SegmentedBar(h, {
               key: 'zones',
               props: {
@@ -240,14 +201,16 @@ const Sections = <M>(h: Html.H<M>, view: RunsView) => {
           )
       ),
     Records(h, view),
-    h.section
-      .class('card')
+    h.p
+      .class('note')
       .children(
-        h.h2('Toutes les sorties'),
-        h.p.class('sub').children(`${fmt(view.runs.length)} · ${text}`),
-        view.runs.length === 0
-          ? h.p.class('note muted').children('Aucune course sur la période.')
-          : RunsTable(h, view.runs)
+        h.a
+          .attr('href', AppRoute.Activities.href())
+          .children(
+            view.runs.length === 0
+              ? 'Toutes les séances →'
+              : `Les ${fmt(view.runs.length)} sorties de la période, une à une, sont dans Séances →`
+          )
       ),
   ]
 }
@@ -263,14 +226,14 @@ const RunsPageNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  head: () => [Head.title('Courses')],
+  head: () => [Head.title('Sorties')],
   view: (h) => {
     const { span } = h.props.route.search
     const runs = h.queries.runs
     return h.main(
       h.div.class('heading').children(
         h.div(
-          h.h1('Courses'),
+          h.h1('Sorties'),
           AsyncResult.isSuccess(runs) &&
             h.p
               .class('sub')
@@ -294,7 +257,7 @@ const RunsPageNoDeps = Html.component({
       ),
       AsyncResult.match(runs, {
         onInitial: () => h.p.class('muted').children('Chargement…'),
-        onFailure: () => h.p.attr('role', 'alert').children('Les courses ne se chargent pas.'),
+        onFailure: () => h.p.attr('role', 'alert').children('Les sorties ne se chargent pas.'),
         onSuccess: ({ value }) => Sections(h, value),
       })
     )

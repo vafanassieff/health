@@ -4,7 +4,7 @@ import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { INSIGHT_MIN_DAYS, SLEEP_PERIODS } from '../../api/periods.ts'
-import { clock, dayLabel, fmt, hours, longDay } from '../../format.ts'
+import { clock, dayLabel, fmt, hours, hrvStatus, longDay } from '../../format.ts'
 import type { SleepAverages, SleepNight, SleepSpan, SleepView } from '../../stats.ts'
 import { LineChart } from '../charts/line-chart.ts'
 import { STAGES, stageParts } from '../charts/parts.ts'
@@ -41,14 +41,6 @@ const BEFORE_LABEL: Record<SleepSpan, string | null> = {
   90: 'aux 90 nuits d’avant',
   365: 'à l’année d’avant',
   all: null,
-}
-
-const HRV_STATUS: Record<string, string> = {
-  BALANCED: 'équilibrée',
-  UNBALANCED: 'déséquilibrée',
-  LOW: 'basse',
-  POOR: 'faible',
-  NONE: '–',
 }
 
 const Change = <M>(
@@ -153,13 +145,13 @@ const LastNight = <M>(h: Html.H<M>, night: SleepNight) => {
             .children(
               low !== null && high !== null
                 ? `plage habituelle ${fmt(low)}–${fmt(high)}${night.hrv !== null && !Num.between(night.hrv, { minimum: low, maximum: high }) ? ', en dehors' : ''}`
-                : (HRV_STATUS[night.hrv_status ?? 'NONE'] ?? night.hrv_status)
+                : hrvStatus(night.hrv_status)
             )
         ),
         fact('FC au repos', fmt(night.resting_hr), 'bpm'),
         fact('Respiration', fmt(night.respiration_avg), '/min'),
         fact('SpO2', fmt(night.spo2_avg), '%'),
-        fact('Body battery au réveil', fmt(night.body_battery_wake), '/ 100'),
+        fact('Body Battery au réveil', fmt(night.body_battery_wake), '/ 100'),
         night.nap_s !== null &&
           night.nap_s > 0 &&
           h.div(
@@ -346,9 +338,9 @@ const Sections = <M>(h: Html.H<M>, view: SleepView, analysis: boolean) => {
         }),
         Measure(h, {
           key: 'body-battery',
-          heading: 'Body battery au réveil',
+          heading: 'Body Battery au réveil',
           sub: 'Sur 100',
-          title: 'Body battery au réveil',
+          title: 'Body Battery au réveil',
           nights: view.nights,
           value: (n) => n.body_battery_wake,
         })
