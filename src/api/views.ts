@@ -16,6 +16,8 @@ import type { Slug } from '../races/slug.ts'
 import { Terrain } from '../races/terrain.ts'
 import { boundsOf, demFor, orthoFor } from '../races/terrarium.ts'
 import { Stats } from '../stats.ts'
+import { moveLibrary } from '../strength/library.ts'
+import type { LibraryQuery } from '../strength/library.ts'
 import type { LogSource } from '../strength/log.ts'
 import { Strength } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
@@ -170,6 +172,10 @@ export type StrengthRunView = Effect.Success<ReturnType<typeof strengthRun>>
 // Every exercise the app runs, with how it is shown done (the exercises' page)
 export const strengthLibrary = Strength.use((service) => service.library)
 export type StrengthLibraryView = Effect.Success<typeof strengthLibrary>
+
+// The exercise library, by muscle, equipment and words
+export const strengthMoves = (query: LibraryQuery) => Effect.sync(() => moveLibrary(query))
+export type StrengthMovesView = Effect.Success<ReturnType<typeof strengthMoves>>
 
 export const races = Races.use((service) => service.list)
 export type RacesView = Effect.Success<typeof races>

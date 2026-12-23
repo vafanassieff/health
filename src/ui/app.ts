@@ -25,6 +25,7 @@ import { SettingsPage } from './pages/settings-page.ts'
 import { SetupPage } from './pages/setup-page.ts'
 import { SleepPage } from './pages/sleep-page.ts'
 import { StrengthExercisesPage } from './pages/strength-exercises-page.ts'
+import { StrengthMovesPage } from './pages/strength-moves-page.ts'
 import { StrengthPage } from './pages/strength-page.ts'
 import { StrengthSessionPage } from './pages/strength-session-page.ts'
 import { GetSettings } from './queries/get-settings.ts'
@@ -109,6 +110,7 @@ const AppNoDeps = Html.component({
             Strength: (route) => StrengthPage(h, { key, props: { route } }),
             StrengthSession: (route) => StrengthSessionPage(h, { key, props: { route } }),
             StrengthExercises: () => StrengthExercisesPage(h, { key }),
+            StrengthMoves: (route) => StrengthMovesPage(h, { key, props: { route } }),
             Nutrition: (route) => NutritionPage(h, { key, props: { route } }),
             Caffeine: () => CaffeinePage(h, { key }),
             Garmin: (route) => GarminPage(h, { key, props: { route } }),

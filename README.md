@@ -509,9 +509,11 @@ src/
                         pain rule (pain.ts), a session as a workout (workout.ts), the next loads
                         (loads.ts), the home sessions with a chair (home.ts), a session as the
                         player's steps (steps.ts), the logbook's files and rows (log.ts), the
-                        exercises' animations (demos.ts, animated.ts), all without I/O; strength.ts (the programme's file, the week, the page's view,
-                        the player's session), logbook.ts (the logbook's and machines' files),
-                        demo-media.ts (the animations fetched from Garmin and kept)
+                        exercises' demonstrations (demos.ts, animated.ts, studio-types.ts,
+                        studio-moves.ts), all without I/O; strength.ts (the programme's file, the
+                        week, the page's view, the player's session), logbook.ts (the logbook's
+                        and machines' files), demo-media.ts (the animations fetched from Garmin
+                        and kept)
   anatomy/              the body map's model: its catalog, search and checks (catalog.ts), the
                         files in DATA_DIR/anatomy served read-only (anatomy.ts)
 ```
@@ -588,22 +590,32 @@ src/
     − and +, how it felt (easy, right, hard), the rest counted down with three beeps and the next
     set under it; per side, left then right. The load moves set by set with the last one, the
     screen stays on, a reload resumes the session; the end goes to the logbook, with a note.
-  - Each exercise shown done: Garmin Connect's animation when it is exactly the exercise (a 3D
-    model, five angles to choose from, looping without sound): the same legs (one or two), the
-    same knee, the same support; else the app's own: a 3D mannequin in the same manner (a grey
-    body, an orange shirt, black shorts, dark shoes, on white with its shadow) doing the
-    exercise's own movement (`strength/moves.ts`, in profile, from the front or from above, its
-    feet and hands placed where they go) with the chair, wall, step, bench, weights or cable
-    around it, at the exercise's tempo. The body is Quaternius's rigged mannequin (CC0,
-    `public/models/mannequin.glb`, stripped of its animations by `scripts/mannequin.py`), its
-    bones turned each frame so its joints land on the drawing's: the trunk rigid, each limb solved
-    for its own lengths and bent the way the drawing bends, a hand flat on the floor, closed on a
-    handle (three.js, one renderer for the page, `ui/strength/move-3d-engine.ts`). The server
-    fetches an animation from Garmin's public catalog the first time it is shown and keeps it in
-    `data/demos/` (left out of the backups): the browser asks nobody else. The next exercise plays
-    small during the rest.
+  - Each exercise shown done in 3D: Garmin Connect's animation whenever Garmin has the movement (a
+    3D model, five angles to choose from, looping without sound), a close variant with a note under
+    it of what to do differently (dumbbells for the bar, the chair, one leg, the knee bent); else,
+    for the 17 movements Garmin's catalog does not have, the app's studio mannequin in Garmin's
+    manner (a smooth pewter body, an orange t-shirt, black shorts, running shoes with white soles,
+    on white with a soft shadow) doing the exercise's own movement with the chair, wall, step,
+    bench, mat or cable around it, at the exercise's tempo: each move a pose computed at any instant
+    of its loop (`strength/studio-moves.ts`), the body MakeHuman's rigged human (CC0 mesh, MIT rig,
+    via OpenGym3D; `public/models/garmin-mannequin.glb`, built by `scripts/build-mannequin.py` with
+    Garmin's featureless head and running shoes), its bones turned each frame: the spine and the
+    neck curved over their bones, each limb solved toward its ankle or wrist, an elbow pinned where
+    a plank puts it, the foot set from its shin and never turned back (three.js, one renderer for
+    the page, `ui/strength/move-3d-engine.ts`). It loops with a pause, half speed, five camera
+    presets and a drag to turn round it. The server fetches an animation from Garmin's public
+    catalog the first time it is shown and keeps it in `data/demos/` (left out of the backups): the
+    browser asks nobody else. The next exercise plays small during the rest.
   - `/renfo/exercices`: every exercise the sessions use, warm-ups and stretches included, each
-    with its animation (tapped to play) and how to do it.
+    with its demonstration (tapped to play) and how to do it. When the demonstration is a variant
+    or the mannequin, a link to the exercise's own video on MoveKit's site.
+  - `/renfo/bibliotheque`: 697 exercises in French, by muscle, equipment (or what a chair at home is
+    enough for) and name: how to do it, the muscles, the level. The data are
+    [MoveKit](https://movekit.com)'s open exercise database,
+    [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (`strength/movekit.json`, a selection
+    of its fields, rewritten by `scripts/movekit.mjs <release tag>`). Its videos are not under that
+    licence: the app embeds and keeps none, and links to the page that plays each. 80 exercises are
+    shown in the app too, by the same movement's Garmin animation or mannequin.
   - The next load of each exercise, by double progression: every set at the reps without a hard
     one, one step up (a bar's 2.5 kg, a dumbbell's 2, a machine's 5 or its own step); a set two
     reps short, one step down; else the same. New reps are carried by the estimated 1RM and the

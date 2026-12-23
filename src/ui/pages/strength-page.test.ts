@@ -479,6 +479,9 @@ describe('StrengthPage', () => {
         .expect(link('Tous les exercices, montrés en animation →'))
         .toHaveAttribute('href', '/renfo/exercices')
       yield* play
+        .expect(link('La bibliothèque, par muscle et par matériel →'))
+        .toHaveAttribute('href', '/renfo/bibliotheque')
+      yield* play
         .expect(Locator.text('Le programme par défaut du 24/11/2026', { exact: false }))
         .toHaveText(/Doses de la phase « Bloc marathon de Paris »\.$/u)
       yield* play.expect(Locator.className('renfo-session')).toHaveCount(2)

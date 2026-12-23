@@ -1,19 +1,22 @@
-import { Array as Arr, String as Str, pipe } from 'effect'
 import {
+  ACESFilmicToneMapping,
   Bone,
   BoxGeometry,
   BufferGeometry,
   Color,
   CylinderGeometry,
   DirectionalLight,
+  Euler,
   Group,
   HemisphereLight,
   Matrix4,
   Mesh,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  PMREMGenerator,
   Quaternion,
   Scene,
   ShadowMaterial,
@@ -22,681 +25,1413 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
-import type { Object3D } from 'three'
+import type { Object3D, Texture } from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-import { lengthOf, poseAt } from '../../strength/moves.ts'
-import type { Move, Prop } from '../../strength/moves.ts'
-import { fixedShapes, joints3, movingShapes, viewOf } from '../../strength/moves3d.ts'
-import type { Joints3, Shape3, V3 } from '../../strength/moves3d.ts'
+import { studioPoseAt } from '../../strength/studio-types.ts'
+import type {
+  HandStyle,
+  LimbTarget,
+  Pose3D,
+  StudioMove,
+  StudioProp,
+  V3,
+} from '../../strength/studio-types.ts'
 
-// The drawn moves done by a 3D mannequin in the manner of a coach app's (a smooth grey body, an
-// orange shirt, black shorts, dark shoes, on white with its shadow). The body is Quaternius's
-// rigged mannequin (CC0, public/models/mannequin.glb, scripts/mannequin.py), its bones turned
-// each frame so that its joints land where the drawn move puts them: the trunk rigid, each arm
-// and leg solved for its own lengths toward the wrist or the ankle, bending the way the drawing
-// bends. One WebGL renderer for every figure on the page, each drawn into its own canvas, the
-// ones off screen left alone; a still one drawn once.
+// The studio moves (strength/studio-moves.ts) done by a 3D mannequin in the manner of Garmin
+// Connect's animations: a smooth dark-pewter body, an orange t-shirt, black shorts, running shoes
+// with white soles, on white with a soft shadow and a studio's reflections. The body is MakeHuman's
+// rigged human (public/models/garmin-mannequin.glb, scripts/build-mannequin.py), its 66 bones
+// turned each frame to the move's pose: the pelvis placed, the spine and the neck curved over
+// their bones, each leg and arm solved toward its ankle or wrist (an elbow pinned where a plank
+// puts it), the foot set from the shin it hangs from, the fingers relaxed, closed or flat. One
+// WebGL renderer for every figure on the page, each drawn into its own canvas, framed on what its
+// move reaches; the ones off screen left alone, a paused or still one drawn once.
 
-const FOV = 30
-const MODEL_URL = '/models/mannequin.glb'
-// The model (1.83 m) to the drawn body's size: its hip joints at 0.91 m standing
-const MODEL_SCALE = 0.976
-// The drawn foot is a line 4 cm over the sole; the model's ankle is 10 cm over it
-const ANKLE_LIFT = 0.06
-// A limb bent less than this (degrees) turns with the trunk; more, the way its middle joint points
-const STRAIGHT = 4
-const BENT = 16
-// The fingers' bend at their three joints (degrees): relaxed, or closed on a handle
-const CURL = { relaxed: [18, 28, 18], grip: [70, 90, 60] } as const
-const THUMB = { relaxed: 8, grip: 30 } as const
+const MODEL_URL = '/models/garmin-mannequin.glb'
+const FOV = 28
+const DEG = Math.PI / 180
+const Y_UP = new Vector3(0, 1, 0)
+const X_LEFT = new Vector3(1, 0, 0)
+const Z_FWD = new Vector3(0, 0, 1)
 
-// Its colours (linear, as the shader takes them)
+const vec = (v: V3) => new Vector3(v[0], v[1], v[2])
+
 const linear = (hex: number) => {
   const c = new Color(hex)
   return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`
 }
-// Which garment covers a point of the body, from where it is in the model's rest pose (metres,
-// Y up, +X its left, +Z its front; standing in T, hip joints at 0.93, shoulders at 1.44)
-const GARMENTS = `
-vec3 garment(vec3 p) {
-  float side = abs(p.x);
-  if (p.y < 0.026) return ${linear(0xe4e2dc)};
-  if (p.y < 0.135) return ${linear(0x2c2d30)};
-  bool neck = p.y > 1.465 && length(vec2(p.x, p.z + 0.02)) < 0.078;
-  float top = side > 0.1 ? 1.58 : 1.515;
-  if (p.y > 0.955 && p.y < top && side < 0.335 && !neck) return ${linear(0xf2772a)};
-  if (p.y > 0.7 && p.y < 1.0 && side < 0.3) return ${linear(0x1d1d1f)};
-  return ${linear(0x8f9194)};
+
+// Per-pixel anti-aliased Garmin garment shader (color + roughness + metalness + clearcoat)
+const GARMIN_GARMENT_GLSL = /* glsl */ `
+struct Garment {
+  vec3 color;
+  float roughness;
+  float metalness;
+  float clearcoat;
+};
+
+float aaStep(float edge, float val) {
+  float w = max(fwidth(val), 0.0012);
+  return smoothstep(edge - w, edge + w, val);
+}
+
+Garment garminGarment(vec3 p) {
+  float ax = abs(p.x);
+  // Base: Garmin glossy dark-pewter studio mannequin skin
+  Garment g = Garment(${linear(0x52555b)}, 0.25, 0.12, 0.42);
+
+  // Running shoes (curved ankle collar, satin charcoal upper, crisp white cushioned midsole)
+  float collar = 0.084 + 0.014 * smoothstep(0.02, 0.085, p.z) + 0.008 * smoothstep(-0.01, -0.04, p.z);
+  float inShoe = (1.0 - aaStep(collar, p.y)) * (1.0 - aaStep(0.32, ax));
+  if (inShoe > 0.001) {
+    float soleH = 0.023 + 0.004 * smoothstep(-0.02, 0.05, -p.z);
+    float isSole = 1.0 - aaStep(soleH, p.y);
+    float isTread = 1.0 - aaStep(0.0045, p.y);
+    float isHeel = smoothstep(0.01, -0.02, p.z) * smoothstep(0.028, 0.055, p.y) * (1.0 - aaStep(0.072, p.y));
+    vec3 upperCol = mix(${linear(0x212328)}, ${linear(0x63676e)}, isHeel * 0.65);
+    vec3 soleCol = mix(${linear(0xeeede8)}, ${linear(0x2b2d32)}, isTread);
+    vec3 shoeCol = mix(upperCol, soleCol, isSole);
+    g.color = mix(g.color, shoeCol, inShoe);
+    g.roughness = mix(g.roughness, mix(0.58, 0.72, isSole), inShoe);
+    g.metalness = mix(g.metalness, 0.04, inShoe);
+    g.clearcoat = mix(g.clearcoat, 0.05, inShoe);
+  }
+
+  // Athletic shorts (matte charcoal-black with Garmin's signature medium-grey hem trim)
+  float hem = 0.728 + 0.010 * smoothstep(0.10, 0.19, ax);
+  float inShorts = aaStep(hem, p.y) * (1.0 - aaStep(0.968, p.y)) * (1.0 - aaStep(0.245, ax));
+  if (inShorts > 0.001) {
+    float isTrim = 1.0 - aaStep(hem + 0.014, p.y);
+    vec3 col = mix(${linear(0x1b1c20)}, ${linear(0x52565e)}, isTrim);
+    g.color = mix(g.color, col, inShorts);
+    g.roughness = mix(g.roughness, 0.86, inShorts);
+    g.metalness = mix(g.metalness, 0.0, inShorts);
+    g.clearcoat = mix(g.clearcoat, 0.0, inShorts);
+  }
+
+  // Athletic orange t-shirt (crew neck, short sleeves to mid-bicep, hem over waistband)
+  float neckY = 1.464 - 0.032 * smoothstep(0.02, 0.095, p.z) + 0.014 * smoothstep(-0.01, -0.055, p.z);
+  float neckR = length(vec2(p.x, (p.z - 0.028) * 1.15));
+  float inNeck = aaStep(neckY, p.y) * (1.0 - aaStep(0.088, neckR));
+  float alongArm = (ax - 0.201) * 0.6665 + (p.y - 1.379) * -0.7455;
+  float torsoZone = aaStep(0.958, p.y) * (1.0 - aaStep(1.495, p.y)) * (1.0 - aaStep(0.215, ax));
+  float sleeveZone = aaStep(0.155, ax) * aaStep(1.16, p.y) * (1.0 - aaStep(0.130, alongArm));
+  float inShirt = clamp(max(torsoZone, sleeveZone) * (1.0 - inNeck), 0.0, 1.0);
+  if (inShirt > 0.001) {
+    float collarEdge = smoothstep(0.088, 0.100, neckR) * (1.0 - smoothstep(0.100, 0.112, neckR)) * aaStep(neckY - 0.015, p.y);
+    vec3 shirtCol = mix(${linear(0xf06514)}, ${linear(0xc84c08)}, collarEdge * 0.45);
+    g.color = mix(g.color, shirtCol, inShirt);
+    g.roughness = mix(g.roughness, 0.84, inShirt);
+    g.metalness = mix(g.metalness, 0.0, inShirt);
+    g.clearcoat = mix(g.clearcoat, 0.0, inShirt);
+  }
+
+  return g;
 }
 `
 
-const BODY = new MeshStandardMaterial({ roughness: 0.62, metalness: 0 })
-BODY.onBeforeCompile = (shader) => {
-  shader.vertexShader = pipe(
-    shader.vertexShader,
-    Str.replace('#include <common>', '#include <common>\nvarying vec3 vRest;'),
-    Str.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;')
-  )
-  shader.fragmentShader = pipe(
-    shader.fragmentShader,
-    Str.replace('#include <common>', `#include <common>\nvarying vec3 vRest;\n${GARMENTS}`),
-    Str.replace(
-      '#include <color_fragment>',
-      '#include <color_fragment>\ndiffuseColor.rgb = garment(vRest);'
-    )
-  )
-}
-
-// The props the hands hold
-const GRIPPED = new Set<Prop['kind']>(['dumbbells', 'dumbbell', 'barbell', 'cable'])
-
-const PROP = new MeshStandardMaterial({ color: 0xd9d6d0, roughness: 0.85 })
-const PAD = new MeshStandardMaterial({ color: 0x3a3a3c, roughness: 0.7 })
-const STEEL = new MeshStandardMaterial({ color: 0x5b5e63, roughness: 0.35, metalness: 0.6 })
-const CABLE = new MeshStandardMaterial({ color: 0x2f5bd3, roughness: 0.5 })
-
-const Y = new Vector3(0, 1, 0)
-const vec = (p: V3) => new Vector3(p[0], p[1], p[2])
-
-// A bar from `a` to `b`, along its Y axis
-const between = (mesh: Mesh, a: Vector3, b: Vector3) => {
-  mesh.position.copy(a).lerp(b, 0.5)
-  const direction = b.clone().sub(a)
-  if (direction.lengthSq() > 1e-9) {
-    mesh.quaternion.setFromUnitVectors(Y, direction.normalize())
+const createBodyMaterial = () => {
+  const mat = new MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 1,
+    metalness: 1,
+    clearcoat: 1,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 0.9,
+  })
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nvarying vec3 vRest;\n${GARMIN_GARMENT_GLSL}`
+      )
+      .replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\nGarment _g = garminGarment(vRest);\ndiffuseColor.rgb = _g.color;'
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = _g.roughness;'
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        '#include <metalnessmap_fragment>\nmetalnessFactor = _g.metalness;'
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        '#include <lights_physical_fragment>\nmaterial.clearcoat = _g.clearcoat; material.clearcoatRoughness = 0.24;'
+      )
   }
+  return mat
 }
 
-// --- The rig
+// Shared studio materials
+let bodyMaterial: MeshPhysicalMaterial | null = null
+const getBodyMaterial = () => (bodyMaterial ??= createBodyMaterial())
 
-// The rotation whose Y axis is `y` and whose X axis is as close to `x` as it can be
-const basis = (y: Vector3, x: Vector3) => {
+const MAT_FRAME_WHITE = new MeshStandardMaterial({
+  color: 0xe6e7eb,
+  roughness: 0.55,
+  metalness: 0.08,
+})
+const MAT_PAD_DARK = new MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.72, metalness: 0.04 })
+const MAT_CHAIR_SEAT = new MeshStandardMaterial({
+  color: 0xd4d7dd,
+  roughness: 0.65,
+  metalness: 0.04,
+})
+const MAT_CHAIR_FRAME = new MeshStandardMaterial({
+  color: 0x3b3e46,
+  roughness: 0.45,
+  metalness: 0.35,
+})
+const MAT_STEP = new MeshStandardMaterial({ color: 0x26282e, roughness: 0.75, metalness: 0.05 })
+const MAT_WALL = new MeshStandardMaterial({ color: 0xf1f2f5, roughness: 0.92, metalness: 0 })
+const MAT_MAT = new MeshStandardMaterial({ color: 0xe4e7ec, roughness: 0.9, metalness: 0 })
+const MAT_STEEL = new MeshStandardMaterial({ color: 0xc5c9d0, roughness: 0.28, metalness: 0.72 })
+// Iconic Garmin cobalt-blue dumbbell coating
+const MAT_DUMBBELL_BLUE = new MeshStandardMaterial({
+  color: 0x3e51e6,
+  roughness: 0.48,
+  metalness: 0.08,
+})
+const MAT_CABLE = new MeshStandardMaterial({ color: 0x2c3240, roughness: 0.45, metalness: 0.35 })
+
+// --- Vector & quaternion helpers
+
+const basis = (y: Vector3, x: Vector3): Quaternion => {
   const yy = y.clone().normalize()
   let xx = x.clone().sub(yy.clone().multiplyScalar(x.dot(yy)))
   if (xx.lengthSq() < 1e-8) {
-    const other = Math.abs(yy.y) < 0.9 ? Y : new Vector3(1, 0, 0)
+    const other = Math.abs(yy.y) < 0.9 ? Y_UP : X_LEFT
     xx = other.clone().sub(yy.clone().multiplyScalar(other.dot(yy)))
   }
   xx.normalize()
   const zz = new Vector3().crossVectors(xx, yy)
   return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(xx, yy, zz))
 }
-// The turn taking the pair (y0, x0) onto (y, x)
+
 const turn = (y: Vector3, x: Vector3, y0: Vector3, x0: Vector3) =>
   basis(y, x).multiply(basis(y0, x0).invert())
 
-// The part of `v` across `axis`
 const across = (v: Vector3, axis: Vector3) => {
   const a = axis.clone().normalize()
   return v.clone().sub(a.multiplyScalar(v.dot(a)))
 }
-const smooth = (from: number, to: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - from) / (to - from)))
-  return t * t * (3 - 2 * t)
-}
-const degrees = (a: Vector3, b: Vector3) => (a.angleTo(b) * 180) / Math.PI
 
-interface Rest {
+const alignCylinder = (mesh: Mesh, a: Vector3, b: Vector3) => {
+  mesh.position.copy(a).lerp(b, 0.5)
+  const dir = b.clone().sub(a)
+  const len = dir.length()
+  mesh.scale.set(1, Math.max(0.001, len), 1)
+  if (len > 1e-6) {
+    mesh.quaternion.setFromUnitVectors(Y_UP, dir.normalize())
+  }
+}
+
+// --- The 66-bone MakeHuman athletic rig solver
+
+interface RestBone {
   readonly bone: Object3D
   readonly position: Vector3
   readonly quaternion: Quaternion
-  readonly worldPosition: Vector3
-  readonly worldQuaternion: Quaternion
+  readonly worldPos: Vector3
+  readonly worldQuat: Quaternion
 }
 
 type Side = 'L' | 'R'
 
-// Along a finger at one of its bones: on to the next one, else on from the one before
-const alongFinger = (rest: Rest, next: Rest | undefined, previous: Rest | undefined) => {
-  if (next !== undefined) {
-    return next.worldPosition.clone().sub(rest.worldPosition)
-  }
-  return previous === undefined ? null : rest.worldPosition.clone().sub(previous.worldPosition)
+const SPINE_BONES = [
+  ['spine05', 0.15],
+  ['spine04', 0.2],
+  ['spine03', 0.24],
+  ['spine02', 0.22],
+  ['spine01', 0.19],
+] as const
+
+const HEAD_BONES = [
+  ['neck01', 0.25],
+  ['neck02', 0.3],
+  ['head', 0.45],
+] as const
+
+// Finger curl angles in degrees per phalanx [proximal, middle, distal]
+const FINGER_CURLS: Record<HandStyle, readonly [number, number, number]> = {
+  relaxed: [16, 24, 16],
+  grip: [72, 88, 55],
+  flat: [0, 0, 0],
+  open: [4, 6, 4],
 }
 
-// Where a foot points: toward its toe, else at the viewer from the front, else on from the shin
-const footwardOf = (
-  knee: Vector3,
-  ankle: Vector3,
-  toe: Vector3 | undefined,
-  view: Move['view'],
-  facing: Vector3
-) => {
-  if (toe !== undefined) {
-    return toe.clone().sub(ankle).normalize()
-  }
-  const level = new Vector3(facing.x, 0, facing.z)
-  return view === 'front' && level.lengthSq() > 1e-6
-    ? level.normalize()
-    : ankle.clone().sub(knee).normalize()
-}
-
-// The model, loaded once for the page
-let template: Object3D | null = null
-let loading: Promise<void> | null = null
-
-export class Rig {
+export class StudioRig {
   readonly root = new Group()
-  private readonly rest = new Map<string, Rest>()
-  // In the rest pose: from the hip joints' middle up to the shoulders' middle, and the left
-  private readonly spine0: Vector3
-  private readonly hipMiddle0: Vector3
-  // Each finger bone's rest rotation bent relaxed, and closed
-  private readonly curls = new Map<string, { relaxed: Quaternion; grip: Quaternion }>()
+  private readonly rest = new Map<string, RestBone>()
+  private readonly hipMid0: Vector3
+  private readonly rootOffset0: Vector3
+  private readonly fingerCurls = new Map<string, Record<HandStyle, Quaternion>>()
+  private readonly handForward0: Record<Side, Vector3>
+  private readonly palmDir0: Record<Side, Vector3>
 
-  constructor(model: Object3D) {
-    const body = cloneSkinned(model)
-    this.root.scale.setScalar(MODEL_SCALE)
+  constructor(templateModel: Object3D) {
+    const body = cloneSkinned(templateModel)
     this.root.add(body)
-    body.traverse((object) => {
-      if (object instanceof SkinnedMesh) {
-        object.material = BODY
-        object.castShadow = true
-        // Its bounds are the rest pose's: a lying or kneeling body would be culled
-        object.frustumCulled = false
+    const mat = getBodyMaterial()
+    body.traverse((obj) => {
+      if (obj instanceof SkinnedMesh) {
+        obj.material = mat
+        obj.castShadow = true
+        obj.frustumCulled = false
       }
     })
     this.root.updateMatrixWorld(true)
-    body.traverse((object) => {
-      if (!(object instanceof Bone)) {
+    body.traverse((obj) => {
+      if (!(obj instanceof Bone)) {
         return
       }
-      this.rest.set(object.name, {
-        bone: object,
-        position: object.position.clone(),
-        quaternion: object.quaternion.clone(),
-        worldPosition: object.getWorldPosition(new Vector3()),
-        worldQuaternion: object.getWorldQuaternion(new Quaternion()),
+      this.rest.set(obj.name, {
+        bone: obj,
+        position: obj.position.clone(),
+        quaternion: obj.quaternion.clone(),
+        worldPos: obj.getWorldPosition(new Vector3()),
+        worldQuat: obj.getWorldQuaternion(new Quaternion()),
       })
     })
-    this.bendFingers()
-    const at = (name: string) => this.restOf(name).worldPosition
-    this.hipMiddle0 = at('thigh_L').clone().lerp(at('thigh_R'), 0.5)
-    const shoulders0 = at('upper_arm_L').clone().lerp(at('upper_arm_R'), 0.5)
-    this.spine0 = shoulders0.sub(this.hipMiddle0).normalize()
+
+    const hipL = this.restOf('upperleg01_L').worldPos
+    const hipR = this.restOf('upperleg01_R').worldPos
+    this.hipMid0 = hipL.clone().lerp(hipR, 0.5)
+    this.rootOffset0 = this.restOf('root').worldPos.clone().sub(this.hipMid0)
+
+    this.handForward0 = {
+      L: this.restOf('finger3_1_L')
+        .worldPos.clone()
+        .sub(this.restOf('wrist_L').worldPos)
+        .normalize(),
+      R: this.restOf('finger3_1_R')
+        .worldPos.clone()
+        .sub(this.restOf('wrist_R').worldPos)
+        .normalize(),
+    }
+    this.palmDir0 = {
+      L: this.computePalmDir0('L'),
+      R: this.computePalmDir0('R'),
+    }
+    this.precomputeFingers()
   }
 
-  // A finger bends toward the palm (down in the rest pose), about the axis across its length
-  private bendFingers() {
-    const palm = new Vector3(0, -1, 0)
-    for (const rest of this.rest.values()) {
-      const match = /^(f_[a-z]+|thumb)_0([123])_([LR])$/u.exec(rest.bone.name)
-      if (match === null) {
-        continue
+  private computePalmDir0(side: Side): Vector3 {
+    const w = this.restOf(`wrist_${side}`).worldPos
+    const index = this.restOf(`finger2_1_${side}`).worldPos.clone().sub(w)
+    const pinky = this.restOf(`finger5_1_${side}`).worldPos.clone().sub(w)
+    // Cross order so palm points downward (-Y) in the rest A-pose
+    const n =
+      side === 'L'
+        ? new Vector3().crossVectors(pinky, index)
+        : new Vector3().crossVectors(index, pinky)
+    return n.normalize()
+  }
+
+  private precomputeFingers() {
+    for (const side of ['L', 'R'] as const) {
+      const palm = this.palmDir0[side]
+      for (let f = 1; f <= 5; f++) {
+        for (let p = 1; p <= 3; p++) {
+          const name = `finger${f}_${p}_${side}`
+          const r = this.rest.get(name)
+          if (r === undefined) {
+            continue
+          }
+          const next = this.rest.get(`finger${f}_${p + 1}_${side}`)
+          const prev = this.rest.get(`finger${f}_${p - 1}_${side}`)
+          const along =
+            next === undefined
+              ? (prev?.worldPos.clone().negate().add(r.worldPos) ?? this.handForward0[side].clone())
+              : next.worldPos.clone().sub(r.worldPos)
+          if (along.lengthSq() < 1e-8) {
+            continue
+          }
+          const worldAxis = new Vector3().crossVectors(along.normalize(), palm).normalize()
+          const localAxis = worldAxis.applyQuaternion(r.worldQuat.clone().invert()).normalize()
+          const isThumb = f === 1
+          const make = (style: HandStyle) => {
+            const deg = (FINGER_CURLS[style][p - 1] ?? 0) * (isThumb ? 0.45 : 1)
+            return r.quaternion
+              .clone()
+              .multiply(new Quaternion().setFromAxisAngle(localAxis, deg * DEG))
+          }
+          this.fingerCurls.set(name, {
+            relaxed: make('relaxed'),
+            grip: make('grip'),
+            flat: make('flat'),
+            open: make('open'),
+          })
+        }
       }
-      const [, finger = '', digit = '1', side = 'L'] = match
-      const step = Number(digit)
-      const along = alongFinger(
-        rest,
-        this.rest.get(`${finger}_0${step + 1}_${side}`),
-        this.rest.get(`${finger}_0${step - 1}_${side}`)
-      )
-      if (along === null) {
-        continue
-      }
-      const axis = new Vector3()
-        .crossVectors(along.normalize(), palm)
-        .normalize()
-        .applyQuaternion(rest.worldQuaternion.clone().invert())
-      const bent = (angle: number) =>
-        rest.quaternion
-          .clone()
-          .multiply(new Quaternion().setFromAxisAngle(axis, (angle * Math.PI) / 180))
-      const thumb = finger === 'thumb'
-      this.curls.set(rest.bone.name, {
-        relaxed: bent(thumb ? THUMB.relaxed : (CURL.relaxed[step - 1] ?? 0)),
-        grip: bent(thumb ? THUMB.grip : (CURL.grip[step - 1] ?? 0)),
-      })
     }
   }
 
-  // One hand's fingers straight (a palm flat on the floor)
-  private straighten(side: Side) {
-    for (const [name, rest] of this.rest) {
-      if (this.curls.has(name) && Str.endsWith(name, `_${side}`)) {
-        rest.bone.quaternion.copy(rest.quaternion)
-      }
-    }
-  }
-
-  private restOf(name: string) {
-    const rest = this.rest.get(name)
-    if (rest === undefined) {
+  private restOf(name: string): RestBone {
+    const r = this.rest.get(name)
+    if (r === undefined) {
       throw new Error(`mannequin: no bone ${name}`)
     }
-    return rest
-  }
-
-  // A bone turned to a rotation in the world
-  private setWorld(name: string, rotation: Quaternion) {
-    const { bone } = this.restOf(name)
-    const parent = bone.parent?.getWorldQuaternion(new Quaternion()) ?? new Quaternion()
-    bone.quaternion.copy(parent.invert().multiply(rotation))
-    bone.updateMatrixWorld(true)
-  }
-
-  // A bone of a limb along `direction`, its rest `pole0` side turned to `pole`
-  private aim(name: string, direction: Vector3, pole: Vector3, pole0: Vector3, child: string) {
-    const rest = this.restOf(name)
-    const y0 = this.restOf(child).worldPosition.clone().sub(rest.worldPosition)
-    this.setWorld(name, turn(direction, pole, y0, pole0).multiply(rest.worldQuaternion))
+    return r
   }
 
   private length(from: string, to: string) {
-    return this.restOf(from).worldPosition.distanceTo(this.restOf(to).worldPosition)
+    return this.restOf(from).worldPos.distanceTo(this.restOf(to).worldPos)
   }
 
-  pose(j: Joints3, view: Move['view'], grip: boolean) {
-    const hands = grip ? 'grip' : 'relaxed'
-    for (const [name, rest] of this.rest) {
-      rest.bone.position.copy(rest.position)
-      const curl = this.curls.get(name)
-      rest.bone.quaternion.copy(curl === undefined ? rest.quaternion : curl[hands])
+  private setWorldQuat(name: string, worldQuat: Quaternion) {
+    const { bone } = this.restOf(name)
+    const parentQuat = bone.parent?.getWorldQuaternion(new Quaternion()) ?? new Quaternion()
+    bone.quaternion.copy(parentQuat.invert().multiply(worldQuat))
+    bone.updateMatrixWorld(true)
+  }
+
+  private aim(name: string, dir: Vector3, pole: Vector3, pole0: Vector3, childName: string) {
+    const r = this.restOf(name)
+    const y0 = this.restOf(childName).worldPos.clone().sub(r.worldPos)
+    this.setWorldQuat(name, turn(dir, pole, y0, pole0).multiply(r.worldQuat))
+  }
+
+  private solve2Bone(
+    rootPos: Vector3,
+    target: Vector3,
+    l1: number,
+    l2: number,
+    pole: Vector3
+  ): Vector3 {
+    const toward = target.clone().sub(rootPos)
+    const rawDist = toward.length()
+    const minD = Math.abs(l1 - l2) + 0.008
+    const maxD = (l1 + l2) * 0.999
+    const d = Math.min(Math.max(rawDist, minD), maxD)
+    if (rawDist > 1e-6) {
+      toward.divideScalar(rawDist)
+    } else {
+      toward.set(0, -1, 0)
+    }
+    const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+    const height = Math.sqrt(Math.max(0, l1 * l1 - along * along))
+    let out = across(pole, toward)
+    if (out.lengthSq() < 1e-8) {
+      out = across(Math.abs(toward.y) < 0.9 ? Y_UP : Z_FWD, toward)
+    }
+    out.normalize()
+    return rootPos.clone().addScaledVector(toward, along).addScaledVector(out, height)
+  }
+
+  // World position of a bone right after posing (used by dynamic props: dumbbells, barbell, cable)
+  worldPositionOf(name: string): Vector3 {
+    return this.restOf(name).bone.getWorldPosition(new Vector3())
+  }
+
+  worldQuaternionOf(name: string): Quaternion {
+    return this.restOf(name).bone.getWorldQuaternion(new Quaternion())
+  }
+
+  pose(p: Pose3D) {
+    // 1. Reset every bone to its clean rest transform
+    for (const r of this.rest.values()) {
+      r.bone.position.copy(r.position)
+      r.bone.quaternion.copy(r.quaternion)
     }
     this.root.updateMatrixWorld(true)
 
-    // The trunk, rigid: the hips at the drawing's, the spine and the shoulders' line its own
-    const hip = vec(j.hip)
-    const spine = vec(j.neck).sub(hip).normalize()
-    const shoulders = vec(j.shoulders.near).sub(vec(j.shoulders.far))
-    // Seen from above the body lies face down
-    const facing = new Vector3().crossVectors(spine, shoulders).normalize()
-    if (view === 'above') {
-      facing.negate()
-    }
-    const right = new Vector3().crossVectors(facing, spine).normalize()
-    const near: Side = shoulders.dot(right) > 0 ? 'R' : 'L'
-    const trunk = turn(spine, right.clone().negate(), this.spine0, new Vector3(1, 0, 0))
-    const hips = this.restOf('hips')
-    this.setWorld('hips', trunk.clone().multiply(hips.worldQuaternion))
-    const offset = this.hipMiddle0.clone().sub(hips.worldPosition).applyQuaternion(trunk)
-    const parent = hips.bone.parent
-    if (parent !== null) {
-      hips.bone.position.copy(parent.worldToLocal(hip.clone().sub(offset)))
-    }
-    hips.bone.updateMatrixWorld(true)
-
-    const far: Side = near === 'R' ? 'L' : 'R'
-    for (const key of ['near', 'far'] as const) {
-      const side = key === 'near' ? near : far
-      this.leg(side, Arr.map(j.legs[key].points, vec), view, facing, trunk)
-      this.arm(side, Arr.map(j.arms[key].points, vec), facing, trunk)
-    }
-  }
-
-  // Where a limb's middle joint points: the drawing's when it bends, else turned with the trunk
-  private pole(
-    points: ReadonlyArray<Vector3 | undefined>,
-    reach: Vector3,
-    upper: string,
-    child: string,
-    pole0: Vector3,
-    trunk: Quaternion,
-    straight?: Vector3
-  ) {
-    const [root, middle, end] = points
-    const rest = this.restOf(upper)
-    const y0 = this.restOf(child).worldPosition.clone().sub(rest.worldPosition).normalize()
-    const turned = y0.applyQuaternion(trunk)
-    const swing = new Quaternion().setFromUnitVectors(turned, reach.clone().normalize())
-    const fallback = across(
-      straight ?? pole0.clone().applyQuaternion(trunk).applyQuaternion(swing),
-      reach
+    // 2. Pelvis 6-DOF placement (YXZ Euler: yaw -> pitch -> roll)
+    const pelvisWorld = new Quaternion().setFromEuler(
+      new Euler(p.pelvisRot[0] * DEG, p.pelvisRot[1] * DEG, p.pelvisRot[2] * DEG, 'YXZ')
     )
-    if (root === undefined || middle === undefined || end === undefined) {
-      return fallback
+    const rootBone = this.restOf('root')
+    this.setWorldQuat('root', pelvisWorld.clone().multiply(rootBone.worldQuat))
+    const rootPosWorld = vec(p.pelvis).add(this.rootOffset0.clone().applyQuaternion(pelvisWorld))
+    const rootParent = rootBone.bone.parent
+    if (rootParent !== null) {
+      rootBone.bone.position.copy(rootParent.worldToLocal(rootPosWorld))
     }
-    const bend = degrees(middle.clone().sub(root), end.clone().sub(middle))
-    const drawn = across(middle.clone().sub(root), end.clone().sub(root))
-    if (drawn.lengthSq() < 1e-8) {
-      return fallback
+    rootBone.bone.updateMatrixWorld(true)
+
+    // 3. Articulated 5-bone spine curvature
+    let runningWorld = pelvisWorld.clone()
+    for (const [bName, weight] of SPINE_BONES) {
+      const r = this.restOf(bName)
+      const delta = new Quaternion().setFromEuler(
+        new Euler(
+          p.spine[0] * weight * DEG,
+          p.spine[1] * weight * DEG,
+          p.spine[2] * weight * DEG,
+          'YXZ'
+        )
+      )
+      runningWorld = runningWorld.clone().multiply(delta)
+      this.setWorldQuat(bName, runningWorld.clone().multiply(r.worldQuat))
     }
-    const actual = across(drawn, reach).normalize()
-    return fallback
-      .normalize()
-      .lerp(actual, smooth(STRAIGHT, BENT, bend))
-      .normalize()
+    const chestWorld = runningWorld.clone()
+
+    // 4. Articulated neck + head gaze
+    let headRunning = chestWorld.clone()
+    for (const [bName, weight] of HEAD_BONES) {
+      const r = this.restOf(bName)
+      const delta = new Quaternion().setFromEuler(
+        new Euler(
+          p.head[0] * weight * DEG,
+          p.head[1] * weight * DEG,
+          p.head[2] * weight * DEG,
+          'YXZ'
+        )
+      )
+      headRunning = headRunning.clone().multiply(delta)
+      this.setWorldQuat(bName, headRunning.clone().multiply(r.worldQuat))
+    }
+
+    // 5. Solve legs (with natural athletic pole + foot alignment)
+    this.solveLeg('L', p.legL, pelvisWorld)
+    this.solveLeg('R', p.legR, pelvisWorld)
+
+    // 6. Auto-elevate clavicles when arms lift overhead, then solve arms + hands
+    this.solveArm('L', p.armL, chestWorld)
+    this.solveArm('R', p.armR, chestWorld)
   }
 
-  // Two bones from `root` toward `target`, the middle joint toward `pole`
-  private solve(root: Vector3, target: Vector3, a: number, b: number, pole: Vector3) {
-    const toward = target.clone().sub(root)
-    const d = Math.min(Math.max(toward.length(), Math.abs(a - b) + 1e-4), a + b - 1e-4)
-    toward.normalize()
-    const along = (a * a - b * b + d * d) / (2 * d)
-    const height = Math.sqrt(Math.max(0, a * a - along * along))
-    const out = across(pole, toward).normalize()
-    return root.clone().add(toward.multiplyScalar(along)).add(out.multiplyScalar(height))
-  }
+  private solveLeg(side: Side, target: LimbTarget, pelvisWorld: Quaternion) {
+    const thigh = `upperleg01_${side}`
+    const shin = `lowerleg01_${side}`
+    const foot = `foot_${side}`
+    const hipPos = this.restOf(thigh).bone.getWorldPosition(new Vector3())
+    const ankleTarget = vec(target.to)
 
-  private leg(
-    side: Side,
-    points: ReadonlyArray<Vector3>,
-    view: Move['view'],
-    facing: Vector3,
-    trunk: Quaternion
-  ) {
-    const [root, knee, ankle, toe] = points
-    if (root === undefined || knee === undefined || ankle === undefined) {
-      return
-    }
-    const [thigh, shin, foot] = [`thigh_${side}`, `shin_${side}`, `foot_${side}`]
-    const footward = footwardOf(knee, ankle, toe, view, facing)
-    let up = across(knee.clone().sub(ankle), footward)
-    if (up.lengthSq() < 1e-6) {
-      up = across(facing.clone(), footward)
-    }
-    up.normalize()
-    const target = ankle.clone().add(up.clone().multiplyScalar(ANKLE_LIFT))
-    const start = this.restOf(thigh).bone.getWorldPosition(new Vector3())
-    const reach = target.clone().sub(start)
-    const pole = this.pole(points, reach, thigh, shin, new Vector3(0, 0, 1), trunk)
-    const middle = this.solve(
-      start,
-      target,
+    // Default pole: trunk-forward with a natural slight 10° outward knee tracking
+    const sign = side === 'L' ? 1 : -1
+    const defaultPole = new Vector3(sign * 0.16, 0, 1).applyQuaternion(pelvisWorld).normalize()
+    const pole = target.pole === undefined ? defaultPole : vec(target.pole).normalize()
+
+    const kneePos = this.solve2Bone(
+      hipPos,
+      ankleTarget,
       this.length(thigh, shin),
       this.length(shin, foot),
       pole
     )
-    const forward0 = new Vector3(0, 0, 1)
-    this.aim(thigh, middle.clone().sub(start), pole, forward0, shin)
-    this.aim(shin, target.clone().sub(middle), pole, forward0, foot)
-    const rest = this.restOf(foot)
-    this.setWorld(foot, turn(up, footward, Y, forward0).multiply(rest.worldQuaternion))
+    // Exact singularity-free knee hinge axis (matches solve2Bone plane for every bend 0°..180°)
+    const toward = ankleTarget.clone().sub(hipPos)
+    if (toward.lengthSq() > 1e-12) {
+      toward.normalize()
+    } else {
+      toward.set(0, -1, 0)
+    }
+    let bendDir = across(pole, toward)
+    if (bendDir.lengthSq() < 1e-8) {
+      bendDir = across(Math.abs(toward.y) < 0.9 ? Y_UP : Z_FWD, toward)
+    }
+    bendDir.normalize()
+    const hingeAxis = toward.clone().cross(bendDir).normalize()
+
+    // Anatomical front of thigh (quadriceps) and front of shin (patella / shoelaces side)
+    const thighFront = hipPos.clone().sub(kneePos).cross(hingeAxis).normalize()
+    const shinUp = kneePos.clone().sub(ankleTarget).normalize()
+    const shinFront = shinUp.clone().cross(hingeAxis).normalize()
+
+    // Aim thigh and shin with exact anatomical fronts (zero twist singularities even at 150° knee bend)
+    this.aim(thigh, kneePos.clone().sub(hipPos), thighFront, Z_FWD, shin)
+    this.aim(shin, ankleTarget.clone().sub(kneePos), shinFront, Z_FWD, foot)
+
+    // Orient running shoe strictly anatomically from the solved shin (impossible to flip backwards!)
+    let footUp: Vector3
+    let footFwd: Vector3
+    if (target.footFlat === true) {
+      // Glued flat on horizontal floor/step/chair, aligned with pelvis facing + optional turnout yaw
+      footUp = Y_UP.clone()
+      const pf = Z_FWD.clone().applyQuaternion(pelvisWorld)
+      const horiz = new Vector3(pf.x, 0, pf.z)
+      if (horiz.lengthSq() < 1e-4) {
+        horiz.set(shinFront.x, 0, shinFront.z)
+      }
+      if (horiz.lengthSq() < 1e-4) {
+        horiz.copy(Z_FWD)
+      }
+      horiz.normalize()
+      if (target.footYaw !== undefined && target.footYaw !== 0) {
+        horiz.applyAxisAngle(Y_UP, target.footYaw * DEG)
+      }
+      footFwd = horiz
+    } else {
+      // Rotate neutral 90° foot around medial-lateral ankle axis by ankleFlex:
+      //   +deg = plantarflexion (point toes away from shin), -deg = dorsiflexion (toes toward shin)
+      const flexRad = (target.ankleFlex ?? 0) * DEG
+      const c = Math.cos(flexRad)
+      const s = Math.sin(flexRad)
+      footFwd = shinFront.clone().multiplyScalar(c).addScaledVector(shinUp, -s).normalize()
+      footUp = shinUp.clone().multiplyScalar(c).addScaledVector(shinFront, s).normalize()
+      if (target.ankleYaw !== undefined && target.ankleYaw !== 0) {
+        const yawQ = new Quaternion().setFromAxisAngle(shinUp, target.ankleYaw * DEG)
+        footFwd.applyQuaternion(yawQ)
+        footUp.applyQuaternion(yawQ)
+      }
+    }
+
+    const restFoot = this.restOf(foot)
+    this.setWorldQuat(foot, turn(footUp, footFwd, Y_UP, Z_FWD).multiply(restFoot.worldQuat))
   }
 
-  private arm(side: Side, points: ReadonlyArray<Vector3>, facing: Vector3, trunk: Quaternion) {
-    const wrist = points[2]
-    if (wrist === undefined) {
-      return
+  private solveArm(side: Side, target: LimbTarget, chestWorld: Quaternion) {
+    const sign = side === 'L' ? 1 : -1
+    const clavicleName = `clavicle_${side}`
+    const upper = `upperarm01_${side}`
+    const lower = `lowerarm01_${side}`
+    const wrist = `wrist_${side}`
+    const wristTarget = vec(target.to)
+
+    // Subtle natural clavicle elevation when the arm lifts above shoulder height
+    const shPos0 = this.restOf(upper).bone.getWorldPosition(new Vector3())
+    const toWristLocal = wristTarget
+      .clone()
+      .sub(shPos0)
+      .applyQuaternion(chestWorld.clone().invert())
+    const elevAngle = Math.atan2(toWristLocal.y, Math.hypot(toWristLocal.x, toWristLocal.z))
+    if (elevAngle > 0.15) {
+      const lift = Math.min(18, (elevAngle - 0.15) * 14) * DEG
+      const clavicleRest = this.restOf(clavicleName)
+      const liftQuat = new Quaternion().setFromAxisAngle(
+        Z_FWD.clone().applyQuaternion(chestWorld),
+        sign * lift
+      )
+      this.setWorldQuat(
+        clavicleName,
+        liftQuat.multiply(chestWorld).multiply(clavicleRest.worldQuat)
+      )
     }
-    const [upper, fore, hand] = [`upper_arm_${side}`, `forearm_${side}`, `hand_${side}`]
-    const start = this.restOf(upper).bone.getWorldPosition(new Vector3())
-    const reach = wrist.clone().sub(start)
-    // The elbow's point is behind the arm in the rest pose, the palm down
+
+    const shoulderPos = this.restOf(upper).bone.getWorldPosition(new Vector3())
+    // Default pole: natural back-and-slightly-outward elbow in chest frame
+    const defaultPole = new Vector3(sign * 0.35, -0.15, -1).applyQuaternion(chestWorld).normalize()
+    const pole = target.pole === undefined ? defaultPole : vec(target.pole).normalize()
+
+    let elbowPos: Vector3
+    let effectiveWrist = wristTarget
+    if (target.elbow === undefined) {
+      elbowPos = this.solve2Bone(
+        shoulderPos,
+        wristTarget,
+        this.length(upper, lower),
+        this.length(lower, wrist),
+        pole
+      )
+    } else {
+      // Exact world-pinned elbow (e.g., forearm side plank & Copenhagen elbow planted on mat)
+      const pinned = vec(target.elbow)
+      const upperLen = this.length(upper, lower)
+      const lowerLen = this.length(lower, wrist)
+      const shToElb = pinned.clone().sub(shoulderPos)
+      const d = shToElb.length()
+      elbowPos =
+        d > 1e-5
+          ? shoulderPos.clone().addScaledVector(shToElb.divideScalar(d), Math.min(d, upperLen))
+          : pinned
+      const elbToWr = wristTarget.clone().sub(elbowPos)
+      const dw = elbToWr.length()
+      effectiveWrist =
+        dw > 1e-5
+          ? elbowPos.clone().addScaledVector(elbToWr.divideScalar(dw), lowerLen)
+          : wristTarget
+    }
+
     const back0 = new Vector3(0, 0, -1)
-    // An arm lying on the floor lies palm down
-    const down = new Vector3(0, -1, 0)
-    const along = reach.clone().normalize()
-    let lying: Vector3 | undefined
-    if (wrist.y < 0.15 && (points[1]?.y ?? 1) < 0.22) {
-      lying = side === 'L' ? along.clone().cross(down) : down.clone().cross(along)
-    }
-    const pole = this.pole(points, reach, upper, fore, back0, trunk, lying)
-    const elbow = this.solve(start, wrist, this.length(upper, fore), this.length(fore, hand), pole)
-    this.aim(upper, elbow.clone().sub(start), pole, back0, fore)
-    this.aim(fore, wrist.clone().sub(elbow), pole, back0, hand)
-    // A hand at the floor lies flat on it, fingers on from the forearm, palm down
-    const forearm = wrist.clone().sub(elbow).normalize()
-    if (wrist.y < 0.15 && forearm.y < 0.5) {
-      const level = new Vector3(forearm.x, 0, forearm.z)
-      const ahead = level.lengthSq() > 0.01 ? level : new Vector3(facing.x, 0, facing.z)
-      if (ahead.lengthSq() < 1e-6) {
-        return
+    // Derive pole cleanly from actual triangle when elbow is pinned
+    const pinnedPole = across(
+      elbowPos.clone().sub(shoulderPos),
+      effectiveWrist.clone().sub(shoulderPos)
+    )
+    const aimPole =
+      target.elbow === undefined || pinnedPole.lengthSq() <= 1e-6 ? pole : pinnedPole.normalize()
+    this.aim(upper, elbowPos.clone().sub(shoulderPos), aimPole, back0, lower)
+    this.aim(lower, effectiveWrist.clone().sub(elbowPos), aimPole, back0, wrist)
+
+    // Orient hand + fingers cleanly
+    const style: HandStyle = target.hand ?? 'relaxed'
+    const forearmDir = effectiveWrist.clone().sub(elbowPos).normalize()
+    const wristRest = this.restOf(wrist)
+    if (target.palmDir !== undefined) {
+      const palm = vec(target.palmDir).normalize()
+      // If flat on floor/chair, fingers extend forward along horizontal projection of forearm (or chest forward)
+      let handFwd = forearmDir.clone()
+      if (style === 'flat') {
+        const horiz = across(forearmDir, palm)
+        if (horiz.lengthSq() > 0.04) {
+          handFwd = horiz.normalize()
+        } else {
+          const chestFwd = across(Z_FWD.clone().applyQuaternion(chestWorld), palm)
+          handFwd =
+            chestFwd.lengthSq() > 1e-4 ? chestFwd.normalize() : across(Z_FWD, palm).normalize()
+        }
       }
-      const rest = this.restOf(hand)
-      this.straighten(side)
-      const y0 = new Vector3(side === 'L' ? 1 : -1, 0, 0)
-      this.setWorld(
-        hand,
-        turn(ahead.normalize(), new Vector3(0, -1, 0), y0, new Vector3(0, -1, 0)).multiply(
-          rest.worldQuaternion
+      this.setWorldQuat(
+        wrist,
+        turn(handFwd, palm, this.handForward0[side], this.palmDir0[side]).multiply(
+          wristRest.worldQuat
         )
       )
     }
+
+    // Apply finger curls
+    for (let f = 1; f <= 5; f++) {
+      for (let p = 1; p <= 3; p++) {
+        const name = `finger${f}_${p}_${side}`
+        const curls = this.fingerCurls.get(name)
+        const r = this.rest.get(name)
+        if (curls !== undefined && r !== undefined) {
+          r.bone.quaternion.copy(curls[style])
+          r.bone.updateMatrixWorld(true)
+        }
+      }
+    }
   }
 }
 
-// The model is there: every figure is drawn again, with its body
-const adopt = (model: Object3D) => {
-  template = model
-  for (const figure of figures) {
-    figure.drawn = false
+// --- Garmin-style minimalist studio props
+
+interface DynamicProp {
+  readonly kind: StudioProp['kind']
+  readonly object: Object3D
+  readonly prop: StudioProp
+  readonly cableMesh?: Mesh
+  readonly handleMesh?: Object3D
+  readonly kneePad?: Object3D
+}
+
+const buildChair = (at: V3, facingDeg: number): Object3D => {
+  const g = new Group()
+  g.position.set(at[0], at[1], at[2])
+  g.rotation.y = facingDeg * DEG
+  const w = 0.44
+  const d = 0.42
+  const seatY = 0.46
+  const backH = 0.42
+
+  // Contoured matte seat cushion
+  const seat = new Mesh(new BoxGeometry(w, 0.036, d), MAT_CHAIR_SEAT)
+  seat.position.set(0, seatY - 0.018, 0)
+  seat.castShadow = true
+  seat.receiveShadow = true
+  g.add(seat)
+
+  // Curved-feel backrest panel (at -Z back edge of seat)
+  const back = new Mesh(new BoxGeometry(w - 0.02, 0.24, 0.028), MAT_CHAIR_SEAT)
+  back.position.set(0, seatY + backH - 0.13, -d / 2 + 0.014)
+  back.castShadow = true
+  g.add(back)
+
+  // Slim tubular steel legs + backrest uprights
+  const legGeo = new CylinderGeometry(0.013, 0.011, seatY - 0.03, 12)
+  const postGeo = new CylinderGeometry(0.012, 0.012, backH - 0.02, 12)
+  for (const sx of [-1, 1]) {
+    const x = sx * (w / 2 - 0.03)
+    for (const sz of [-1, 1]) {
+      const z = sz * (d / 2 - 0.03)
+      const leg = new Mesh(legGeo, MAT_CHAIR_FRAME)
+      leg.position.set(x, (seatY - 0.03) / 2, z)
+      leg.castShadow = true
+      g.add(leg)
+    }
+    const post = new Mesh(postGeo, MAT_CHAIR_FRAME)
+    post.position.set(x, seatY + (backH - 0.02) / 2, -d / 2 + 0.014)
+    post.castShadow = true
+    g.add(post)
   }
-  wake()
+  return g
 }
 
-const loadModel = () => {
-  loading ??= new GLTFLoader()
-    .loadAsync(MODEL_URL)
-    .then((gltf) => adopt(gltf.scene))
-    .catch((error: unknown) => {
-      console.warn('mannequin: not loaded', error)
-    })
-  return loading
+const buildBench = (
+  at: V3,
+  length: number,
+  width: number,
+  height: number,
+  yawDeg = 0
+): Object3D => {
+  const g = new Group()
+  g.position.set(at[0], at[1], at[2])
+  g.rotation.y = yawDeg * DEG
+  const padH = 0.06
+  const pad = new Mesh(new BoxGeometry(width, padH, length), MAT_PAD_DARK)
+  pad.position.set(0, height - padH / 2, 0)
+  pad.castShadow = true
+  pad.receiveShadow = true
+  g.add(pad)
+
+  // Garmin white steel support frame under pad
+  const rail = new Mesh(new BoxGeometry(0.06, 0.05, length * 0.78), MAT_FRAME_WHITE)
+  rail.position.set(0, height - padH - 0.025, 0)
+  rail.castShadow = true
+  g.add(rail)
+
+  const legH = height - padH - 0.02
+  for (const sz of [-1, 1]) {
+    const z = sz * (length * 0.36)
+    const post = new Mesh(new BoxGeometry(0.055, legH, 0.055), MAT_FRAME_WHITE)
+    post.position.set(0, legH / 2, z)
+    post.castShadow = true
+    g.add(post)
+    const foot = new Mesh(new BoxGeometry(width * 1.15, 0.036, 0.065), MAT_FRAME_WHITE)
+    foot.position.set(0, 0.018, z)
+    foot.castShadow = true
+    g.add(foot)
+  }
+  return g
 }
 
-const geometryOf = (shape: Shape3): Object3D => {
-  switch (shape.kind) {
-    case 'box': {
-      const size = Arr.map([0, 1, 2], (axis) =>
-        Math.abs((shape.max[axis] ?? 0) - (shape.min[axis] ?? 0))
-      )
-      const mesh = new Mesh(
-        new BoxGeometry(size[0], size[1], size[2]),
-        shape.tone === 'pad' ? PAD : PROP
-      )
-      mesh.position.set(
-        (shape.min[0] + shape.max[0]) / 2,
-        (shape.min[1] + shape.max[1]) / 2,
-        (shape.min[2] + shape.max[2]) / 2
-      )
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      return mesh
-    }
-    case 'cylinder':
-    case 'cable': {
-      const from = vec(shape.from)
-      const to = vec(shape.to)
-      const radius = shape.kind === 'cable' ? 0.008 : shape.radius
-      const mesh = new Mesh(
-        new CylinderGeometry(radius, radius, Math.max(0.001, from.distanceTo(to)), 12),
-        shape.kind === 'cable' ? CABLE : PROP
-      )
-      between(mesh, from, to)
-      mesh.castShadow = true
-      return mesh
-    }
-    case 'dumbbell': {
-      const group = new Group()
-      const bar = new Mesh(new CylinderGeometry(0.014, 0.014, 0.3, 10), STEEL)
-      bar.rotation.x = Math.PI / 2
-      group.add(bar)
-      for (const z of [-0.11, 0.11]) {
-        const plate = new Mesh(new CylinderGeometry(0.055, 0.055, 0.05, 18), STEEL)
-        plate.rotation.x = Math.PI / 2
-        plate.position.z = z
-        plate.castShadow = true
-        group.add(plate)
+const buildStep = (at: V3, width: number, depth: number, height: number): Object3D => {
+  const g = new Group()
+  g.position.set(at[0], at[1], at[2])
+  // Tiered aerobic step matching Garmin's studio step
+  const top = new Mesh(new BoxGeometry(width, height * 0.45, depth), MAT_STEP)
+  top.position.set(0, height - height * 0.225, 0)
+  top.castShadow = true
+  top.receiveShadow = true
+  g.add(top)
+  const baseH = height * 0.55
+  for (const sx of [-1, 1]) {
+    const riser = new Mesh(new BoxGeometry(width * 0.22, baseH, depth * 0.96), MAT_PAD_DARK)
+    riser.position.set(sx * width * 0.37, baseH / 2, 0)
+    riser.castShadow = true
+    g.add(riser)
+  }
+  return g
+}
+
+const buildDumbbell = (): Object3D => {
+  const g = new Group()
+  const bar = new Mesh(new CylinderGeometry(0.014, 0.014, 0.24, 12), MAT_STEEL)
+  bar.rotation.z = Math.PI / 2
+  g.add(bar)
+  for (const sx of [-1, 1]) {
+    const head = new Mesh(new CylinderGeometry(0.052, 0.052, 0.058, 6), MAT_DUMBBELL_BLUE)
+    head.rotation.z = Math.PI / 2
+    head.position.x = sx * 0.105
+    head.castShadow = true
+    g.add(head)
+  }
+  return g
+}
+
+const buildBarbell = (): Object3D => {
+  const g = new Group()
+  const bar = new Mesh(new CylinderGeometry(0.014, 0.014, 1.78, 14), MAT_STEEL)
+  bar.rotation.z = Math.PI / 2
+  g.add(bar)
+  for (const sx of [-1, 1]) {
+    const plate = new Mesh(new CylinderGeometry(0.19, 0.19, 0.048, 28), MAT_PAD_DARK)
+    plate.rotation.z = Math.PI / 2
+    plate.position.x = sx * 0.68
+    plate.castShadow = true
+    g.add(plate)
+    const collar = new Mesh(new CylinderGeometry(0.032, 0.032, 0.03, 14), MAT_STEEL)
+    collar.rotation.z = Math.PI / 2
+    collar.position.x = sx * 0.62
+    g.add(collar)
+  }
+  return g
+}
+
+const buildProps = (
+  props: ReadonlyArray<StudioProp>
+): { group: Group; dynamic: Array<DynamicProp> } => {
+  const group = new Group()
+  const dynamic: Array<DynamicProp> = []
+
+  for (const prop of props) {
+    switch (prop.kind) {
+      case 'chair': {
+        group.add(buildChair(prop.at, prop.facing))
+        break
       }
-      group.position.copy(vec(shape.at))
-      return group
-    }
-    case 'barbell': {
-      const group = new Group()
-      const bar = new Mesh(new CylinderGeometry(0.014, 0.014, 1.7, 10), STEEL)
-      bar.rotation.x = Math.PI / 2
-      group.add(bar)
-      for (const z of [-0.62, 0.62]) {
-        const plate = new Mesh(new CylinderGeometry(0.2, 0.2, 0.05, 28), PAD)
-        plate.rotation.x = Math.PI / 2
-        plate.position.z = z
-        plate.castShadow = true
-        group.add(plate)
+      case 'bench': {
+        group.add(buildBench(prop.at, prop.length, prop.width, prop.height, prop.yaw ?? 0))
+        break
       }
-      group.position.copy(vec(shape.at))
-      return group
+      case 'step': {
+        group.add(buildStep(prop.at, prop.width, prop.depth, prop.height))
+        break
+      }
+      case 'wall': {
+        const wall = new Mesh(new BoxGeometry(1.5, 2.05, 0.06), MAT_WALL)
+        wall.position.set(prop.at[0], 1.025, prop.at[2])
+        wall.rotation.y = (prop.yaw ?? 0) * DEG
+        wall.receiveShadow = true
+        group.add(wall)
+        break
+      }
+      case 'mat': {
+        const mat = new Mesh(
+          new BoxGeometry(prop.width ?? 0.78, 0.008, prop.length ?? 1.88),
+          MAT_MAT
+        )
+        mat.position.set(prop.at[0], 0.004, prop.at[2])
+        mat.rotation.y = (prop.yaw ?? 0) * DEG
+        mat.receiveShadow = true
+        group.add(mat)
+        break
+      }
+      case 'pad': {
+        const holder = new Group()
+        holder.position.set(prop.at[0], 0, prop.at[2])
+        const roller = new Mesh(new CylinderGeometry(0.055, 0.055, 0.56, 18), MAT_PAD_DARK)
+        roller.rotation.z = Math.PI / 2
+        roller.position.y = prop.at[1]
+        roller.castShadow = true
+        holder.add(roller)
+        const base = new Mesh(new BoxGeometry(0.62, 0.03, 0.24), MAT_FRAME_WHITE)
+        base.position.y = 0.015
+        holder.add(base)
+        for (const sx of [-1, 1]) {
+          const post = new Mesh(new CylinderGeometry(0.018, 0.018, prop.at[1], 12), MAT_FRAME_WHITE)
+          post.position.set(sx * 0.27, prop.at[1] / 2, 0)
+          holder.add(post)
+        }
+        group.add(holder)
+        break
+      }
+      case 'cable': {
+        // Slim cable tower + dynamic taut cable line to the mannequin's hands
+        const tower = new Group()
+        const post = new Mesh(new BoxGeometry(0.09, 1.95, 0.09), MAT_FRAME_WHITE)
+        post.position.set(prop.anchor[0], 0.975, prop.anchor[2])
+        post.castShadow = true
+        tower.add(post)
+        const pulley = new Mesh(new CylinderGeometry(0.045, 0.045, 0.03, 16), MAT_PAD_DARK)
+        pulley.rotation.x = Math.PI / 2
+        pulley.position.set(prop.anchor[0], prop.anchor[1], prop.anchor[2])
+        tower.add(pulley)
+        group.add(tower)
+
+        const cableMesh = new Mesh(new CylinderGeometry(0.006, 0.006, 1, 8), MAT_CABLE)
+        group.add(cableMesh)
+        const handleMesh = new Mesh(new CylinderGeometry(0.016, 0.016, 0.14, 10), MAT_PAD_DARK)
+        group.add(handleMesh)
+        dynamic.push({ kind: 'cable', object: tower, prop, cableMesh, handleMesh })
+        break
+      }
+      case 'calf_machine': {
+        const m = new Group()
+        m.position.set(prop.at[0], 0, prop.at[2])
+        // Seat bench
+        const seat = new Mesh(new BoxGeometry(0.38, 0.06, 0.44), MAT_PAD_DARK)
+        seat.position.set(0, 0.45, -0.05)
+        seat.castShadow = true
+        m.add(seat)
+        const seatPost = new Mesh(new BoxGeometry(0.07, 0.42, 0.07), MAT_FRAME_WHITE)
+        seatPost.position.set(0, 0.21, -0.05)
+        m.add(seatPost)
+        // Base beam & foot bar
+        const beam = new Mesh(new BoxGeometry(0.1, 0.05, 0.95), MAT_FRAME_WHITE)
+        beam.position.set(0, 0.025, 0.25)
+        m.add(beam)
+        const footBlock = new Mesh(new BoxGeometry(0.46, 0.08, 0.14), MAT_STEP)
+        footBlock.position.set(0, 0.06, 0.46)
+        footBlock.castShadow = true
+        m.add(footBlock)
+        // Dynamic knee pad bar resting on the thighs
+        const kneePad = new Group()
+        const roller = new Mesh(new CylinderGeometry(0.065, 0.065, 0.46, 18), MAT_PAD_DARK)
+        roller.rotation.z = Math.PI / 2
+        roller.castShadow = true
+        kneePad.add(roller)
+        const arm = new Mesh(new BoxGeometry(0.045, 0.045, 0.46), MAT_FRAME_WHITE)
+        arm.position.set(0, 0, 0.23)
+        kneePad.add(arm)
+        const weight = new Mesh(new CylinderGeometry(0.14, 0.14, 0.06, 22), MAT_PAD_DARK)
+        weight.rotation.z = Math.PI / 2
+        weight.position.set(0, 0, 0.42)
+        kneePad.add(weight)
+        group.add(m)
+        group.add(kneePad)
+        dynamic.push({ kind: 'calf_machine', object: m, prop, kneePad })
+        break
+      }
+      case 'dumbbell': {
+        if (prop.hand === 'L' || prop.hand === 'both') {
+          const db = buildDumbbell()
+          group.add(db)
+          dynamic.push({ kind: 'dumbbell', object: db, prop: { kind: 'dumbbell', hand: 'L' } })
+        }
+        if (prop.hand === 'R' || prop.hand === 'both') {
+          const db = buildDumbbell()
+          group.add(db)
+          dynamic.push({ kind: 'dumbbell', object: db, prop: { kind: 'dumbbell', hand: 'R' } })
+        }
+        break
+      }
+      case 'barbell': {
+        const bb = buildBarbell()
+        group.add(bb)
+        dynamic.push({ kind: 'barbell', object: bb, prop })
+        break
+      }
+    }
+  }
+
+  return { group, dynamic }
+}
+
+const updateDynamicProps = (rig: StudioRig, list: ReadonlyArray<DynamicProp>) => {
+  for (const item of list) {
+    if (item.prop.kind === 'dumbbell') {
+      const side = item.prop.hand === 'L' ? 'L' : 'R'
+      const wrist = rig.worldPositionOf(`wrist_${side}`)
+      const finger = rig.worldPositionOf(`finger3_1_${side}`)
+      const handCenter = wrist.clone().lerp(finger, 0.55)
+      item.object.position.copy(handCenter)
+      item.object.quaternion.copy(rig.worldQuaternionOf(`wrist_${side}`))
+    } else if (item.prop.kind === 'barbell') {
+      const l = rig.worldPositionOf('wrist_L').lerp(rig.worldPositionOf('finger3_1_L'), 0.45)
+      const r = rig.worldPositionOf('wrist_R').lerp(rig.worldPositionOf('finger3_1_R'), 0.45)
+      item.object.position.copy(l).lerp(r, 0.5)
+      const acrossBar = l.clone().sub(r)
+      if (acrossBar.lengthSq() > 1e-6) {
+        item.object.quaternion.setFromUnitVectors(X_LEFT, acrossBar.normalize())
+      }
+    } else if (item.prop.kind === 'cable' && item.cableMesh !== undefined) {
+      const anchor = vec(item.prop.anchor)
+      const midHands = rig.worldPositionOf('wrist_L').lerp(rig.worldPositionOf('wrist_R'), 0.5)
+      alignCylinder(item.cableMesh, anchor, midHands)
+      if (item.handleMesh !== undefined) {
+        item.handleMesh.position.copy(midHands)
+      }
+    } else if (item.prop.kind === 'calf_machine' && item.kneePad !== undefined) {
+      const kL = rig.worldPositionOf('lowerleg01_L')
+      const kR = rig.worldPositionOf('lowerleg01_R')
+      const midKnee = kL.lerp(kR, 0.5)
+      item.kneePad.position.set(midKnee.x, midKnee.y + 0.11, midKnee.z - 0.04)
     }
   }
 }
 
 // The geometries under an object, freed (the materials are shared, and so is the body's)
-const dispose = (root: Object3D) => {
-  root.traverse((object) => {
+const disposeObject = (root: Object3D) => {
+  root.traverse((obj) => {
     if (
-      object instanceof Mesh &&
-      !(object instanceof SkinnedMesh) &&
-      object.geometry instanceof BufferGeometry
+      obj instanceof Mesh &&
+      !(obj instanceof SkinnedMesh) &&
+      obj.geometry instanceof BufferGeometry
     ) {
-      object.geometry.dispose()
+      obj.geometry.dispose()
     }
   })
 }
 
-// --- One scene per figure, one renderer for all
+// --- Shared WebGLRenderer pool & animation loop
 
-interface Figure {
+let sharedRenderer: WebGLRenderer | null = null
+let sharedEnv: Texture | null = null
+let templateModel: Object3D | null = null
+let loadingPromise: Promise<void> | null = null
+
+// A figure in its canvas, as the page drives it
+export interface Figure {
+  // The camera at a preset: degrees round the move (0 its front, 90 its left) and above it
+  readonly view: (azimuth: number, elevation: number) => void
+  readonly play: (playing: boolean) => void
+  // 1, or 0.5 slowed down
+  readonly speed: (speed: number) => void
+  readonly dispose: () => void
+}
+
+interface ActiveFigure {
   readonly canvas: HTMLCanvasElement
-  readonly move: Move
+  readonly ctx: CanvasRenderingContext2D
+  readonly move: StudioMove
   readonly scene: Scene
   readonly camera: PerspectiveCamera
+  readonly dynamicProps: Array<DynamicProp>
+  readonly propsGroup: Group
   // The body, once the model is loaded
-  rig: Rig | null
-  // Its hands closed on a handle
-  readonly grip: boolean
-  readonly moving: Group
-  readonly still: boolean
-  readonly start: number
+  rig: StudioRig | null
+  // The box the move reaches over its loop, from the posed skeleton: what the camera frames
+  readonly fitCenter: Vector3
+  readonly fitHalf: Vector3
   visible: boolean
-  drawn: boolean
+  playing: boolean
+  speed: number
+  // Seconds into the loop
+  elapsed: number
+  azimuth: number
+  elevation: number
+  // To be drawn again at the next frame
+  dirty: boolean
 }
 
-const figures = new Set<Figure>()
-let renderer: WebGLRenderer | null = null
-let frame = 0
+const figures = new Set<ActiveFigure>()
+let rafId = 0
+let lastTick = 0
 
-const rendererOf = () => {
-  if (renderer === null) {
-    renderer = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+const getRenderer = (): { renderer: WebGLRenderer; env: Texture } => {
+  if (sharedRenderer === null || sharedEnv === null) {
+    const renderer = new WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    })
     renderer.outputColorSpace = SRGBColorSpace
+    renderer.toneMapping = ACESFilmicToneMapping
+    renderer.toneMappingExposure = 0.96
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap
-    renderer.setClearColor(new Color(0xffffff), 1)
+    const pmrem = new PMREMGenerator(renderer)
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
+    sharedRenderer = renderer
+    sharedEnv = env
+    return { renderer, env }
   }
-  return renderer
+  return { renderer: sharedRenderer, env: sharedEnv }
 }
 
-const sceneOf = (move: Move) => {
+// The model is there: every figure gets its body and is drawn again
+const adopt = (model: Object3D) => {
+  templateModel = model
+  for (const fig of figures) {
+    attachRig(fig)
+    fig.dirty = true
+  }
+  wake()
+}
+
+const ensureModel = () => {
+  loadingPromise ??= new GLTFLoader()
+    .loadAsync(MODEL_URL)
+    .then((gltf) => adopt(gltf.scene))
+    .catch((error: unknown) => {
+      console.warn('mannequin: not loaded', error)
+    })
+  return loadingPromise
+}
+
+const FIT_BONES = [
+  'head',
+  'spine01',
+  'root',
+  'upperleg01_L',
+  'upperleg01_R',
+  'lowerleg01_L',
+  'lowerleg01_R',
+  'foot_L',
+  'foot_R',
+  'lowerarm01_L',
+  'lowerarm01_R',
+  'wrist_L',
+  'wrist_R',
+] as const
+
+const computeAutoFit = (fig: ActiveFigure) => {
+  if (fig.rig === null) {
+    return
+  }
+  const min = new Vector3(Infinity, Infinity, Infinity)
+  const max = new Vector3(-Infinity, -Infinity, -Infinity)
+  const samples = 8
+  for (let i = 0; i < samples; i++) {
+    const t = (fig.move.duration * i) / samples
+    fig.rig.pose(studioPoseAt(fig.move, t))
+    for (const b of FIT_BONES) {
+      const p = fig.rig.worldPositionOf(b)
+      min.min(p)
+      max.max(p)
+    }
+  }
+  // Margin for head crown (+0.15m), shoe soles/toes (+0.14m), and hands (+0.12m)
+  min.addScalar(-0.15)
+  max.addScalar(0.16)
+  min.y = Math.max(0, min.y)
+  fig.fitCenter.copy(min).lerp(max, 0.5)
+  fig.fitHalf.copy(max).sub(min).multiplyScalar(0.5)
+}
+
+const attachRig = (fig: ActiveFigure) => {
+  if (templateModel === null || fig.rig !== null) {
+    return
+  }
+  fig.rig = new StudioRig(templateModel)
+  fig.scene.add(fig.rig.root)
+  computeAutoFit(fig)
+}
+
+const buildScene = (move: StudioMove, env: Texture) => {
   const scene = new Scene()
   scene.background = new Color(0xffffff)
-  scene.add(new HemisphereLight(0xffffff, 0xb8b8b8, 1.6))
-  const sun = new DirectionalLight(0xffffff, 1.7)
-  sun.position.set(1.5, 4, 2.5)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
-  sun.shadow.radius = 4
-  const area = sun.shadow.camera
-  area.left = -2.5
-  area.right = 2.5
-  area.top = 2.5
-  area.bottom = -2.5
-  area.near = 0.5
-  area.far = 10
-  scene.add(sun, sun.target)
-  const floor = new Mesh(new PlaneGeometry(12, 12), new ShadowMaterial({ opacity: 0.16 }))
+  scene.environment = env
+
+  const sky = new HemisphereLight(0xffffff, 0xf0f1f5, 0.62)
+  scene.add(sky)
+
+  // A soft light from above, for Garmin's short, soft shadow on the floor
+  const key = new DirectionalLight(0xffffff, 1.15)
+  key.position.set(1.2, 6, 1.8)
+  key.castShadow = true
+  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.radius = 8
+  key.shadow.bias = -0.0005
+  key.shadow.camera.near = 1
+  key.shadow.camera.far = 14
+  key.shadow.camera.left = -2.2
+  key.shadow.camera.right = 2.2
+  key.shadow.camera.top = 2.2
+  key.shadow.camera.bottom = -2.2
+  scene.add(key)
+
+  const rim = new DirectionalLight(0xffffff, 0.45)
+  rim.position.set(-2.2, 3, -2.5)
+  scene.add(rim)
+
+  const floor = new Mesh(new PlaneGeometry(12, 12), new ShadowMaterial({ opacity: 0.095 }))
   floor.rotation.x = -Math.PI / 2
   floor.receiveShadow = true
   scene.add(floor)
-  for (const shape of fixedShapes(move)) {
-    scene.add(geometryOf(shape))
-  }
-  return scene
+
+  const { group: propsGroup, dynamic: dynamicProps } = buildProps(move.props)
+  scene.add(propsGroup)
+  return { scene, propsGroup, dynamicProps }
 }
 
-const draw = (figure: Figure, now: number) => {
-  const { canvas } = figure
-  const width = Math.max(1, Math.round(canvas.clientWidth * Math.min(2, window.devicePixelRatio)))
-  const height = Math.max(1, Math.round((width * 9) / 16))
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width
-    canvas.height = height
+const renderFigure = (fig: ActiveFigure, renderer: WebGLRenderer) => {
+  // Its box, else a 16:9 one until it is laid out
+  const rect = fig.canvas.getBoundingClientRect()
+  const cssW = Math.max(1, Math.round(rect.width > 0 ? rect.width : 640))
+  const cssH = Math.max(1, Math.round(rect.height > 0 ? rect.height : 360))
+  const dpr = Math.min(window.devicePixelRatio > 0 ? window.devicePixelRatio : 1, 2)
+  const w = Math.round(cssW * dpr)
+  const h = Math.round(cssH * dpr)
+  if (fig.canvas.width !== w || fig.canvas.height !== h) {
+    fig.canvas.width = w
+    fig.canvas.height = h
   }
-  if (figure.rig === null) {
-    if (template === null) {
-      void loadModel()
-      return
-    }
-    figure.rig = new Rig(template)
-    figure.scene.add(figure.rig.root)
+  if (renderer.domElement.width !== w || renderer.domElement.height !== h) {
+    renderer.setSize(w, h, false)
   }
-  const seconds = figure.still ? lengthOf(figure.move) * 0.45 : (now - figure.start) / 1000
-  const j = joints3(poseAt(figure.move, seconds), figure.move.view)
-  figure.rig.pose(j, figure.move.view, figure.grip)
-  dispose(figure.moving)
-  figure.moving.clear()
-  for (const shape of movingShapes(figure.move, j)) {
-    figure.moving.add(geometryOf(shape))
+
+  // Update pose
+  if (fig.rig !== null) {
+    const pose = studioPoseAt(fig.move, fig.elapsed)
+    fig.rig.pose(pose)
+    updateDynamicProps(fig.rig, fig.dynamicProps)
   }
-  const gl = rendererOf()
-  gl.setSize(width, height, false)
-  gl.render(figure.scene, figure.camera)
-  canvas.getContext('2d')?.drawImage(gl.domElement, 0, 0, width, height)
-  // A still drawn before its canvas had a width is drawn again
-  figure.drawn = canvas.clientWidth > 16
+
+  // Update camera from spherical orbit around auto-fitted bounds (fills ~72% of 16:9 stage like Garmin)
+  const aspect = w / h
+  fig.camera.aspect = aspect
+  fig.camera.updateProjectionMatrix()
+  const halfFovV = FOV * 0.5 * DEG
+  const halfFovH = Math.atan(Math.tan(halfFovV) * aspect)
+  const az = fig.azimuth * DEG
+  const el = fig.elevation * DEG
+  const viewDir = new Vector3(
+    Math.cos(el) * Math.sin(az),
+    Math.sin(el),
+    Math.cos(el) * Math.cos(az)
+  ).normalize()
+  const rightAxis = new Vector3().crossVectors(Y_UP, viewDir).normalize()
+  const upAxis = new Vector3().crossVectors(viewDir, rightAxis).normalize()
+  // Project the 3D bounding half-extents onto the camera's right, up, and depth axes
+  const half = fig.fitHalf
+  const projW =
+    Math.abs(rightAxis.x) * half.x + Math.abs(rightAxis.y) * half.y + Math.abs(rightAxis.z) * half.z
+  const projH =
+    Math.abs(upAxis.x) * half.x + Math.abs(upAxis.y) * half.y + Math.abs(upAxis.z) * half.z
+  const projD =
+    Math.abs(viewDir.x) * half.x + Math.abs(viewDir.y) * half.y + Math.abs(viewDir.z) * half.z
+  const distV = projH / Math.tan(halfFovV)
+  const distH = projW / Math.tan(halfFovH)
+  const fitDist = Math.max(distV, distH) * 1.24 + projD * 0.65
+  const focus = fig.fitCenter
+  fig.camera.position.set(
+    focus.x + fitDist * viewDir.x,
+    Math.max(0.14, focus.y + fitDist * viewDir.y),
+    focus.z + fitDist * viewDir.z
+  )
+  fig.camera.lookAt(focus)
+
+  renderer.render(fig.scene, fig.camera)
+  fig.ctx.clearRect(0, 0, w, h)
+  fig.ctx.drawImage(renderer.domElement, 0, 0, w, h)
+  fig.dirty = false
 }
 
 const tick = (now: number) => {
-  frame = 0
-  let moving = false
-  for (const figure of figures) {
-    if (!figure.visible) {
+  rafId = 0
+  const dt = lastTick === 0 ? 0 : Math.min(0.08, (now - lastTick) / 1000)
+  lastTick = now
+  const { renderer } = getRenderer()
+  let keepGoing = false
+
+  for (const fig of figures) {
+    if (!fig.visible) {
       continue
     }
-    if (figure.still && figure.drawn) {
-      continue
+    if (fig.playing && fig.rig !== null) {
+      fig.elapsed = (fig.elapsed + dt * fig.speed) % fig.move.duration
+      fig.dirty = true
+      keepGoing = true
     }
-    draw(figure, now)
-    if (!figure.still) {
-      moving = true
+    if (fig.dirty) {
+      renderFigure(fig, renderer)
     }
   }
-  if (moving) {
-    frame = requestAnimationFrame(tick)
+
+  if (keepGoing) {
+    rafId = requestAnimationFrame(tick)
+  } else {
+    lastTick = 0
   }
 }
 
 const wake = () => {
-  if (frame === 0) {
-    frame = requestAnimationFrame(tick)
+  if (rafId === 0 && figures.size > 0) {
+    lastTick = 0
+    rafId = requestAnimationFrame(tick)
   }
 }
 
-// A figure drawn into a canvas until disposed: moving, or still at the middle of its movement
-export const show = (canvas: HTMLCanvasElement, move: Move, still: boolean) => {
-  const scene = sceneOf(move)
-  const moving = new Group()
-  scene.add(moving)
-  const view = viewOf(move, FOV)
-  const camera = new PerspectiveCamera(FOV, 16 / 9, 0.05, 40)
-  camera.position.set(...view.position)
-  camera.lookAt(...view.target)
-  const figure: Figure = {
+// A drag on a moving figure turns the camera round it: degrees per pixel
+const ORBIT_X = 0.45
+const ORBIT_Y = 0.35
+
+// The camera turned by a drag, its elevation kept between the floor and above the head
+const orbit = (fig: ActiveFigure, azimuth: number, elevation: number) => {
+  fig.azimuth += azimuth
+  fig.elevation = Math.max(2, Math.min(76, fig.elevation + elevation))
+  fig.dirty = true
+  wake()
+}
+
+// The pointer's drags on a canvas, until the returned function stops listening; `onOrbit` is told
+// when a drag starts turning the camera
+const dragging = (fig: ActiveFigure, onOrbit: () => void) => {
+  const { canvas } = fig
+  let last: { x: number; y: number; moved: boolean } | null = null
+  const pressed = (event: PointerEvent) => {
+    canvas.setPointerCapture(event.pointerId)
+    last = { x: event.clientX, y: event.clientY, moved: false }
+  }
+  const moved = (event: PointerEvent) => {
+    if (last === null) {
+      return
+    }
+    const dx = event.clientX - last.x
+    const dy = event.clientY - last.y
+    if (!last.moved && (dx !== 0 || dy !== 0)) {
+      onOrbit()
+    }
+    last = { x: event.clientX, y: event.clientY, moved: last.moved || dx !== 0 || dy !== 0 }
+    orbit(fig, -dx * ORBIT_X, dy * ORBIT_Y)
+  }
+  const released = (event: PointerEvent) => {
+    if (canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId)
+    }
+    last = null
+  }
+  canvas.addEventListener('pointerdown', pressed)
+  canvas.addEventListener('pointermove', moved)
+  canvas.addEventListener('pointerup', released)
+  canvas.addEventListener('pointercancel', released)
+  return () => {
+    canvas.removeEventListener('pointerdown', pressed)
+    canvas.removeEventListener('pointermove', moved)
+    canvas.removeEventListener('pointerup', released)
+    canvas.removeEventListener('pointercancel', released)
+  }
+}
+
+const noop = () => {
+  // Nothing to drive: the canvas has no 2D context
+}
+
+// A figure drawn into a canvas until disposed: playing or paused, or still in the middle of its
+// move (a list's thumbnail, which no drag turns)
+export const show = (
+  canvas: HTMLCanvasElement,
+  move: StudioMove,
+  options: { readonly still: boolean; readonly playing: boolean; readonly onOrbit: () => void }
+): Figure => {
+  const ctx = canvas.getContext('2d')
+  if (ctx === null) {
+    return { view: noop, play: noop, speed: noop, dispose: noop }
+  }
+
+  const { env } = getRenderer()
+  const { scene, propsGroup, dynamicProps } = buildScene(move, env)
+  const camera = new PerspectiveCamera(FOV, 16 / 9, 0.05, 30)
+
+  const fig: ActiveFigure = {
     canvas,
+    ctx,
     move,
     scene,
     camera,
+    dynamicProps,
+    propsGroup,
     rig: null,
-    grip: Arr.some(move.props, (prop) => GRIPPED.has(prop.kind)),
-    moving,
-    still,
-    start: performance.now(),
-    visible: false,
-    drawn: false,
+    fitCenter: vec(move.focus),
+    fitHalf: new Vector3(move.radius * 0.7, move.radius * 0.7, move.radius * 0.7),
+    visible: true,
+    playing: !options.still && options.playing,
+    speed: 1,
+    elapsed: options.still ? move.duration * 0.45 : 0,
+    azimuth: move.defaultView.azimuth,
+    elevation: move.defaultView.elevation,
+    dirty: true,
   }
-  figures.add(figure)
-  const watch = new IntersectionObserver((entries) => {
-    figure.visible = Arr.some(entries, (entry) => entry.isIntersecting)
-    if (figure.visible) {
+
+  attachRig(fig)
+  void ensureModel()
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting)
+      if (fig.visible !== visible) {
+        fig.visible = visible
+        if (visible) {
+          fig.dirty = true
+          wake()
+        }
+      }
+    },
+    { rootMargin: '120px' }
+  )
+  observer.observe(canvas)
+  const stopDragging = options.still ? noop : dragging(fig, options.onOrbit)
+
+  figures.add(fig)
+  wake()
+
+  return {
+    view: (azimuth, elevation) => {
+      fig.azimuth = azimuth
+      fig.elevation = Math.max(-10, Math.min(78, elevation))
+      fig.dirty = true
       wake()
-    }
-  })
-  watch.observe(canvas)
-  return () => {
-    watch.disconnect()
-    figures.delete(figure)
-    dispose(scene)
+    },
+    play: (playing) => {
+      fig.playing = !options.still && playing
+      fig.dirty = true
+      wake()
+    },
+    speed: (speed) => {
+      fig.speed = speed
+    },
+    dispose: () => {
+      stopDragging()
+      observer.disconnect()
+      figures.delete(fig)
+      disposeObject(fig.propsGroup)
+      if (figures.size === 0 && rafId !== 0) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+    },
   }
 }

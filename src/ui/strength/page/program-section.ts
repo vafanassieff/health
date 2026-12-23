@@ -36,7 +36,11 @@ export const ProgramSection = <M>(h: Html.H<M>, view: StrengthView) => {
       .children(
         h.a
           .attr('href', AppRoute.StrengthExercises.href())
-          .children('Tous les exercices, montrés en animation →')
+          .children('Tous les exercices, montrés en animation →'),
+        h.br,
+        h.a
+          .attr('href', AppRoute.StrengthMoves.href())
+          .children('La bibliothèque, par muscle et par matériel →')
       ),
     h.p
       .class('sub')

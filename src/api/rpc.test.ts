@@ -98,6 +98,24 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
       })
     )
 
+    test.effect('searches the exercise library by muscle, equipment and words', () =>
+      Effect.gen(function* () {
+        const [all, one] = yield* run(client, (api) =>
+          Effect.all([
+            api.StrengthMoves({ muscle: null, equipment: null, text: null }),
+            api.StrengthMoves({ muscle: 'calves', equipment: 'maison', text: 'pogo' }),
+          ])
+        )
+        expect(all.total).toBe(697)
+        expect(all.found).toBeNull()
+        expect(one.found?.count).toBe(1)
+        expect(one.found?.moves[0]).toMatchObject({
+          slug: 'pogo-hops',
+          demo: { key: null, move: 'pogo_hops' },
+        })
+      })
+    )
+
     test.effect('answers null for what does not exist, and no area before a download', () =>
       Effect.gen(function* () {
         const slug = SlugSchema.make('no-such-race-2030')

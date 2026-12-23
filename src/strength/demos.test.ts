@@ -9,9 +9,10 @@ import { DemoMedia, demoFile, orderClips, rangeOf } from './demo-media.ts'
 import { DEMOS, DRILL_DEMOS, demoOf, drillDemo, isAnimated } from './demos.ts'
 import { runId } from './dose.ts'
 import { HOME_SESSIONS } from './home.ts'
-import { isMove } from './moves.ts'
 import { DEFAULT_PROGRAM, sessionPlan } from './program.ts'
-import { GYM_WARMUP } from './steps.ts'
+import { GYM_WARMUP, HOME_WARMUP } from './steps.ts'
+import { isStudioMove, STUDIO_MOVES } from './studio-moves.ts'
+import { presetViews, studioPoseAt } from './studio-types.ts'
 
 describe('the demonstrations', () => {
   test('show every exercise of the programme, at the gym and at home, and of the home sessions', () => {
@@ -31,9 +32,9 @@ describe('the demonstrations', () => {
     ]
     expect(Arr.filter(ids, (id) => !Rec.has(DEMOS, id))).toStrictEqual([])
     for (const [id, demo] of Rec.toEntries(DEMOS)) {
-      // Garmin's animation, else the app's own drawing: never only a search
+      // Garmin's animation, else the studio mannequin: never only a search
       if (demo.key === null) {
-        expect(demo.move === null ? null : isMove(demo.move), id).toBe(true)
+        expect(demo.move === null ? null : isStudioMove(demo.move), id).toBe(true)
       } else {
         expect(isAnimated(demo.key), id).toBe(true)
       }
@@ -43,6 +44,7 @@ describe('the demonstrations', () => {
   test('show every warm-up and stretch too, all but the bike', () => {
     const drills = [
       ...GYM_WARMUP,
+      ...HOME_WARMUP,
       ...Arr.flatMap(HOME_SESSIONS, (session) => [...session.warmup, ...session.cooldown]),
     ]
     expect(
@@ -73,6 +75,39 @@ describe('the demonstrations', () => {
       search: 'Fente exercice',
     })
     expect(demoOf('dead_bug', 'Dead bug', null).move).toBe('dead_bug')
+  })
+
+  test('leave no studio move that nothing shows', () => {
+    const used = new Set(
+      Arr.flatMap([...Rec.values(DEMOS), ...Rec.values(DRILL_DEMOS)], (demo) =>
+        demo.move === null ? [] : [demo.move]
+      )
+    )
+    expect(Arr.filter(Rec.keys(STUDIO_MOVES), (id) => !used.has(id))).toStrictEqual([])
+  })
+
+  test('pose the studio mannequin at every instant of each move, five camera presets around it', () => {
+    for (const [id, move] of Rec.toEntries(STUDIO_MOVES)) {
+      expect(move.duration, id).toBeGreaterThan(0.5)
+      expect(move.radius, id).toBeGreaterThan(0.5)
+      expect(presetViews(move), id).toHaveLength(5)
+      for (const fraction of [0, 0.15, 0.3, 0.5, 0.7, 0.85, 1]) {
+        const pose = studioPoseAt(move, move.duration * fraction)
+        const values = [
+          ...pose.pelvis,
+          ...pose.pelvisRot,
+          ...pose.spine,
+          ...pose.head,
+          ...pose.legL.to,
+          ...pose.legR.to,
+          ...pose.armL.to,
+          ...pose.armR.to,
+        ]
+        expect(Arr.every(values, Number.isFinite), `${id} at ${fraction}`).toBe(true)
+        // The pelvis never sinks into the floor
+        expect(pose.pelvis[1], `${id} at ${fraction}`).toBeGreaterThanOrEqual(0.08)
+      }
+    }
   })
 })
 

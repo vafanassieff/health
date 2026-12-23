@@ -8,7 +8,15 @@ export default defineConfig({
   tabWidth: 2,
   trailingComma: 'es5',
   useTabs: false,
-  ignorePatterns: ['cspell.json', '**/migrations', '.claude/**', '**/dist', 'data/**'],
+  ignorePatterns: [
+    'cspell.json',
+    '**/migrations',
+    '.claude/**',
+    '**/dist',
+    'data/**',
+    // Written by scripts/movekit.mjs, one exercise a line
+    'src/strength/movekit.json',
+  ],
   experimentalSortImports: {
     groups: [
       ['side_effect'],

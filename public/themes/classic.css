@@ -1640,6 +1640,90 @@ p.renfo-warn {
 .place strong {
   font-weight: 600;
 }
+/* The exercise library: what is asked, the muscles as an index, the exercises as ruled rows of one
+   card, with the app's animation beside the text when it has the movement */
+.library-asked {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin: 0 0 20px;
+}
+.library-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.library-asked :is(input, select, button) {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+}
+.library-index,
+.library-moves {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+/* The line under a column's last muscle stays clear of the card's edge */
+.library-index {
+  columns: 3 220px;
+  column-gap: 28px;
+  padding-block: 4px 16px;
+}
+.library-index li {
+  break-inside: avoid;
+  border-bottom: 1px solid var(--grid);
+}
+.library-index a {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 11px 0;
+  font-size: 15px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.library-index a:hover {
+  background: var(--wash);
+}
+.library-index a .muted {
+  font-size: 13px;
+}
+.library-moves > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 4px 28px;
+  padding: 16px 0;
+}
+.library-moves > li + li {
+  border-top: 1px solid var(--grid);
+}
+.library-moves .note {
+  max-width: 68ch;
+  margin: 4px 0 0;
+}
+.library-moves .demo {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .library-asked {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .library-name {
+    grid-column: 1 / -1;
+  }
+  .library-moves > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .library-moves .demo {
+    margin-top: 8px;
+  }
+}
 /* An animation until tapped (the exercises' page): its still and a play mark */
 .demo-start {
   position: relative;
@@ -1671,18 +1755,97 @@ p.renfo-warn {
   background: var(--accent);
   color: var(--accent-ink);
 }
-/* A drawn move: the 3D mannequin on the same white stage */
-.move3d {
+/* A studio move: the 3D mannequin on the same white stage (white in the dark too), turned by a
+   drag, its pause and half speed in a corner, its five angles under it */
+.studio-stage {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: #fff;
   border: 1px solid var(--grid);
   border-radius: 8px;
 }
-.demo.compact .move3d {
+.demo.compact .studio-stage {
   max-width: 320px;
   margin: 4px 0 8px;
+}
+.studio-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.studio-canvas:active {
+  cursor: grabbing;
+}
+.studio-canvas.still-mode {
+  cursor: inherit;
+  pointer-events: none;
+}
+.studio-controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+}
+/* On the white stage: the same ink in the dark */
+.studio-btn {
+  min-width: 34px;
+  padding: 4px 8px;
+  border: 1px solid #e1e0d9;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.92);
+  color: #0b0b0b;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.studio-btn:hover {
+  border-color: #6c6a64;
+}
+.studio-mark {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 2px auto;
+  fill: currentColor;
+}
+.studio-btn[aria-pressed='true'] {
+  background: #2671cd;
+  border-color: #2671cd;
+  color: #fff;
+}
+.studio-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.studio-views button {
+  padding: 4px 10px;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.studio-views button:hover {
+  background: var(--wash);
+}
+.studio-views button[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.demo-start .studio-stage {
+  pointer-events: none;
 }
 .player-plan div.still {
   line-height: 0;

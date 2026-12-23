@@ -38,6 +38,7 @@ import { lastSession, progressions, sessionIdOf, weeklyCounts } from './history.
 import type { LastSession, Progression, SetRow, StrengthActivity, WeekCount } from './history.ts'
 import { HOME_EQUIPMENT_NOTE, HOME_SESSIONS, homeSession } from './home.ts'
 import type { HomeExercise } from './home.ts'
+import { sessionVideo } from './library.ts'
 import { adviseLoad, setsSummary, STEP_KG } from './loads.ts'
 import type { DoneExercise, LoadAdvice } from './loads.ts'
 import { doneOf, loggedKey, mergeLogged, sessionsOf } from './log.ts'
@@ -65,7 +66,7 @@ import type {
 } from './program.ts'
 import { placeSessions } from './schedule.ts'
 import type { WeekDay, WeekPlacement } from './schedule.ts'
-import { GYM_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
+import { GYM_WARMUP, HOME_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
 import type { Step } from './steps.ts'
 import { strengthWorkout } from './workout.ts'
 
@@ -168,11 +169,13 @@ export interface LibraryEntry {
   readonly cue: string
   readonly where: ReadonlyArray<string>
   readonly demo: Demo | null
+  // The page with the exercise's own video, when `demo` shows a variant or the mannequin
+  readonly video: string | null
 }
 
 // Every exercise the app runs, each once: the programme's at the gym and at home, the home
 // sessions', the warm-ups' and stretches'
-const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> => {
+export const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> => {
   const entries = new Map<
     string,
     { name: string; cue: string; where: Array<string>; demo: Demo | null }
@@ -215,6 +218,7 @@ const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> =
   }
   for (const [where, drills] of [
     ['Échauffement à la salle', GYM_WARMUP],
+    ['Échauffement à la maison', HOME_WARMUP],
     ...Arr.flatMap(HOME_SESSIONS, (session) => [
       [`Échauffement · ${session.name}`, session.warmup] as const,
       [`Étirements · ${session.name}`, session.cooldown] as const,
@@ -224,7 +228,7 @@ const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> =
       add(`drill:${drill.name}`, drill.name, drill.cue, where, drillDemo(drill.name))
     }
   }
-  return Arr.map([...entries], ([id, entry]) => ({ id, ...entry }))
+  return Arr.map([...entries], ([id, entry]) => ({ id, ...entry, video: sessionVideo(id) }))
 }
 
 // A home session as the Renfo page lists it
@@ -1139,7 +1143,8 @@ export class Strength extends Context.Service<
             })
           )
           const steps = programSteps(
-            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) }))
+            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) })),
+            variant
           )
           return {
             source,

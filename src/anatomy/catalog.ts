@@ -12,6 +12,7 @@ import {
 import { SIDE_LABEL } from '../journal/body-terms.ts'
 import type { Side } from '../journal/body-terms.ts'
 import type { NoteBody } from '../journal/note.ts'
+import { fold, inFrench, words } from '../words.ts'
 
 // The anatomy model's catalog (data/anatomy/structures.json, see its README.md), without I/O and
 // without Effect, for the server and the browser alike: the names of a structure, the layers the
@@ -82,12 +83,6 @@ export const isShown = (
   Arr.some(LAYERS, (layer) => layers.has(layer.id) && layer.kinds.includes(structure.kind)) &&
   (side === 'both' || structure.side === 'midline' || structure.side === side)
 
-// Lowercase, without accents: 'Vaste latéral' → 'vaste lateral'
-const fold = (text: string) =>
-  pipe(text, Str.normalize('NFD'), Str.replaceAll(/\p{M}/gu, ''), Str.toLowerCase)
-
-const words = (text: string) => pipe(fold(text), Str.split(/[^a-z0-9]+/u), Arr.filter(Boolean))
-
 // What a structure is found by: its id (underscores as spaces) and its names
 const haystack = (id: string, names: Pick<Structure, 'french' | 'french_alt' | 'english'>) =>
   fold(
@@ -96,8 +91,6 @@ const haystack = (id: string, names: Pick<Structure, 'french' | 'french_alt' | '
       ' | '
     )
   )
-
-const inFrench: Order.Order<string> = (a, b) => Str.localeCompare(a, b, ['fr'])
 
 // The shown structures with every word of the query, by French name
 export const searchStructures = (

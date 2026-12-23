@@ -63,6 +63,7 @@ export const Handlers = WebRpcs.toLayer({
   Strength: ({ variant }) => refusing(Views.strength(variant)),
   StrengthRun: ({ source, id, variant }) => refusing(Views.strengthRun(source, id, variant)),
   StrengthLibrary: () => refusing(Views.strengthLibrary),
+  StrengthMoves: (query) => refusing(Views.strengthMoves(query)),
   StrengthSave: (log) => refusing(Effect.asVoid(Logbook.use((logbook) => logbook.save(log)))),
   StrengthDelete: ({ time }) =>
     refusing(Effect.asVoid(Logbook.use((logbook) => logbook.remove(time)))),

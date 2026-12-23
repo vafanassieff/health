@@ -29,6 +29,7 @@ import type {
   RunsView,
   SleepView,
   StrengthLibraryView,
+  StrengthMovesView,
   StrengthRunView,
   StrengthView,
 } from './views.ts'
@@ -149,6 +150,16 @@ export class WebRpcs extends RpcGroup.make(
   }),
   // Every exercise the app runs, with how it is shown done (the exercises' page)
   Rpc.make('StrengthLibrary', { success: Json<StrengthLibraryView>(), error: Refused }),
+  // The exercise library, by muscle, equipment and words; null for any
+  Rpc.make('StrengthMoves', {
+    payload: {
+      muscle: Schema.NullOr(Text(40)),
+      equipment: Schema.NullOr(Text(40)),
+      text: Schema.NullOr(Text(80)),
+    },
+    success: Json<StrengthMovesView>(),
+    error: Refused,
+  }),
   // A session done in the player, into the logbook (its file, then its rows)
   Rpc.make('StrengthSave', { payload: SessionLogJson, error: Refused }),
   // A session of the logbook removed, by its time
