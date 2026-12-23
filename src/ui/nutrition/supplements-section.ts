@@ -12,7 +12,7 @@ const MOMENT_LABEL: Record<Moment, string> = {
   lunch: 'Déjeuner',
   dinner: 'Dîner',
   bedtime: 'Coucher',
-  run: 'Avec la course',
+  run: 'Avec la sortie',
 }
 
 const NUTRIENT_LABEL: Record<string, string> = {
@@ -90,7 +90,7 @@ export const SupplementsSection = <M>(h: Html.H<M>, day: SupplementDay) => {
           .children(
             h.p
               .class('note')
-              .children('Aucun complément enregistré : le coach les ajoute avec set_supplements.')
+              .children('Aucun complément enregistré : demande à Claude d’en ajouter un.')
           )
       : h.div.class('grid cols-2').children(
           h.div.class('card').children(

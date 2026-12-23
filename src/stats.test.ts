@@ -2,11 +2,20 @@ import { expect, layer } from '@effect/vitest'
 import { Effect, Layer, Array as Arr, String as Str, pipe } from 'effect'
 import { describe, test } from 'vitest'
 
-import { anatomyCatalog, apiSummary, dailyFile, fitRun, put, testLayer } from '../test/fixtures.ts'
+import {
+  anatomyCatalog,
+  apiSummary,
+  dailyFile,
+  fitRun,
+  noStride,
+  put,
+  testLayer,
+} from '../test/fixtures.ts'
 
 import { Anatomy } from './anatomy/anatomy.ts'
 import { addDays, parisToday } from './days.ts'
 import { Ingest, Storage } from './ingest.ts'
+import { Statuses } from './morning/statuses.ts'
 import { Nutrition } from './nutrition/nutrition.ts'
 import { DEFAULT_PLAN } from './nutrition/plan.ts'
 import { minutesOf, sleepAverages, Stats, withClock } from './stats.ts'
@@ -18,6 +27,7 @@ import { Strength } from './strength/strength.ts'
 const TestLayer = testLayer(
   Stats.layer.pipe(
     Layer.provideMerge(Strength.layer),
+    Layer.provideMerge(Statuses.layer),
     Layer.provideMerge(Logbook.layer),
     Layer.provideMerge(Nutrition.layer),
     Layer.provideMerge(Anatomy.layer),
@@ -155,11 +165,11 @@ layer(TestLayer, { excludeTestServices: true })('Stats, the morning', (test) => 
       })
       yield* Ingest.use((ingest) => ingest.run())
 
-      const { morning } = yield* Stats.use((stats) => stats.dashboard)
+      const { morning, day } = yield* Stats.use((stats) => stats.dashboard())
       // Today's night on its normal, Garmin's 6 hours of recovery left
       expect(morning.verdict).toMatchObject({ kind: 'judged', light: 'green', recovery_h: 6 })
       // 1800 s at 300 kcal per 1190 s
-      expect(morning.planned).toStrictEqual([
+      expect(day.planned).toStrictEqual([
         {
           id: 1,
           name: 'Footing',
@@ -170,11 +180,11 @@ layer(TestLayer, { excludeTestServices: true })('Stats, the morning', (test) => 
         },
       ])
       // 454 less 30 minutes of the resting 2160 a day
-      expect(morning.burn).toStrictEqual({ kind: 'known', rest: 2160, sessions: 409, total: 2569 })
+      expect(day.burn).toStrictEqual({ kind: 'known', rest: 2160, sessions: 409, total: 2569 })
       // The plan's, whatever the weight
-      expect(morning.protein_g).toBe(130)
-      expect(morning.weighed).toBe(true)
-      expect(morning.notes).toStrictEqual([
+      expect(day.protein_g).toBe(130)
+      expect(day.weighed).toBe(true)
+      expect(day.notes).toStrictEqual([
         { ...note, where: null },
         { ...lastNote, where: null },
       ])
@@ -201,7 +211,7 @@ layer(TestLayer, { excludeTestServices: true })('Stats, the morning', (test) => 
           workoutSegments: [],
         })
         yield* Ingest.use((ingest) => ingest.run())
-        const { morning } = yield* Stats.use((stats) => stats.dashboard)
+        const { morning } = yield* Stats.use((stats) => stats.dashboard())
         expect(morning.strength).toMatchObject({ from: 'calendar', title: name, flags: 0 })
         // The programme's exercises, on a day a phase covers (none in the recovery week)
         if (phaseOn(DEFAULT_PROGRAM.phases, today) !== null) {
@@ -222,10 +232,10 @@ layer(TestLayer, { excludeTestServices: true })('Stats, the morning', (test) => 
       yield* put(`journal/${Str.slice(today, 0, 4)}/${today}T09-00-00.000Z.json`, pinned)
       yield* Ingest.use((ingest) => ingest.run())
       const where = Effect.map(
-        Stats.use((stats) => stats.dashboard),
-        ({ morning }) =>
+        Stats.use((stats) => stats.dashboard()),
+        ({ day }) =>
           pipe(
-            morning.notes,
+            day.notes,
             Arr.filter((note) => note.time === pinned.time),
             Arr.map((note) => note.where)
           )
@@ -243,8 +253,8 @@ layer(TestLayer, { excludeTestServices: true })('Stats, the morning', (test) => 
     () =>
       Effect.gen(function* () {
         const protein = Effect.map(
-          Stats.use((stats) => stats.dashboard),
-          ({ morning }) => morning.protein_g
+          Stats.use((stats) => stats.dashboard()),
+          ({ day }) => day.protein_g
         )
         yield* put('nutrition/plan.json', { ...DEFAULT_PLAN, protein_g: 140 })
         expect(yield* protein).toBe(140)
@@ -338,9 +348,18 @@ describe('stats helpers', () => {
 
   test('averages the samples per minute, a pace only when moving', () => {
     const minutes = minutesOf([
-      { t: 0, hr: 100, speed: 2, cadence: 160, alt: 10, distance: 0, power: null },
-      { t: 30, hr: 110, speed: 4, cadence: 170, alt: 12, distance: 90, power: null },
-      { t: 60, hr: 120, speed: 0.2, cadence: null, alt: 12, distance: 92, power: null },
+      { t: 0, hr: 100, speed: 2, cadence: 160, alt: 10, distance: 0, power: null, ...noStride },
+      { t: 30, hr: 110, speed: 4, cadence: 170, alt: 12, distance: 90, power: null, ...noStride },
+      {
+        t: 60,
+        hr: 120,
+        speed: 0.2,
+        cadence: null,
+        alt: 12,
+        distance: 92,
+        power: null,
+        ...noStride,
+      },
     ])
     expect(minutes).toStrictEqual([
       { minute: 0, hr: 105, pace_s: 333, speed_kmh: 10.8, alt: 11, cadence: 165 },
@@ -348,8 +367,8 @@ describe('stats helpers', () => {
     ])
     // A pause: the minutes without samples are there, empty
     const paused = minutesOf([
-      { t: 0, hr: 100, speed: 3, cadence: 160, alt: 10, distance: 0, power: null },
-      { t: 190, hr: 110, speed: 3, cadence: 160, alt: 10, distance: 570, power: null },
+      { t: 0, hr: 100, speed: 3, cadence: 160, alt: 10, distance: 0, power: null, ...noStride },
+      { t: 190, hr: 110, speed: 3, cadence: 160, alt: 10, distance: 570, power: null, ...noStride },
     ])
     expect(Arr.map(paused, (minute) => [minute.minute, minute.hr])).toStrictEqual([
       [0, 100],

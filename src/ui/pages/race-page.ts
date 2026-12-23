@@ -70,10 +70,10 @@ const NotFound = <M>(h: Html.H<M>) =>
   h.main
     .class('hud')
     .children(
-      h.h1('Course introuvable'),
+      h.h1('Objectif introuvable'),
       h.p
         .class('note')
-        .children(h.a.attr('href', AppRoute.Races.href()).children('Retour aux courses'))
+        .children(h.a.attr('href', AppRoute.Races.href()).children('Retour aux objectifs'))
     )
 
 const Segments = <M>(h: Html.H<M>, view: Race['view']) =>
@@ -143,7 +143,7 @@ const Passings = <M>(h: Html.H<M>, prediction: Prediction) =>
     .children(
       h.h2.class('hud-title').children('Ravitos et barrières'),
       prediction.passings.length === 0
-        ? h.p.class('note').children('Aucun pour l’instant (Claude peut les ajouter : add_race).')
+        ? h.p.class('note').children('Aucun pour l’instant : demande à Claude de les ajouter.')
         : h.div
             .class('table-wrap')
             .children(
@@ -247,7 +247,7 @@ const RacePageNoDeps = Html.component({
   update: { HoveredTrack: (_, { index }) => ({ hover: index }) },
   head: ({ queries }) => [
     Head.title(
-      (AsyncResult.isSuccess(queries.race) ? queries.race.value?.view.name : null) ?? 'Course'
+      (AsyncResult.isSuccess(queries.race) ? queries.race.value?.view.name : null) ?? 'Objectif'
     ),
   ],
   view: (h, { hover }) => {
@@ -260,11 +260,11 @@ const RacePageNoDeps = Html.component({
           ? undefined
           : Option.getOrUndefined(Arr.findFirst(view.segments, (s) => hoveredKm <= s.to_km))
       return h.main.class('hud').children(
-        h.p.class('note').children(h.a.attr('href', AppRoute.Races.href()).children('← Courses')),
+        h.p.class('note').children(h.a.attr('href', AppRoute.Races.href()).children('← Objectifs')),
         h.p
           .class('hud-kicker')
-          .children(`Préparateur de course · ${longDay(view.date)} ${Str.slice(view.date, 0, 4)}`),
-        h.h1(view.name),
+          .children(`Objectif · ${longDay(view.date)} ${Str.slice(view.date, 0, 4)}`),
+        h.h1.class('as-is').children(view.name),
         h.section
           .class('hud-panel', 'hud-facts')
           .children(
@@ -353,7 +353,7 @@ const RacePageNoDeps = Html.component({
               : h.p
                   .class('sub')
                   .children(
-                    `Prévision d’après « ${prediction.reference.name ?? 'ta sortie'} » du ${longDay(prediction.reference.day)} : ${fmt(prediction.reference.distance_m / 1000, 1)} km en ${duration(prediction.reference.moving_s)} (${fmt(prediction.reference.equivalent_m / 1000, 1)} km à plat équivalents), étendue à la course (Riegel 1,06) et répartie selon la pente : la courbe de Strava, pas la tienne (tes sorties sont plates, rien ne la vérifie dans les pentes raides).`
+                    `Prévision d’après « ${prediction.reference.name ?? 'ta sortie'} » du ${longDay(prediction.reference.day)} : ${fmt(prediction.reference.distance_m / 1000, 1)} km en ${duration(prediction.reference.moving_s)} (${fmt(prediction.reference.equivalent_m / 1000, 1)} km à plat équivalents), étendue à la distance de l’objectif (Riegel 1,06) et répartie selon la pente : la courbe de Strava, pas la tienne (tes sorties sont plates, rien ne la vérifie dans les pentes raides).`
                   ),
             Segments(h, view),
             view.notes !== null && h.p.class('note').children(view.notes),
@@ -377,7 +377,7 @@ const RacePageNoDeps = Html.component({
       onFailure: () =>
         h.main
           .class('hud')
-          .children(h.p.attr('role', 'alert').children('La course ne se charge pas.')),
+          .children(h.p.attr('role', 'alert').children('L’objectif ne se charge pas.')),
       onSuccess: ({ value }) => (value === null ? NotFound(h) : Found(value)),
     })
   },

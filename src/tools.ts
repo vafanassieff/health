@@ -9,12 +9,15 @@ import {
   Schema,
   pipe,
 } from 'effect'
+import { Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql'
 
 import { addDays, parisToday } from './days.ts'
 import { Database } from './db.ts'
+import type { Stride } from './fit.ts'
 import type { BodyNote } from './journal/history.ts'
 import { NoteBodyJson } from './journal/note.ts'
+import type { NoteBody } from './journal/note.ts'
 import { clock, mean, present, round } from './numbers.ts'
 
 // The typed MCP tools' answers (see api/public.ts): plain rows, in the units Garmin Connect shows
@@ -24,7 +27,18 @@ type Row = Record<string, unknown>
 // A pinned pain, as the journal table keeps it: its JSON text
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson))
 
-export interface Split {
+// A note of the journal as journal answers it: its pinned pain read, null for a plain note
+export interface JournalEntry {
+  readonly time: string
+  readonly day: string
+  readonly text: string
+  readonly body: NoteBody | null
+}
+
+// journal's kinds: the notes with a pinned pain, the others
+const NOTE_KINDS = { pain: 'AND body IS NOT NULL', text: 'AND body IS NULL' } as const
+
+export interface Split extends Stride {
   readonly km: number
   // The last split is partial: its distance in km
   readonly distance_km: number
@@ -37,7 +51,7 @@ export interface Split {
   readonly descent_m: number
 }
 
-export interface SamplePoint {
+export interface SamplePoint extends Stride {
   readonly t: number
   readonly hr: number | null
   readonly speed: number | null
@@ -46,6 +60,24 @@ export interface SamplePoint {
   readonly distance: number | null
   readonly power: number | null
 }
+
+// A SamplePoint's columns of samples
+export const SAMPLE_COLUMNS = Statement.literal(`t, hr, speed, cadence, alt, distance, power,
+  ground_contact_ms, vertical_oscillation_cm, vertical_ratio_pct, step_length_m`)
+
+// A lap's or an activity's stride, in the digits Garmin Connect shows
+export const AVG_STRIDE = Statement.literal(`round(avg_ground_contact_ms) AS ground_contact_ms,
+  round(avg_vertical_oscillation_cm, 1) AS vertical_oscillation_cm,
+  round(avg_vertical_ratio_pct, 1) AS vertical_ratio_pct,
+  round(avg_step_length_m, 2) AS step_length_m`)
+
+// The samples' mean stride, in the same digits
+const strideOf = (part: ReadonlyArray<Stride>): Stride => ({
+  ground_contact_ms: round(mean(present(Arr.map(part, (s) => s.ground_contact_ms)))),
+  vertical_oscillation_cm: round(mean(present(Arr.map(part, (s) => s.vertical_oscillation_cm))), 1),
+  vertical_ratio_pct: round(mean(present(Arr.map(part, (s) => s.vertical_ratio_pct))), 1),
+  step_length_m: round(mean(present(Arr.map(part, (s) => s.step_length_m))), 2),
+})
 
 // Samples further apart than this, the timer was paused between them: 10 s for a watch that
 // records every second, 30 s with smart recording (a sample every few seconds, gaps up to ~20 s
@@ -59,7 +91,8 @@ const pauseAfter = (samples: ReadonlyArray<SamplePoint>) => {
   return (sorted[Math.floor(sorted.length / 2)] ?? 1) <= 1 ? 10 : 30
 }
 
-// Per kilometre from the samples' distance: time (pauses excluded), pace, HR, cadence, climb
+// Per kilometre from the samples' distance: time (pauses excluded), pace, HR, cadence, stride,
+// climb
 export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
   const splits: Array<Split> = []
   const pause = pauseAfter(samples)
@@ -101,6 +134,7 @@ export const kmSplits = (samples: ReadonlyArray<SamplePoint>): Array<Split> => {
       avg_hr: round(mean(hrs)),
       max_hr: Arr.isArrayNonEmpty(hrs) ? Arr.max(hrs, Order.Number) : null,
       cadence: round(mean(Arr.filter(present(Arr.map(part, (s) => s.cadence)), (c) => c > 0))),
+      ...strideOf(part),
       ascent_m: Math.round(ascent),
       descent_m: Math.round(descent),
     })
@@ -160,11 +194,22 @@ const perMinute = (samples: ReadonlyArray<SamplePoint>) => {
         ? clock(1000 / (mean(present(Arr.map(part, (s) => s.speed))) ?? 1))
         : null,
     cadence: round(mean(present(Arr.map(part, (s) => s.cadence)))),
+    ...strideOf(part),
     alt: round(mean(present(Arr.map(part, (s) => s.alt))), 1),
     power: round(mean(present(Arr.map(part, (s) => s.power)))),
     distance_km: round((part.at(-1)?.distance ?? 0) / 1000, 2),
   }))
 }
+
+export const READINESS_MAX_DAYS = 90
+export const LOAD_MAX_WEEKS = 104
+
+const clampTo = (value: number, minimum: number, maximum: number) =>
+  Num.clamp(Math.trunc(value), { minimum, maximum })
+
+// A window asked out of its range is read at its bound, and the answer says so
+const clampNote = (input: string, asked: number, read: number) =>
+  asked === read ? {} : { note: `${input}: ${asked} is out of range, ${read} read instead.` }
 
 export class Tools extends Context.Service<
   Tools,
@@ -174,10 +219,13 @@ export class Tools extends Context.Service<
       readonly to?: string | undefined
       readonly sport?: string | undefined
       readonly limit?: number | undefined
+      readonly offset?: number | undefined
     }) => Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>
     readonly getActivity: (options: {
       readonly id: number
       readonly samples?: 'none' | 'minute' | undefined
+      // The route's encoded polyline, long: only when asked
+      readonly polyline?: boolean | undefined
     }) => Effect.Effect<Row | null, SqlError.SqlError>
     readonly compareRuns: (
       ids: ReadonlyArray<number>
@@ -195,6 +243,13 @@ export class Tools extends Context.Service<
       readonly to?: string | undefined
     }) => Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>
     readonly syncStatus: Effect.Effect<Row, SqlError.SqlError>
+    // The journal's notes from `from` to `to`, newest first; pain: those with a pinned pain, text:
+    // the others
+    readonly journal: (options: {
+      readonly from: string
+      readonly to: string
+      readonly kind?: keyof typeof NOTE_KINDS | undefined
+    }) => Effect.Effect<ReadonlyArray<JournalEntry>, SqlError.SqlError>
     // The notes with a pinned pain over the `days` days ending today (Paris), by day then time
     readonly bodyNotes: (
       days: number
@@ -211,32 +266,35 @@ export class Tools extends Context.Service<
 
       const samplesOf = (id: number) =>
         sql<SamplePoint>`
-          SELECT t, hr, speed, cadence, alt, distance, power FROM samples
-          WHERE activity_id = ${id} ORDER BY t`
+          SELECT ${SAMPLE_COLUMNS} FROM samples WHERE activity_id = ${id} ORDER BY t`
 
       const listActivities = Effect.fn('Tools.listActivities')(function* (options: {
         readonly from?: string | undefined
         readonly to?: string | undefined
         readonly sport?: string | undefined
         readonly limit?: number | undefined
+        readonly offset?: number | undefined
       }) {
         return yield* sql<Row>`
           SELECT * FROM activity_summary
           WHERE day >= ${options.from ?? '0000'} AND day <= ${options.to ?? '9999'}
             AND (${options.sport ?? null} IS NULL OR sport LIKE ${`%${options.sport ?? ''}%`})
           ORDER BY start_local DESC
-          LIMIT ${Num.clamp(Math.trunc(options.limit ?? 30), { minimum: 1, maximum: 500 })}`
+          LIMIT ${clampTo(options.limit ?? 30, 1, 500)}
+          OFFSET ${Math.max(Math.trunc(options.offset ?? 0), 0)}`
       })
 
       const getActivity = Effect.fn('Tools.getActivity')(function* (options: {
         readonly id: number
         readonly samples?: 'none' | 'minute' | undefined
+        readonly polyline?: boolean | undefined
       }) {
+        const polyline = sql.literal(options.polyline === true ? ', a.polyline' : '')
         const [activity] = yield* sql<Row>`
           SELECT s.*, a.start_time, a.elapsed_s, a.moving_s, a.distance_m, a.descent_m,
             a.avg_speed, a.max_speed, a.max_cadence, a.max_power, a.norm_power, a.calories,
-            a.vo2max, a.feel, a.hr_zone_bounds, a.device, a.start_lat, a.start_lon, a.polyline,
-            a.fit_sport, a.fit_sub_sport
+            a.vo2max, a.feel, a.hr_zone_bounds, a.device, a.start_lat, a.start_lon,
+            a.fit_sport, a.fit_sub_sport${polyline}
           FROM activity_summary s JOIN activities a USING (id) WHERE id = ${options.id}`
         if (activity === undefined) {
           return null
@@ -246,8 +304,9 @@ export class Tools extends Context.Service<
             printf('%d:%02d', CAST(moving_s AS INTEGER) / 60, CAST(moving_s AS INTEGER) % 60) AS time,
             CASE WHEN avg_speed > 0 THEN printf('%d:%02d', CAST(round(1000 / avg_speed) AS INTEGER) / 60,
               CAST(round(1000 / avg_speed) AS INTEGER) % 60) END AS pace,
-            avg_hr, max_hr, round(avg_cadence) AS cadence, avg_power, round(ascent_m) AS ascent_m,
-            round(descent_m) AS descent_m, intensity, trigger, workout_step
+            avg_hr, max_hr, round(avg_cadence) AS cadence, ${AVG_STRIDE}, avg_power,
+            round(ascent_m) AS ascent_m, round(descent_m) AS descent_m, intensity, trigger,
+            workout_step
           FROM laps WHERE activity_id = ${options.id} ORDER BY idx`
         const samples = yield* samplesOf(options.id)
         return {
@@ -264,8 +323,9 @@ export class Tools extends Context.Service<
           Effect.gen(function* () {
             const [activity] = yield* sql<Row>`
               SELECT s.id, s.day, s.name, s.sport, s.distance_km, s.moving_min, s.pace_min_km,
-                s.avg_hr, s.max_hr, s.ascent_m, s.cadence, s.training_load, s.aerobic_te,
-                s.z1_min, s.z2_min, s.z3_min, s.z4_min, s.z5_min, a.avg_speed
+                s.avg_hr, s.max_hr, s.ascent_m, s.cadence, s.ground_contact_ms,
+                s.vertical_oscillation_cm, s.vertical_ratio_pct, s.step_length_m, s.training_load,
+                s.aerobic_te, s.z1_min, s.z2_min, s.z3_min, s.z4_min, s.z5_min, a.avg_speed
               FROM activity_summary s JOIN activities a USING (id) WHERE id = ${id}`
             if (activity === undefined) {
               return { id, error: 'no such activity' }
@@ -292,7 +352,9 @@ export class Tools extends Context.Service<
         readonly days?: number | undefined
       }) {
         const day = options.day ?? (yield* parisToday)
-        const first = addDays(day, -Num.clamp(options.days ?? 7, { minimum: 1, maximum: 90 }) + 1)
+        const asked = options.days ?? 7
+        const span = clampTo(asked, 1, READINESS_MAX_DAYS)
+        const first = addDays(day, 1 - span)
         const days = yield* sql<Row>`
           SELECT day, round(sleep_s / 3600.0, 2) AS sleep_h, sleep_score,
             strftime('%H:%M', sleep_start, 'localtime') AS bedtime,
@@ -314,7 +376,14 @@ export class Tools extends Context.Service<
         const planned = yield* sql<Row>`
           SELECT day, name, sport, steps FROM planned_workouts
           WHERE day BETWEEN ${day} AND ${addDays(day, 1)} ORDER BY day`
-        return { day, days, baseline_28d: baseline ?? null, last_3_days: recent, planned }
+        return {
+          day,
+          days,
+          baseline_28d: baseline ?? null,
+          last_3_days: recent,
+          planned,
+          ...clampNote('days', asked, span),
+        }
       })
 
       const weeklyLoad = Effect.fn('Tools.weeklyLoad')(function* (options: {
@@ -322,7 +391,8 @@ export class Tools extends Context.Service<
         readonly sport?: string | undefined
       }) {
         const today = yield* parisToday
-        const weeks = Num.clamp(options.weeks ?? 12, { minimum: 1, maximum: 104 })
+        const asked = options.weeks ?? 12
+        const weeks = clampTo(asked, 1, LOAD_MAX_WEEKS)
         const sport = options.sport ?? null
         const sportLike = `%${options.sport ?? ''}%`
         const from = addDays(today, -7 * weeks)
@@ -358,6 +428,7 @@ export class Tools extends Context.Service<
             (yield* sql<Row>`
               SELECT day, acute_load FROM daily WHERE acute_load IS NOT NULL
               ORDER BY day DESC LIMIT 1`)[0] ?? null,
+          ...clampNote('weeks', asked, weeks),
         }
       })
 
@@ -392,6 +463,23 @@ export class Tools extends Context.Service<
         return { ...freshness, last_runs: runs, ingest_errors: errors }
       })
 
+      const journal = Effect.fn('Tools.journal')(function* (options: {
+        readonly from: string
+        readonly to: string
+        readonly kind?: keyof typeof NOTE_KINDS | undefined
+      }) {
+        const only = sql.literal(options.kind === undefined ? '' : NOTE_KINDS[options.kind])
+        const notes = yield* sql<{ time: string; day: string; text: string; body: string | null }>`
+          SELECT time, day, text, body FROM journal
+          WHERE day BETWEEN ${options.from} AND ${options.to} ${only}
+          ORDER BY day DESC, time DESC`
+        // The pinned pain is its JSON in the row
+        return Arr.map(notes, (note): JournalEntry => ({
+          ...note,
+          body: note.body === null ? null : Option.getOrNull(decodeBody(note.body)),
+        }))
+      })
+
       const bodyNotes = Effect.fn('Tools.bodyNotes')(function* (days: number) {
         const to = yield* parisToday
         const from = addDays(to, 1 - days)
@@ -419,6 +507,7 @@ export class Tools extends Context.Service<
         dailyReadiness,
         weeklyLoad,
         plannedWorkouts,
+        journal,
         bodyNotes,
       })
     })

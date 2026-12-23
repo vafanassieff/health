@@ -1,17 +1,30 @@
 import { expect, layer } from '@effect/vitest'
-import { Array as Arr, Effect, Exit, FileSystem, Layer, Order, Path } from 'effect'
+import {
+  Array as Arr,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Order,
+  Path,
+  Record as Rec,
+} from 'effect'
 
 import { dataDir, rows, sql, testLayer } from '../../test/fixtures.ts'
 import { Anatomy } from '../anatomy/anatomy.ts'
 import type { Instant } from '../caffeine/intake.ts'
 import { Storage } from '../ingest.ts'
+import { Statuses } from '../morning/statuses.ts'
 
+import { lightSets } from './lighter.ts'
 import type { SessionLog } from './log.ts'
 import { Logbook } from './logbook.ts'
 import { Strength } from './strength.ts'
 
 const TestLayer = testLayer(
   Strength.layer.pipe(
+    Layer.provideMerge(Statuses.layer),
     Layer.provideMerge(Logbook.layer),
     Layer.provideMerge(Anatomy.layer),
     Layer.provideMerge(Storage)
@@ -116,13 +129,15 @@ layer(TestLayer)('Logbook', (test) => {
         ])
         expect(view.history.total).toBe(2)
         const run = yield* Strength.use((strength) =>
-          strength.run('home', 'chaise-jambes', 'maison')
+          strength.run('home', 'chaise-jambes', 'maison', null)
         )
         expect(run?.exercises['wall_sit']?.advice.last).toStrictEqual({
           day: '1970-01-01',
           summary: '45 s',
         })
-        expect(yield* Strength.use((strength) => strength.run('home', 'nope', 'maison'))).toBeNull()
+        expect(
+          yield* Strength.use((strength) => strength.run('home', 'nope', 'maison', null))
+        ).toBeNull()
 
         yield* logbook.remove(first.time)
         expect(yield* files).toStrictEqual(['1969-12-31T23-10-00.001Z.json'])
@@ -145,11 +160,39 @@ layer(TestLayer)('Logbook', (test) => {
         '{\n  "calf_raise_bent": {\n    "note": "Siège 4",\n    "step_kg": 2.5\n  },\n  "split_squat": {\n    "note": null,\n    "step_kg": 1\n  }\n}\n'
       )
       // The player's next load takes the machine's own step
-      const run = yield* Strength.use((strength) => strength.run('program', 'A', 'gym'))
+      const run = yield* Strength.use((strength) => strength.run('program', 'A', 'gym', null))
       expect(run?.exercises['calf_raise_bent']?.advice.step_kg).toBe(2.5)
       expect(run?.exercises['calf_raise_bent']?.machine?.note).toBe('Siège 4')
       yield* logbook.setMachine('calf_raise_bent', { note: null, step_kg: null })
       expect(yield* logbook.machines).toStrictEqual({ split_squat: { note: null, step_kg: 1 } })
     })
+  )
+})
+
+layer(TestLayer)('Strength.run', (test) => {
+  test.effect(
+    'runs the morning’s lightened session: sets halved, the swapped as their regression',
+    () =>
+      Effect.gen(function* () {
+        const strength = yield* Strength
+        const full = yield* strength.run('program', 'A', 'gym', null)
+        const light = yield* strength.run('program', 'A', 'gym', ['split_squat'])
+        const setsOf = (run: typeof full, id: string) =>
+          Option.getOrUndefined(
+            Arr.findFirst(run?.steps ?? [], (step) => step.logged && step.exercise === id)
+          )?.sets ?? 0
+        expect(full?.light).toBeNull()
+        expect(light?.light).toStrictEqual(['split_squat'])
+        expect(light?.subtitle).toMatch(/version allégée$/u)
+        for (const id of Rec.keys(full?.exercises ?? {})) {
+          expect(setsOf(light, id)).toBe(lightSets(setsOf(full, id)))
+        }
+        // The step-down is eccentric, the split squat the morning's to regress; the rest as planned
+        expect(light?.exercises['step_down']?.swap).toMatchObject({ why: 'eccentric' })
+        expect(light?.exercises['split_squat']?.swap?.why).toBe('pain')
+        expect(light?.exercises['split_squat']?.swap?.regression).toMatch(/^Fente statique/u)
+        expect(light?.exercises['romanian_deadlift']?.swap).toBeNull()
+        expect(full?.exercises['step_down']?.swap).toBeNull()
+      })
   )
 })

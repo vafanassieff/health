@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { regressedOf } from '../../strength/lighter.ts'
 import { GetStrengthRun } from '../queries/get-strength-run.ts'
 import { AppRoute } from '../routes.ts'
 import { keyOf } from '../strength/run.ts'
@@ -16,11 +17,20 @@ const StrengthSessionPageNoDeps = Html.component({
   props: Schema.Struct({ route: AppRoute.subset(['StrengthSession']) }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  queries: { session: { query: GetStrengthRun, args: ({ props }) => props.route.search } },
+  queries: {
+    session: {
+      query: GetStrengthRun,
+      args: ({ props }) => {
+        const { source, id, variant } = props.route.search
+        const light = regressedOf(props.route.search)
+        return light === null ? { source, id, variant } : { source, id, variant, light }
+      },
+    },
+  },
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  head: () => [Head.title('Séance')],
+  head: () => [Head.title('Séance de renfo')],
   view: (h) => {
     // The session last read stays up when a later read fails: a run under way is not taken off
     // the screen by a gym's network

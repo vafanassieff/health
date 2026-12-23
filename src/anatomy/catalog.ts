@@ -49,12 +49,13 @@ export type BodyPoint = NonNullable<NoteBody['point']>
 export const structureOf = (catalog: Catalog | null, id: string): Structure | undefined =>
   catalog !== null && Rec.has(catalog, id) ? catalog[id] : undefined
 
-// The model's bounding box (VERIFY.txt: x ±0.161, y 0.006…1.270, z −0.112…0.137, the toes in
-// front) and 5 cm around it: a point outside was not clicked on the model
-const MODEL_BOUNDS = { min: [-0.21, -0.05, -0.17], max: [0.21, 1.32, 0.19] } as const
+// The model's bounding box (VERIFY.txt: the whole body, x ±0.335 at the hands, y 0.006…1.708 from
+// the soles to the top of the head, z −0.130…0.137, the toes in front) and 5 cm around it: a point
+// outside was not clicked on the model
+const MODEL_BOUNDS = { min: [-0.39, -0.05, -0.19], max: [0.39, 1.76, 0.19] } as const
 
-// What the map peels, from the surface in: the IT band, the gluteus maximus, the thoracolumbar
-// fascia and the abdominal wall cover the deeper targets
+// What the map peels, from the surface in: the IT band, the gluteus maximus, the trapezius, the
+// thoracolumbar fascia and the abdominal wall cover the deeper targets
 export type Layer = 'surface' | 'muscle' | 'tendon' | 'ligament' | 'bone'
 export const LAYERS: ReadonlyArray<{
   readonly id: Layer

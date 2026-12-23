@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { addDays, mondayOf, monthEnd, months, parisMinutesFromNoon } from './days.ts'
+import { addDays, isDay, mondayOf, monthEnd, months, parisMinutesFromNoon } from './days.ts'
 
 describe('addDays', () => {
   test.for([
@@ -64,5 +64,15 @@ describe('parisMinutesFromNoon', () => {
   test('has nothing to say of no instant or an unreadable one', () => {
     expect(parisMinutesFromNoon(null)).toBeNull()
     expect(parisMinutesFromNoon('hier soir')).toBeNull()
+  })
+})
+
+describe('isDay', () => {
+  test('is a real calendar day, nothing that parses as another', () => {
+    expect(isDay('2026-02-28')).toBe(true)
+    expect(isDay('2028-02-29')).toBe(true)
+    expect(isDay('2026-02-30')).toBe(false)
+    expect(isDay('2026-13-01')).toBe(false)
+    expect(isDay('2026-2-1')).toBe(false)
   })
 })

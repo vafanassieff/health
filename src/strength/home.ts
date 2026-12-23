@@ -32,10 +32,10 @@ export interface HomeExercise {
   readonly per_side: boolean
   readonly tempo: string | null
   readonly rest_s: number
-  // On the anatomy model (lower body and trunk); empty for the arms and chest it does not have
+  // On the anatomy model
   readonly primary: ReadonlyArray<StructureId>
   readonly secondary: ReadonlyArray<StructureId>
-  // The muscles in words, the arms and chest included
+  // The muscles in words
   readonly muscles: string
   readonly regression: string
   // What to do once it is easy
@@ -69,6 +69,12 @@ const ADDUCTORS = both('adductor_longus', 'adductor_brevis', 'adductor_magnus', 
 const CORE = both('rectus_abdominis', 'transversus_abdominis')
 const ERECTORS = both('iliocostalis_lumborum', 'longissimus_thoracis', 'multifidus_lumborum')
 const HIP_FLEXORS = both('iliacus', 'psoas_major')
+const TRICEPS = both(
+  'long_head_of_triceps_brachii',
+  'lateral_head_of_triceps_brachii',
+  'medial_head_of_triceps_brachii'
+)
+const PECTORALS = both('pectoralis_major_sternocostal_head', 'pectoralis_major_clavicular_head')
 
 const drill = (name: string, seconds: number, cue: string, per_side = false): Drill => ({
   name,
@@ -337,8 +343,8 @@ const inclinePushUp = (sets: number, reps: number, rest_s: number): HomeExercise
   per_side: false,
   tempo: '2-0-1',
   rest_s,
-  primary: [],
-  secondary: CORE,
+  primary: [...PECTORALS, ...TRICEPS],
+  secondary: [...both('deltoid_clavicular_part', 'serratus_anterior'), ...CORE],
   muscles: 'pectoraux, triceps, épaules',
   regression: 'Mains sur un plan plus haut (le dossier, une table).',
   harder: 'Pompes au sol, puis les pieds sur la chaise.',
@@ -371,8 +377,12 @@ const dips = (sets: number, reps: number, rest_s: number): HomeExercise => ({
   per_side: false,
   tempo: '2-0-1',
   rest_s,
-  primary: [],
-  secondary: [],
+  primary: TRICEPS,
+  secondary: both(
+    'deltoid_clavicular_part',
+    'pectoralis_major_sternocostal_head',
+    'triceps_brachii_tendon'
+  ),
   muscles: 'triceps, épaules, pectoraux',
   regression: 'Genoux fléchis, les pieds plus près.',
   harder: 'Jambes tendues, puis les pieds sur une autre chaise.',
@@ -422,8 +432,12 @@ const pikePushUp: HomeExercise = {
   per_side: false,
   tempo: '2-0-1',
   rest_s: 60,
-  primary: [],
-  secondary: [],
+  primary: [...both('deltoid_clavicular_part', 'deltoid_acromial_part'), ...TRICEPS],
+  secondary: both(
+    'trapezius_descending_part',
+    'serratus_anterior',
+    'pectoralis_major_clavicular_head'
+  ),
   muscles: 'épaules, triceps',
   regression: 'Les mains sur l’assise.',
   harder: 'Les pieds sur la chaise.',
@@ -440,7 +454,7 @@ const shoulderTaps: HomeExercise = {
   tempo: null,
   rest_s: 30,
   primary: CORE,
-  secondary: OBLIQUES,
+  secondary: [...OBLIQUES, ...both('deltoid_clavicular_part', 'serratus_anterior')],
   muscles: 'abdominaux, épaules',
   regression: 'Les mains sur l’assise.',
   harder: 'Les pieds plus serrés.',
@@ -456,8 +470,14 @@ const ytw: HomeExercise = {
   per_side: false,
   tempo: '1-2-1',
   rest_s: 30,
-  primary: [],
-  secondary: both('longissimus_thoracis', 'iliocostalis_lumborum'),
+  primary: both(
+    'trapezius_ascending_part',
+    'trapezius_transverse_part',
+    'rhomboid_major',
+    'rhomboid_minor',
+    'deltoid_spinal_part'
+  ),
+  secondary: both('infraspinatus', 'teres_minor', 'longissimus_thoracis', 'iliocostalis_lumborum'),
   muscles: 'haut du dos, arrière des épaules',
   regression: 'Seulement le T.',
   harder: 'Pause de 4 s.',

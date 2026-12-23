@@ -283,7 +283,11 @@ describe('the session on the watch', () => {
     expect(workoutName(plan, '2026-12-10')).toBe(
       'Renfo B - jeu 10/12 - Hanches et chaîne postérieure (maison)'
     )
-    const built = buildWorkout(strengthWorkout(plan, '2026-12-10', []))
+    const input = strengthWorkout(plan, '2026-12-10', [])
+    // No bike or rower at home
+    expect(input.description).toContain('marche genoux hauts')
+    expect(input.description).not.toMatch(/vélo|rameur/u)
+    const built = buildWorkout(input)
     expect(
       built.ok &&
         Option.getOrUndefined(

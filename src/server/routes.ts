@@ -2,7 +2,7 @@ import { Layer } from 'effect'
 import { HttpRouter, HttpServerResponse } from 'effect/http'
 
 import * as Mcp from '../api/mcp.ts'
-import { tools } from '../api/public.ts'
+import { INSTRUCTIONS, tools } from '../api/public.ts'
 import * as Rest from '../api/rest.ts'
 import * as Rpc from '../api/rpc.ts'
 
@@ -30,7 +30,7 @@ export const Routes = Layer.mergeAll(
   Withings.layer,
   Upload.layer,
   Files.layer,
-  Mcp.layer(tools),
+  Mcp.layer(tools, { instructions: INSTRUCTIONS }),
   Rest.layer(tools),
   Rpc.layer,
   Pages.layer

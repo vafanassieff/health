@@ -4,8 +4,8 @@ import { Schema, pipe, String as Str, Array as Arr } from 'effect'
 // pages and the API read them. Everything beyond the Garmin core (activities, runs, sleep, the
 // watch's workouts) is optional and off until asked for.
 
-// The looks: `classic` (the app's own: light and dark, the system's typeface) and `paper` (ink on
-// paper: a serif for headings, hairlines, square corners)
+// The looks, each light or dark as the system asks: `classic` (the app's own, the system's
+// typeface) and `paper` (ink on paper: a serif for headings, hairlines, square corners)
 export const THEMES = ['classic', 'paper'] as const
 // oxlint-disable-next-line eslint/no-redeclare -- one name for the schema and its type
 export const Theme = Schema.Literals(THEMES)

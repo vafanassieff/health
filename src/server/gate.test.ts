@@ -154,7 +154,7 @@ describe('the gate', () => {
           '/assets/index.js',
           '/themes/paper.css',
           '/fonts/archivo.woff2',
-          '/models/mannequin.glb',
+          '/models/garmin-mannequin.glb',
           '/favicon.ico',
           '/manifest.webmanifest',
           '/icon.svg',

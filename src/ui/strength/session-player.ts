@@ -17,8 +17,9 @@ import { instantOf } from '../../caffeine/intake.ts'
 import { duration, fmt } from '../../format.ts'
 import { clipUrl } from '../../strength/demos.ts'
 import { PLACE_LABEL } from '../../strength/dose.ts'
+import { lightSearch } from '../../strength/lighter.ts'
 import { EFFORT_LABEL, EFFORTS, EQUIPMENT_LABEL, setsSummary } from '../../strength/loads.ts'
-import type { SessionRun } from '../../strength/strength.ts'
+import type { RunExercise, SessionRun } from '../../strength/strength.ts'
 import { StrengthTag } from '../queries/tags.ts'
 import { AppRoute } from '../routes.ts'
 import { Api } from '../rpc.ts'
@@ -63,6 +64,9 @@ import { doseText, loadLabel, setLabel, targetLabel } from './words.ts'
 // The run is a state machine without I/O (run.ts). Every move that needs the time takes it from
 // the clock through a command, and a subscription ticks while a step or a rest is under way, so
 // `update` never reads a clock and a test moves the time itself.
+
+// Why the lighter version regresses an exercise (lighter.ts), in French
+const SWAP_WHY = { eccentric: 'excentrique', plyometric: 'pliométrie', pain: 'douleur' } as const
 
 // What this browser keeps: the run under way, and the sound when it is cut
 const STORE = 'garmin.renfo.player'
@@ -247,7 +251,7 @@ const Overview = Def.fragment((h, session: SessionRun) => {
   const drills = Arr.filter(session.steps, (step) => !step.logged).length
   return h.div.class('player').children(
     h.p.class('player-block').children(session.subtitle),
-    h.h1(session.title),
+    h.h1.class('as-is').children(session.title),
     h.p
       .class('sub')
       .children(
@@ -267,6 +271,8 @@ const Overview = Def.fragment((h, session: SessionRun) => {
                   source: 'program',
                   id: session.session,
                   variant: session.variant === 'gym' ? 'maison' : 'gym',
+                  // The other variant lightened alike: the same exercises regressed
+                  ...(session.light === null ? {} : lightSearch(session.light)),
                 },
               })
             )
@@ -303,7 +309,12 @@ const Overview = Def.fragment((h, session: SessionRun) => {
                     .attrs({ src: clipUrl(key, 0, 'jpg'), alt: '', loading: 'lazy' }),
               h.div(
                 h.strong(exercise.name),
-                exercise.flag !== null && h.span.class('renfo-warn').children(' · règle des 3/10'),
+                exercise.swap === null
+                  ? exercise.flag !== null &&
+                      h.span.class('renfo-warn').children(' · règle des 3/10')
+                  : h.span
+                      .class('renfo-warn')
+                      .children(` · en régression : ${exercise.swap.regression}`),
                 h.br,
                 first !== undefined && doseText(first, exercise),
                 exercise.advice.step_kg !== null && [
@@ -333,7 +344,7 @@ const Summary = Def.fragment((h, model: Model) => {
   const started = startedMs(run)
   return h.div.class('player').children(
     h.p.class('player-block').children('Terminé'),
-    h.h1(session.title),
+    h.h1.class('as-is').children(session.title),
     h.div
       .class('grid', 'cols-3', 'player-totals')
       .children(
@@ -457,6 +468,25 @@ const Rest = Def.fragment((h, model: Model) => {
   )
 })
 
+// Why the exercise is not done as prescribed: the morning's lighter version, else the pain rule
+const SwapWarning = <M>(h: Html.H<M>, exercise: RunExercise) => {
+  if (exercise.swap !== null) {
+    return h.p
+      .class('renfo-warn')
+      .children(`Version allégée (${SWAP_WHY[exercise.swap.why]}) : ${exercise.swap.regression}`)
+  }
+  return (
+    exercise.flag !== null &&
+    h.p.class('renfo-warn').children(
+      `Règle des 3/10 (${pipe(
+        exercise.flag.structures,
+        Arr.map((s) => `${s.pain}/10`),
+        Arr.join(', ')
+      )}) : ${exercise.flag.regression}`
+    )
+  )
+}
+
 const Work = Def.fragment((h, model: Model, current: NonNullable<ReturnType<typeof currentOf>>) => {
   const { session } = h.props
   const { run } = model
@@ -464,17 +494,9 @@ const Work = Def.fragment((h, model: Model, current: NonNullable<ReturnType<type
   return h.div.class('player-work').children(
     Demonstration(h, { demo: exercise?.demo ?? step.demo, name: step.name }),
     h.p.class('player-block').children(setLabel(step)),
-    h.h1.class('player-name').children(step.name),
+    h.h1.class('player-name', 'as-is').children(step.name),
     h.p.class('player-target').children(targetLabel(step, exercise)),
-    exercise !== undefined &&
-      exercise.flag !== null &&
-      h.p.class('renfo-warn').children(
-        `Règle des 3/10 (${pipe(
-          exercise.flag.structures,
-          Arr.map((s) => `${s.pain}/10`),
-          Arr.join(', ')
-        )}) : ${exercise.flag.regression}`
-      ),
+    exercise !== undefined && SwapWarning(h, exercise),
     h.p.class('note').children(step.cue),
     timed &&
       h.div.class('player-timer').children(

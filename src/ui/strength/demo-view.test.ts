@@ -13,15 +13,15 @@ import { Demonstration, DemoView } from './demo-view.ts'
 import { LoadEngine, ShowMove } from './move-3d.ts'
 import { deviceOf } from './testing.ts'
 
-// How an exercise is shown done, on a test host: Garmin's animation and its angles, the app's
-// drawing, a video search
+// How an exercise is shown done, on a test host: Garmin's animation and its angles, the studio
+// mannequin, a video search
 
 const KEY = 'BENCH_PRESS/DUMBBELL_BENCH_PRESS'
 const ANGLE = `garmin.renfo.angle.${KEY}`
 const LESS_MOTION = '(prefers-reduced-motion: reduce)'
 
 const animated: Demo = { key: KEY, move: null, note: 'Ici sur un banc incliné.', search: '' }
-const drawn: Demo = { key: null, move: 'chair_squat', note: 'Sans la chaise.', search: '' }
+const drawn: Demo = { key: null, move: 'wall_sit', note: 'Dos collé au mur.', search: '' }
 const searched: Demo = { key: null, move: null, note: null, search: 'squat bulgare technique' }
 
 const name = 'Développé couché'
@@ -32,7 +32,9 @@ const hostOf = (device = deviceOf()) =>
 const video = Locator.tag('video')
 const angles = HtmlLocator.role('group', { name: 'Angle de vue' })
 const angle = (n: number) => HtmlLocator.role('button', { name: `Vue ${n}` })
-const start = HtmlLocator.role('button', { name: `Voir l’animation : ${name}` })
+const start = HtmlLocator.role('button', { name: `Voir la démonstration : ${name}` })
+const figure = (still: boolean) =>
+  ShowMove({ id: 'wall_sit', still, playing: !still, slow: false, view: 0 })
 
 describe('DemoView', () => {
   test.effect('plays Garmin’s animation, looping without sound, its angles under it', () =>
@@ -141,29 +143,41 @@ describe('DemoView', () => {
     }).pipe(over(hostOf()))
   )
 
-  test.effect('draws the move when Garmin has no animation of it', () =>
+  test.effect('shows the studio mannequin when Garmin has no animation of it', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(DemoView, { demo: drawn, name })
       yield* play.mounted(LoadEngine, true)
       yield* play.expectMount(
-        HtmlLocator.role('img', { name: `Animation : ${name}` }),
-        ShowMove({ id: 'chair_squat', still: false })
+        HtmlLocator.role('img', { name: `Démonstration 3D : ${name}` }),
+        ShowMove({ id: 'wall_sit', still: false, playing: true, slow: false, view: 0 })
       )
-      yield* play.expect(Locator.tag('figcaption')).toHaveText('Sans la chaise.')
+      yield* play.expect(HtmlLocator.role('group', { name: 'Angle de vue 3D' })).toExist()
+      yield* play.expect(Locator.tag('figcaption')).toHaveText('Dos collé au mur.')
       yield* play.expect(video).toBeAbsent()
     }).pipe(over(hostOf()))
   )
 
-  test.effect('draws the move still in a list, moving after a tap', () =>
+  test.effect('is the studio mannequin alone where there is little room', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(DemoView, { demo: drawn, name, compact: true })
+      yield* play.mounted(LoadEngine, true)
+      yield* play.expectMount(figure(false))
+      yield* play.expect(Locator.tag('figure')).toHaveAttribute('class', 'demo compact')
+      yield* play.expect(HtmlLocator.role('group')).toBeAbsent()
+      yield* play.expect(Locator.tag('figcaption')).toBeAbsent()
+    }).pipe(over(hostOf()))
+  )
+
+  test.effect('shows the studio mannequin still in a list, moving after a tap', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(DemoView, { demo: drawn, name, lazy: true })
       yield* play.mounted(LoadEngine, true)
-      yield* play.expectMount(ShowMove({ id: 'chair_squat', still: true }))
+      yield* play.expectMount(figure(true))
 
       yield* play.click(start)
       yield* play.expect(start).toBeAbsent()
       yield* play.mounted(LoadEngine, true)
-      yield* play.expectMount(ShowMove({ id: 'chair_squat', still: false }))
+      yield* play.expectMount(figure(false))
     }).pipe(over(hostOf()))
   )
 

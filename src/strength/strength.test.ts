@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest'
 import { anatomyCatalog, dataDir, testLayer } from '../../test/fixtures.ts'
 import { Anatomy } from '../anatomy/anatomy.ts'
 import { Storage } from '../ingest.ts'
+import { Statuses } from '../morning/statuses.ts'
 
 import { Logbook } from './logbook.ts'
 import { DEFAULT_PROGRAM, PROGRAM_PATH } from './program.ts'
@@ -91,21 +92,27 @@ describe('a day for the scheduler', () => {
   }
 
   test('warns of a calendar run still to do, not of one a run done replaced', () => {
-    expect(weekDayOf('2026-11-24', [], [run], 160)).toMatchObject({
+    expect(weekDayOf('2026-11-24', [], [run], 160, null)).toMatchObject({
       type: 'easy',
       calendar: [run.name],
       strength: false,
     })
     const treadmill = { sport: 'treadmill_running', minutes: 33, km: 4.3, z45_minutes: 0 }
-    expect(weekDayOf('2026-11-24', [treadmill], [run], 160)).toMatchObject({
+    expect(weekDayOf('2026-11-24', [treadmill], [run], 160, null)).toMatchObject({
       type: 'easy',
       calendar: [],
     })
   })
 
+  test('says what illness or injury covers the day', () => {
+    expect(weekDayOf('2026-11-24', [], [run], 160, 'malade ce jour-là')).toMatchObject({
+      blocked: 'malade ce jour-là',
+    })
+  })
+
   test('judges the runs alone, and marks a strength session done or planned', () => {
     const renfo = { ...run, name: 'Renfo A', sport: 'strength_training', steps: null }
-    expect(weekDayOf('2026-11-30', [], [renfo], 160)).toMatchObject({
+    expect(weekDayOf('2026-11-30', [], [renfo], 160, null)).toMatchObject({
       type: 'rest',
       calendar: ['Renfo A'],
       strength: true,
@@ -115,7 +122,8 @@ describe('a day for the scheduler', () => {
         '2026-11-30',
         [{ sport: 'strength_training', minutes: 50, km: null, z45_minutes: 0 }],
         [],
-        160
+        160,
+        null
       )
     ).toMatchObject({ type: 'rest', strength: true })
   })
@@ -149,6 +157,7 @@ describe('the live anatomy model', () => {
 
 const TestLayer = testLayer(
   Strength.layer.pipe(
+    Layer.provideMerge(Statuses.layer),
     Layer.provideMerge(Logbook.layer),
     Layer.provideMerge(Anatomy.layer),
     Layer.provideMerge(Storage)

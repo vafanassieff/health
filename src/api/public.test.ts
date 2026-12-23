@@ -21,13 +21,15 @@ import { Services } from '../app.ts'
 import { addDays, mondayOf, parisToday } from '../days.ts'
 import { FEATURES } from '../features.ts'
 import type { Feature } from '../features.ts'
+import { GarminSession } from '../garmin/session.ts'
 import { Ingest } from '../ingest.ts'
 import { DEFAULT_PLAN, PLAN_PATH } from '../nutrition/plan.ts'
 import { Settings } from '../settings.ts'
 import { DEFAULT_PROGRAM, phaseOn, PROGRAM_PATH } from '../strength/program.ts'
 
+import { GUIDE_TOPICS } from './guide.ts'
 import * as Mcp from './mcp.ts'
-import { tools } from './public.ts'
+import { INSTRUCTIONS, syncAnswer, tools } from './public.ts'
 import * as Rest from './rest.ts'
 
 // Every optional part of the app on, but while a test turns some off (see `withFeatures`)
@@ -60,7 +62,10 @@ class Server extends Context.Service<Server, (request: Request) => Promise<Respo
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           HttpRouter.toWebHandler(
-            Layer.mergeAll(Mcp.layer(tools), Rest.layer(tools)).pipe(Layer.provide(services)),
+            Layer.mergeAll(
+              Mcp.layer(tools, { instructions: INSTRUCTIONS }),
+              Rest.layer(tools)
+            ).pipe(Layer.provide(services)),
             { disableLogger: true }
           )
         ),
@@ -171,6 +176,11 @@ const listed = Effect.map(
   (answer) => answer.result as { tools: Array<ListedTool> }
 )
 
+// The data model's first line (guide data_model): what each write does
+const firstLine = Effect.map(call('guide', { topic: 'data_model' }), (answer) =>
+  Arr.headNonEmpty(Str.split((answer.data as { text: string }).text, '\n'))
+)
+
 // The app with only these optional parts on, for the time of `use`
 const withFeatures = <A, E, R>(on: ReadonlyArray<Feature>, use: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
@@ -205,10 +215,14 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'delete_caffeine',
           'delete_course',
           'delete_meal',
+          'delete_note',
+          'delete_status',
           'delete_workout',
           'find_exercises',
           'get_activity',
           'get_race',
+          'guide',
+          'journal',
           'list_activities',
           'list_courses',
           'list_races',
@@ -216,6 +230,8 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'log_caffeine',
           'log_meal',
           'log_note',
+          'morning_check',
+          'move_workout',
           'nutrition_plan',
           'nutrition_today',
           'plan_race',
@@ -224,10 +240,12 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'schedule_workout',
           'schema',
           'set_nutrition_plan',
+          'set_status',
           'set_strength_program',
           'set_supplements',
           'sleep_insights',
           'sql',
+          'status',
           'strength_history',
           'strength_program',
           'supplements',
@@ -247,6 +265,7 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'schedule',
           'dry_run',
           'allow_duplicate_name',
+          'allow_shared_days',
         ])
         expect(inputOf('create_workout').required).toStrictEqual(['name', 'sport', 'steps'])
         expect(inputOf('unschedule_workout').required).toStrictEqual([
@@ -259,6 +278,19 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           destructiveHint: true,
           openWorldHint: true,
         })
+        // It removes the old entry once the new one is scheduled
+        expect(hintsOf('move_workout')).toMatchObject({
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: true,
+        })
+        expect(inputOf('move_workout').required).toStrictEqual([
+          'schedule_id',
+          'name',
+          'from',
+          'to',
+        ])
         expect(hintsOf('sql')).toMatchObject({ readOnlyHint: true, destructiveHint: false })
         expect(hintsOf('sync_now')).toMatchObject({
           readOnlyHint: false,
@@ -266,6 +298,7 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           idempotentHint: true,
           openWorldHint: true,
         })
+        expect(Rec.keys(inputOf('sync_now').properties ?? {})).toStrictEqual(['timeout_s'])
         expect(inputOf('add_race').required).toStrictEqual(['name', 'date'])
         expect(hintsOf('add_race')).toMatchObject({
           readOnlyHint: false,
@@ -328,6 +361,24 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
             { type: 'string', enum: ['all'] },
           ],
         })
+        expect(hintsOf('morning_check')).toMatchObject({ readOnlyHint: true })
+        expect(hintsOf('status')).toMatchObject({ readOnlyHint: true })
+        expect(hintsOf('set_status')).toMatchObject({
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        })
+        expect(inputOf('set_status').required).toStrictEqual(['from', 'kind', 'note'])
+        expect(inputOf('set_status').properties?.['kind']).toMatchObject({
+          enum: ['ill', 'injured', 'travel', 'holiday'],
+        })
+        expect(hintsOf('delete_status')).toMatchObject({
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+        })
+        expect(inputOf('delete_status').required).toStrictEqual(['from', 'kind'])
         // Plain JSON Schema numbers for the model
         expect(inputOf('list_activities').properties?.['limit']).toMatchObject({
           type: 'integer',
@@ -352,13 +403,8 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
         expect(
           Arr.filter(listedTools, (tool) => !Str.includes(readme, `\`${tool.name}\``))
         ).toStrictEqual([])
-        // DATA_MODEL's first line, after the schema tool's own sentence: what each write does
-        const writes = pipe(
-          Arr.findFirst(listedTools, (tool) => tool.name === 'schema'),
-          Option.flatMap((tool) => Arr.get(Str.split(tool.description, '\n\n'), 1)),
-          Option.map((model) => Arr.headNonEmpty(Str.split(model, '\n'))),
-          Option.getOrElse(() => '')
-        )
+        // The data model's first line (guide data_model): what each write does
+        const writes = yield* firstLine
         const written = Arr.filter(
           listedTools,
           (tool) => tool.annotations['readOnlyHint'] === false
@@ -373,6 +419,58 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
             )
         )
         expect(Arr.map(unwritten, (tool) => tool.name)).toStrictEqual([])
+      })
+    )
+
+    test.effect('keeps every description short, the long texts in guide, once each', () =>
+      Effect.gen(function* () {
+        const { tools: listedTools } = yield* listed
+        const long = Arr.flatMap(listedTools, (tool) =>
+          tool.description.length > 600 ? [`${tool.name} (${tool.description.length})`] : []
+        )
+        expect(long).toStrictEqual([])
+        // Every topic answers its own text; an unknown one is refused
+        const texts: Record<string, string> = {}
+        for (const topic of GUIDE_TOPICS) {
+          const answer = yield* call('guide', { topic })
+          expect(answer).toMatchObject({ isError: false, data: { topic } })
+          texts[topic] = (answer.data as { text: string }).text
+        }
+        expect(texts['data_model']).toMatch(/^Data: the user's Garmin history/u)
+        expect(texts['data_model']).toContain('SQLite tips:')
+        expect(texts['nutrition']).toContain('The nutrition plan (data/nutrition/plan.json')
+        expect(texts['strength']).toContain('The strength programme (data/strength/program.json')
+        expect(texts['races']).toContain("Strava's 2017 GAP curve")
+        expect(texts['caffeine']).toContain("EFSA 2015's mean adult half-life")
+        expect(texts['supplements']).toContain('checked against their adult upper limit (EFSA)')
+        expect(texts['pains']).toContain('vive = sharp')
+        expect(texts['sync']).toContain('the next hourly run')
+        expect(yield* call('guide', { topic: 'everything' })).toMatchObject(refusal)
+        // The models ship once, in guide, never in a description
+        const shipped = Arr.join(
+          Arr.map(listedTools, (tool) => tool.description),
+          '\n'
+        )
+        expect(shipped).not.toContain('Tables and views:')
+        expect(shipped).not.toContain("Strava's 2017 GAP curve")
+        expect(shipped).not.toContain('every 3 hours')
+      })
+    )
+
+    test.effect('tells every client who it serves and the house rules', () =>
+      Effect.gen(function* () {
+        const { result } = yield* mcp('server/discover')
+        expect(result?.['instructions']).toBe(INSTRUCTIONS)
+        expect(INSTRUCTIONS).toMatch(/French/u)
+        expect(INSTRUCTIONS).toMatch(/Europe\/Paris/u)
+        // It names tools that exist
+        const names = new Set(Arr.map(tools, (tool) => tool.spec.name))
+        const named = Arr.filter(
+          Array.from(Str.matchAll(INSTRUCTIONS, /\b[a-z]+(?:_[a-z]+)+\b/gu), (match) => match[0]),
+          (word) => word !== 'dry_run'
+        )
+        expect(named.length).toBeGreaterThan(0)
+        expect(Arr.filter(named, (word) => !names.has(word))).toStrictEqual([])
       })
     )
 
@@ -413,13 +511,115 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           isError: true,
           message: expect.stringMatching(/\["limit"\]/u),
         })
-        // No Garmin session: the sync says so, without a request to Garmin
-        expect(yield* call('sync_now', {})).toMatchObject({
+        // A window out of range: read at its bound, and said; a page out of range: refused
+        expect(yield* call('daily_readiness', { days: 365 })).toMatchObject({
           isError: false,
-          data: { ok: false, logged_out: true, files_written: 0 },
+          data: { days: [], note: 'days: 365 is out of range, 90 read instead.' },
         })
+        expect((yield* call('daily_readiness', {})).data).not.toHaveProperty('note')
+        expect(yield* call('weekly_load', { weeks: 0 })).toMatchObject({
+          data: { note: 'weeks: 0 is out of range, 1 read instead.' },
+        })
+        expect(yield* call('list_activities', { limit: 501 })).toMatchObject(refusal)
+        expect(yield* call('list_activities', { offset: -1 })).toMatchObject(refusal)
+        expect(yield* call('find_exercises', { query: 'plank', limit: 0 })).toMatchObject(refusal)
       })
     )
+  })
+
+  describe('the sync tools', () => {
+    const RELOGIN = /the user must log in again at \/garmin on the web app/u
+
+    test.effect('says to log in at /garmin without a session, waiting for nothing', () =>
+      Effect.gen(function* () {
+        const { isError, data } = yield* call('sync_now', {})
+        expect(isError).toBe(false)
+        expect(data).toMatchObject({
+          sync: {
+            result: 'logged_out',
+            joined: false,
+            outcome: null,
+            message: expect.stringMatching(RELOGIN),
+          },
+          garmin_session: { logged_in: false },
+          last_runs: [],
+        })
+        expect((data as { sync: { waited_s: number } }).sync.waited_s).toBeLessThan(5)
+      })
+    )
+
+    test.effect('wakes the loop and says when its run did not end in time', () =>
+      Effect.gen(function* () {
+        const session = yield* GarminSession
+        yield* session.save(
+          { di_token: 'token', di_refresh_token: 'refresh', di_client_id: 'client' },
+          { display_name: 'runner-1', full_name: 'Test Runner' }
+        )
+        // The test's services run no loop: nothing picks the wake up
+        const { isError, data } = yield* call('sync_now', { timeout_s: 1 })
+        yield* session.clear
+        expect(isError).toBe(false)
+        expect(data).toMatchObject({
+          sync: {
+            result: 'timed_out',
+            joined: false,
+            outcome: null,
+            message: expect.stringMatching(
+              /^No Garmin sync started within [\d.]+ s\. Check sync_status later\.$/u
+            ),
+          },
+          garmin_session: { logged_in: true, account: { full_name: 'Test Runner' } },
+          last_runs: [],
+        })
+        expect((data as { sync: { waited_s: number } }).sync.waited_s).toBeGreaterThanOrEqual(1)
+        expect(yield* call('sync_now', { timeout_s: 0 })).toMatchObject(refusal)
+      })
+    )
+
+    test('says what the run came to: done, refused, failed, or joined', () => {
+      const outcome = {
+        ok: true,
+        logged_out: false,
+        account: 'Test Runner',
+        since: '2026-12-01',
+        files_written: 4,
+        warnings: [],
+        error: null,
+      }
+      expect(syncAnswer({ _tag: 'Finished', joined: false, outcome }, 12.3)).toStrictEqual({
+        result: 'completed',
+        joined: false,
+        waited_s: 12.3,
+        outcome,
+        message: 'Garmin sync done: 4 file(s) written and ingested, 0 warning(s).',
+      })
+      const refused = { ...outcome, ok: false, logged_out: true, files_written: 0, error: 'x' }
+      expect(syncAnswer({ _tag: 'Finished', joined: false, outcome: refused }, 2)).toMatchObject({
+        result: 'logged_out',
+        outcome: refused,
+        message: expect.stringMatching(RELOGIN),
+      })
+      expect(syncAnswer({ _tag: 'LoggedOut', reason: 'refused' }, 0)).toMatchObject({
+        result: 'logged_out',
+        message: expect.stringMatching(/^Garmin refused the session/u),
+      })
+      expect(
+        syncAnswer(
+          { _tag: 'Finished', joined: true, outcome: { ...outcome, ok: false, error: 'HTTP 429' } },
+          30
+        )
+      ).toMatchObject({
+        result: 'completed',
+        joined: true,
+        message: expect.stringMatching(
+          /^The Garmin sync failed: HTTP 429\. A sync was already running/u
+        ),
+      })
+      expect(syncAnswer({ _tag: 'TimedOut', joined: true, running: true }, 120)).toMatchObject({
+        result: 'timed_out',
+        message: expect.stringMatching(/^The Garmin sync is still running after 120 s/u),
+      })
+    })
   })
 
   describe('the race tools', () => {
@@ -595,6 +795,68 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
     )
   })
 
+  describe('the journal', () => {
+    test.effect('lists the notes by kind, deletes one by its time and reads the day back', () =>
+      Effect.gen(function* () {
+        yield* put('anatomy/structures.json', anatomyCatalog)
+        const today = yield* parisToday
+        const kept = (yield* call('log_note', { text: 'Bien dormi' })).data as { time: string }
+        const body = {
+          structure: 'vastus_lateralis_r',
+          side: 'right',
+          pain: 6,
+          kind: 'vive',
+          when: ['effort'],
+        }
+        const wrong = yield* call('log_note', { text: 'Douleur 6/10 notée par erreur', body })
+        const { time } = wrong.data as { time: string }
+
+        const listed = yield* call('journal', { days: 1 })
+        const list = listed.data as { from: string; to: string; notes: Array<{ time: string }> }
+        expect(listed.isError).toBe(false)
+        expect([list.from, list.to]).toStrictEqual([today, today])
+        const times = Arr.map(list.notes, (note) => note.time)
+        expect(times).toStrictEqual(expect.arrayContaining([kept.time, time]))
+        // Newest first
+        expect(times).toStrictEqual(Arr.reverse(Arr.sort(times, Order.String)))
+        const ofKind = (kind: string) =>
+          Effect.map(
+            call('journal', { days: 1, kind }),
+            (answer) => (answer.data as { notes: Array<{ time: string; body: unknown }> }).notes
+          )
+        const pains = yield* ofKind('pain')
+        expect(Arr.map(pains, (note) => note.time)).toContain(time)
+        expect(Arr.every(pains, (note) => note.body !== null)).toBe(true)
+        const texts = yield* ofKind('text')
+        expect(Arr.map(texts, (note) => note.time)).toContain(kept.time)
+        expect(Arr.every(texts, (note) => note.body === null)).toBe(true)
+
+        const deleted = yield* call('delete_note', { time })
+        const answer = deleted.data as {
+          deleted: unknown
+          notes_that_day: Array<{ time: string }>
+        }
+        expect(deleted.isError).toBe(false)
+        expect(answer.deleted).toStrictEqual({
+          time,
+          day: today,
+          text: 'Douleur 6/10 notée par erreur',
+          body,
+        })
+        const left = Arr.map(answer.notes_that_day, (note) => note.time)
+        expect(left).toContain(kept.time)
+        expect(left).not.toContain(time)
+        expect(Arr.map(yield* ofKind('pain'), (note) => note.time)).not.toContain(time)
+        expect(yield* call('delete_note', { time })).toStrictEqual({
+          isError: true,
+          message: `No note at ${time}.`,
+        })
+        expect(yield* call('delete_note', { time: '../races' })).toMatchObject(refusal)
+        expect(yield* call('journal', { days: 0 })).toMatchObject(refusal)
+      })
+    )
+  })
+
   describe('the sleep insights', () => {
     test.effect('reads 90 nights by default, and says what is missing on an empty history', () =>
       Effect.gen(function* () {
@@ -741,6 +1003,7 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'latest',
           'levers',
           'peak',
+          'period',
           'phase',
           'status',
           'supplements',
@@ -748,6 +1011,12 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'today',
           'trend',
         ])
+        // Another day: as of that day
+        expect(yield* call('nutrition_today', { day: addDays(today, 1) })).toMatchObject({
+          isError: false,
+          data: { today: addDays(today, 1), day: { type: 'rest' } },
+        })
+        expect(yield* call('nutrition_today', { day: 'demain' })).toMatchObject(refusal)
         // No weigh-in, no supplement file: said, not guessed; a rest day's meal ideas
         expect(data).toMatchObject({
           ideas: { kind: 'day', meals: [{ slot: 'breakfast' }, {}, {}, { slot: 'dinner' }] },
@@ -845,6 +1114,85 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
     )
   })
 
+  describe('the status periods', () => {
+    test.effect('records a period, refuses its overlap, ends and deletes it', () =>
+      Effect.gen(function* () {
+        const today = yield* parisToday
+        const ill = { from: addDays(today, -2), kind: 'ill', note: 'Grippe' }
+        expect(yield* call('status', {})).toStrictEqual({
+          isError: false,
+          data: { today, active: [], statuses: [] },
+        })
+        expect(yield* call('set_status', ill)).toStrictEqual({
+          isError: false,
+          data: { saved: ill, today, active: [ill], statuses: [ill] },
+        })
+        expect(yield* call('set_status', { ...ill, from: '2026-02-30' })).toMatchObject(refusal)
+        expect(yield* call('set_status', { ...ill, to: addDays(today, -3) })).toMatchObject(refusal)
+        // One period of a kind at a time: the second is refused, naming the first
+        const overlap = yield* call('set_status', { ...ill, from: today })
+        expect(overlap).toMatchObject(refusal)
+        expect(overlap.message).toContain(`the ill period from ${ill.from} until further notice`)
+        // Another kind may overlap it
+        const trip = { from: today, to: addDays(today, 3), kind: 'travel', note: 'Lyon' }
+        expect((yield* call('set_status', trip)).isError).toBe(false)
+        // The same key again rewrites it: ended yesterday, it is no longer active
+        const ended = { ...ill, to: addDays(today, -1) }
+        expect(yield* call('set_status', ended)).toMatchObject({
+          isError: false,
+          data: { saved: ended, active: [trip], statuses: [trip, ended] },
+        })
+        expect(yield* call('delete_status', { from: ill.from, kind: 'ill' })).toMatchObject({
+          isError: false,
+          data: { deleted: ended, statuses: [trip] },
+        })
+        // Gone: a 404 on /api
+        const missing = yield* request(`/api/status/${ill.from}/ill`, { method: 'DELETE' })
+        expect(missing.status).toBe(404)
+        expect(
+          (yield* request(`/api/status/${trip.from}/travel`, { method: 'DELETE' })).status
+        ).toBe(200)
+        expect((yield* call('status', {})).data).toMatchObject({ statuses: [] })
+      })
+    )
+
+    test.effect('rests the morning, types the day and keeps strength off while ill', () =>
+      Effect.gen(function* () {
+        const today = yield* parisToday
+        const week = addDays(mondayOf(today), 7)
+        const ill = { from: today, to: addDays(week, 6), kind: 'ill', note: 'Angine' }
+        expect((yield* call('set_status', ill)).isError).toBe(false)
+        const morning = yield* call('morning_check', {})
+        expect(morning).toMatchObject({
+          isError: false,
+          data: { day: today, status: ill, decision: { action: 'rest' } },
+        })
+        const { decision } = morning.data as { decision: { why: Array<string> } }
+        expect(decision.why[0]).toMatch(/^malade depuis le .+ : pas d'entraînement$/u)
+        expect(yield* call('nutrition_today', {})).toMatchObject({
+          isError: false,
+          data: { period: ill },
+        })
+        expect(yield* call('nutrition_today', { day: addDays(week, 7) })).toMatchObject({
+          isError: false,
+          data: { period: null },
+        })
+        // No strength session on a day the illness covers
+        const scheduled = yield* call('schedule_strength', { week, dry_run: true })
+        expect(scheduled.isError).toBe(false)
+        const { sessions, rejected } = scheduled.data as {
+          sessions: Array<unknown>
+          rejected: Array<{ day: string; why: string }>
+        }
+        expect(sessions).toStrictEqual([])
+        if (phaseOn(DEFAULT_PROGRAM.phases, week) !== null) {
+          expect(rejected).toContainEqual({ day: week, why: 'malade ce jour-là' })
+        }
+        yield* call('delete_status', { from: ill.from, kind: 'ill' })
+      })
+    )
+  })
+
   describe('the caffeine tools', () => {
     test.effect('logs an intake, reads today, deletes it by its time over REST', () =>
       Effect.gen(function* () {
@@ -863,6 +1211,15 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           bedtime: { clock: '23:30' },
           cutoff: { clock: '13:52' },
           rule_cutoff: { clock: '14:42' },
+        })
+        // Yesterday's: none of today's intakes
+        expect(yield* call('caffeine_today', { day: addDays(today, -1) })).toMatchObject({
+          isError: false,
+          data: { today: addDays(today, -1), total_mg: 0, intakes: [] },
+        })
+        // Tomorrow's: today's intake decayed by its bedtime
+        expect(yield* call('caffeine_today', { day: addDays(today, 1) })).toMatchObject({
+          data: { today: addDays(today, 1), total_mg: 0, bedtime_mg: 0 },
         })
         expect(yield* call('log_caffeine', { kind: 'custom' })).toMatchObject({
           isError: true,
@@ -999,8 +1356,10 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
       'delete_workout',
       'find_exercises',
       'get_activity',
+      'guide',
       'list_activities',
       'list_workouts',
+      'move_workout',
       'planned_workouts',
       'schedule_workout',
       'schema',
@@ -1041,6 +1400,64 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
         )
         // Back on: listed and called again
         expect(yield* names).toHaveLength(tools.length)
+        expect((yield* call('caffeine_today', {})).isError).toBe(false)
+      })
+    )
+
+    test.effect("lists and answers the guide's topics of the parts on, and only theirs", () =>
+      Effect.gen(function* () {
+        const guideDescription = Effect.map(listed, (answer) =>
+          Arr.findFirst(answer.tools, (tool) => tool.name === 'guide')
+        )
+        yield* withFeatures(
+          ['caffeine'],
+          Effect.gen(function* () {
+            const description = Option.getOrThrow(yield* guideDescription).description
+            expect(description).toContain('caffeine')
+            expect(description).not.toContain('sleep')
+            expect((yield* call('guide', { topic: 'caffeine' })).isError).toBe(false)
+            expect(yield* call('guide', { topic: 'sleep' })).toMatchObject(refusal)
+            expect(yield* call('guide', { topic: 'pains' })).toMatchObject(refusal)
+            // The data model names the writes that are on, and none that is off
+            const writes = yield* firstLine
+            expect(writes).toContain('log_caffeine')
+            expect(writes).toContain('move_workout')
+            expect(writes).not.toContain('log_note')
+            expect(writes).not.toContain('schedule_strength')
+            const { text } = (yield* call('guide', { topic: 'data_model' })).data as {
+              text: string
+            }
+            expect(text).toContain('- caffeine:')
+            expect(text).not.toContain('- journal:')
+            expect(text).not.toContain('strength_history')
+            // On /api too
+            expect((yield* request('/api/guide/caffeine')).status).toBe(200)
+            expect((yield* request('/api/guide/sleep')).status).toBe(400)
+          })
+        )
+        // The body map without the journal: the pains' codes and body_history, no journal tool
+        yield* withFeatures(
+          ['body'],
+          Effect.gen(function* () {
+            const { text } = (yield* call('guide', { topic: 'pains' })).data as { text: string }
+            expect(text).toContain('vive = sharp')
+            expect(text).toContain('body_history:')
+            expect(text).not.toContain('log_note')
+            const model = (yield* call('guide', { topic: 'data_model' })).data as { text: string }
+            expect(model.text).toContain("- journal: the user's notes: time")
+          })
+        )
+        // Every part off: the core's topics alone
+        yield* withFeatures(
+          [],
+          Effect.gen(function* () {
+            const description = Option.getOrThrow(yield* guideDescription).description
+            expect(description).toContain('data_model')
+            expect(description).toContain('workouts, sync')
+            expect(description).not.toContain('caffeine')
+            expect(yield* call('guide', { topic: 'caffeine' })).toMatchObject(refusal)
+          })
+        )
         expect((yield* call('caffeine_today', {})).isError).toBe(false)
       })
     )

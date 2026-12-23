@@ -44,8 +44,9 @@ export const Run = Schema.Struct({
 })
 export type Run = typeof Run.Type
 
+// The lighter version is a run of its own, beside the session as prescribed
 export const keyOf = (session: SessionRun) =>
-  `${session.source}/${session.session}/${session.variant ?? ''}`
+  `${session.source}/${session.session}/${session.variant ?? ''}${session.light === null ? '' : `/light:${Arr.join(session.light, ',')}`}`
 
 export const fresh = (session: SessionRun): Run => ({
   key: keyOf(session),

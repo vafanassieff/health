@@ -8,6 +8,8 @@ import { JournalNoteJson, NoteBodyJson } from '../journal/note.ts'
 import type { JournalNote } from '../journal/note.ts'
 import { MealJson } from '../meals/meal.ts'
 import type { Meal } from '../meals/meal.ts'
+import { StatusDay, StatusKindSchema } from '../morning/status.ts'
+import type { StatusPeriod } from '../morning/status.ts'
 import type { AreaProgress } from '../races/areas.ts'
 import { SlugSchema } from '../races/slug.ts'
 import { ExerciseId, LOG_SOURCES, SessionLogJson } from '../strength/log.ts'
@@ -64,6 +66,12 @@ export class WebRpcs extends RpcGroup.make(
 
   // The home page: the dashboard, the Garmin session and its syncs, today's caffeine
   Rpc.make('Dashboard', { success: Json<DashboardView>(), error: Refused }),
+  // « C'est fini »: the status period on « Ce matin » ends today
+  Rpc.make('EndStatus', {
+    payload: { from: StatusDay, kind: StatusKindSchema },
+    success: Json<StatusPeriod>(),
+    error: Refused,
+  }),
 
   // The connection page: Garmin's session and its syncs, Withings
   Rpc.make('Connections', { success: Json<ConnectionsView>(), error: Refused }),
@@ -143,6 +151,8 @@ export class WebRpcs extends RpcGroup.make(
       source: Schema.Literals(LOG_SOURCES),
       id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,40}$/u)),
       variant: Variant,
+      // The exercises the morning's lighter version regresses (lighter.ts); none, as prescribed
+      light: opt(Schema.Array(ExerciseId).check(Schema.isMaxLength(40))),
     },
     success: Json<StrengthRunView>(),
     error: Refused,

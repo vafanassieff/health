@@ -51,6 +51,20 @@ export interface Tool<out R = never, out E = never> {
   readonly input: Schema.Top | undefined
   // The input as JSON clients send it (the MCP's arguments, a POST's body), decoded and handled
   readonly call: (input: unknown) => Effect.Effect<unknown, E, R>
+  // The tool as it is while only the parts `on` are on, for one whose spec or input follows them
+  // (the guide lists and answers the topics of the parts on); without it, the same tool
+  readonly within?: (on: ReadonlyArray<Feature>) => Tool<R, E>
+}
+
+// A tool as served while only the parts `on` are on: none while its own part is off
+export const toolWithin = <R, E>(
+  tool: Tool<R, E>,
+  on: ReadonlyArray<Feature>
+): Tool<R, E> | undefined => {
+  if (tool.spec.feature !== undefined && !on.includes(tool.spec.feature)) {
+    return undefined
+  }
+  return tool.within === undefined ? tool : tool.within(on)
 }
 
 // Any tool, for what reads its spec and its input's schema only

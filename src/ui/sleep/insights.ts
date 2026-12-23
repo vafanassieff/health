@@ -59,8 +59,8 @@ const BucketTable = <M>(
               h.th.class('num').children('Score'),
               h.th.class('num').children('HRV'),
               h.th.class('num').children('FC repos'),
-              h.th.class('num').children('Body battery'),
-              h.th.class('num').children('Readiness')
+              h.th.class('num').children('Body Battery'),
+              h.th.class('num').children('Disponibilité')
             )
           ),
           h.tbody(
@@ -247,7 +247,7 @@ const TaggedNights = <M>(h: Html.H<M>, tags: Tags) => {
       ? h.p
           .class('note muted')
           .children(
-            "Aucune note de compléments ou d'alcool, aucun complément commencé : le journal (log_note) et les compléments (set_supplements) les mettent ici, chacun à côté de la nuit qui le suit."
+            "Aucune note de compléments ou d'alcool, aucun complément commencé. Dis-le à Claude (« deux verres de vin hier soir ») : chaque note vient ici, à côté de la nuit qui la suit."
           )
       : h.div.class('table-wrap').children(
           h.table.attr('aria-label', 'Nuits notées : journal et compléments').children(
@@ -334,7 +334,7 @@ const DinnerGap = <M>(h: Html.H<M>, dinner: Dinner) =>
     ? h.p
         .class('note muted')
         .children(
-          "Aucun dîner noté sur la période : « J'ai dîné » (ou log_meal) les met ici, chacun à côté de la nuit qui le suit."
+          "Aucun dîner noté sur la période : « J'ai dîné » (ou un mot à Claude) les met ici, chacun à côté de la nuit qui le suit."
         )
     : BucketTable(h, {
         rows: dinner.gap,

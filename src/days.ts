@@ -11,6 +11,14 @@ export const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
 export const earlierDay = (a: string, b: string) => (a < b ? a : b)
 
+// A real day, YYYY-MM-DD: not 2026-02-30 (another day once parsed) nor 2026-13-01 (no date)
+export const isDay = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/u.test(value) &&
+  Option.exists(
+    DateTime.make(`${value}T00:00:00Z`),
+    (date) => DateTime.formatIsoDateUtc(date) === value
+  )
+
 // Today in Paris time, the user's days
 export const parisToday = Effect.map(DateTime.now, (now) =>
   DateTime.makeZoned(now, { timeZone: 'Europe/Paris' }).pipe(

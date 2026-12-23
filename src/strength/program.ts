@@ -636,6 +636,10 @@ export const DEFAULT_PROGRAM: StrengthProgram = {
 
 // --- Reading it
 
+// The days at least between two strength sessions: min_hours_apart, rounded up to whole days
+export const daysApart = (program: Pick<StrengthProgram, 'min_hours_apart'>) =>
+  Math.ceil(program.min_hours_apart / 24)
+
 // The phase `day` falls in, null outside every phase (a recovery week)
 export const phaseOn = (phases: ReadonlyArray<Phase>, day: string): Phase | null =>
   Option.getOrUndefined(Arr.findFirst(phases, (phase) => phase.from <= day && day <= phase.to)) ??

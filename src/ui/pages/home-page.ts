@@ -1,4 +1,4 @@
-import { DateTime, Layer, Schema, Array as Arr, Option, String as Str } from 'effect'
+import { DateTime, Layer, Schema, Array as Arr, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Head } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -6,8 +6,8 @@ import { Html } from 'effect/ui/html'
 import type { DashboardView, RacesView } from '../../api/views.ts'
 import { addDays } from '../../days.ts'
 import type { Feature } from '../../features.ts'
-import { dayLabel, fmt, hours, longDay, numericDay, pace, sport } from '../../format.ts'
-import type { Dashboard, Morning, Night } from '../../stats.ts'
+import { dayLabel, fmt, hours, hrvStatus, longDay, numericDay, pace, sport } from '../../format.ts'
+import type { Dashboard, HomeDay, Night } from '../../stats.ts'
 import { CafeCard } from '../caffeine/cafe-card.ts'
 import { LineChart } from '../charts/line-chart.ts'
 import { shortDay } from '../charts/shared.ts'
@@ -22,10 +22,12 @@ import { AppRoute } from '../routes.ts'
 
 // The home page, in two layouts. The core's is "Stats": the totals, the Garmin connection, the
 // last 7 days, the last night, 12 weeks of training, 28 days of recovery, the latest activities
-// in a table. The `today` part replaces it by the day: this morning's verdict on the night and
-// its numbers beside today's plan, energy and caffeine, then the same training and recovery, the
-// Garmin connection a word in the header and a card only when it needs a hand. The target races
-// to come and the journal add theirs to either.
+// in a table. The `today` part replaces it by the day's four questions, in order: this morning
+// (the verdict on the night, the decision, its numbers), today (the plan, started from here as
+// the decision says; the energy; the caffeine in one line), the last session, this week against
+// the one before. The trends live on their own pages (Sommeil, Sorties, Séances), a line away;
+// the Garmin connection is a word in the header and a card only when it needs a hand. The target
+// races to come and the journal add theirs to either.
 
 type Features = ReadonlyArray<Feature>
 
@@ -54,24 +56,18 @@ const daysBetween = (from: string, to: string) =>
 const SleepLink = <M>(h: Html.H<M>) =>
   h.a.attr('href', AppRoute.Sleep.href()).children('tout le sommeil →')
 
-// Garmin's word on the night's HRV, in lower case
-const hrvStatus = (night: Night | null) => {
-  const status = night?.hrv_status ?? null
-  return status === null ? '–' : Str.toLowerCase(status)
-}
-
 // The night's four figures, as the day's lead labels them
 const NightFigures = <M>(h: Html.H<M>, night: Night | null) => [
   Tile(h, { label: 'Sommeil', value: hours(night?.sleep_s) }).children(
     h.div.class('delta').children(`score ${fmt(night?.sleep_score)}`)
   ),
   Tile(h, { label: 'HRV', value: fmt(night?.hrv), unit: 'ms' }).children(
-    h.div.class('delta').children(hrvStatus(night))
+    h.div.class('delta').children(hrvStatus(night?.hrv_status))
   ),
   Tile(h, { label: 'FC au repos', value: fmt(night?.resting_hr), unit: 'bpm' }).children(
-    h.div.class('delta').children(`body battery ${fmt(night?.body_battery_wake)}`)
+    h.div.class('delta').children(`Body Battery ${fmt(night?.body_battery_wake)}`)
   ),
-  Tile(h, { label: 'Readiness', value: fmt(night?.readiness), unit: '/ 100' }).children(
+  Tile(h, { label: 'Disponibilité', value: fmt(night?.readiness), unit: '/ 100' }).children(
     h.div.class('delta').children(`VO2max ${fmt(night?.vo2max)}`)
   ),
 ]
@@ -80,33 +76,33 @@ const NightFigures = <M>(h: Html.H<M>, night: Night | null) => [
 // nutrition plan and the caffeine are each their own part of the app.
 const TodayLead = <M>(h: Html.H<M>, view: DashboardView, features: Features) => {
   const { caffeine, dashboard: d } = view
-  return h.section
-    .class('home-lead')
-    .children(
-      h.div
-        .class('home-morning')
-        .children(
-          h.h2('Ce matin'),
-          h.p
-            .class('sub')
-            .children(
-              `${d.night ? `nuit du ${longDay(d.night.day)}` : 'Pas encore de nuit enregistrée'} · `,
-              SleepLink(h)
-            ),
-          VerdictCard(h, d.morning.verdict),
-          h.div.class('figures').children(NightFigures(h, d.night))
-        ),
-      h.div
-        .class('home-day')
-        .children(
-          h.h2("Aujourd'hui"),
-          h.p.class('sub').children("ce qui est prévu, ce qu'il faut manger"),
-          PlanCard(h, d.morning.planned, features.includes('strength') ? d.morning.strength : null),
-          EnergyLine(h, d.morning, features.includes('nutrition')),
-          features.includes('caffeine') &&
-            CafeCard(h, { props: { today: caffeine, compact: true } })
-        )
+  return h.section.class('home-lead').children(
+    h.div
+      .class('home-morning')
+      .children(
+        h.h2('Ce matin'),
+        h.p
+          .class('sub')
+          .children(
+            `${d.night ? `nuit du ${longDay(d.night.day)}` : 'Pas encore de nuit enregistrée'} · `,
+            SleepLink(h)
+          ),
+        VerdictCard(h, d.morning),
+        h.div.class('figures').children(NightFigures(h, d.night))
+      ),
+    h.div.class('home-day').children(
+      h.h2("Aujourd'hui"),
+      h.p.class('sub').children("ce qui est prévu, ce qu'il faut manger"),
+      PlanCard(h, {
+        sessions: d.morning.today.sessions,
+        planned: d.day.planned,
+        strength: features.includes('strength') ? d.morning.strength : null,
+        decision: d.morning.decision,
+      }),
+      EnergyLine(h, d.day, features.includes('nutrition')),
+      features.includes('caffeine') && CafeCard(h, { props: { today: caffeine, compact: true } })
     )
+  )
 }
 
 // The core's: the last night's numbers
@@ -124,13 +120,13 @@ const LastNight = <M>(h: Html.H<M>, night: Night | null) =>
         h.div.class('delta').children(`score ${fmt(night?.sleep_score)}`)
       ),
       Tile(h, { label: 'HRV de la nuit', value: fmt(night?.hrv), unit: 'ms' }).children(
-        h.div.class('delta').children(hrvStatus(night))
+        h.div.class('delta').children(hrvStatus(night?.hrv_status))
       ),
       Tile(h, { label: 'FC au repos', value: fmt(night?.resting_hr), unit: 'bpm' }).children(
-        h.div.class('delta').children(`body battery au réveil ${fmt(night?.body_battery_wake)}`)
+        h.div.class('delta').children(`Body Battery au réveil ${fmt(night?.body_battery_wake)}`)
       ),
       Tile(h, {
-        label: 'Training readiness',
+        label: 'Disponibilité',
         value: fmt(night?.readiness),
         unit: '/ 100',
       }).children(h.div.class('delta').children(`VO2max ${fmt(night?.vo2max)}`))
@@ -152,7 +148,7 @@ const RacesAhead = <M>(h: Html.H<M>, races: RacesView, today: string) => {
     h.h2('Objectifs'),
     h.p
       .class('sub')
-      .children(h.a.attr('href', AppRoute.Races.href()).children('toutes les courses →')),
+      .children(h.a.attr('href', AppRoute.Races.href()).children('tous les objectifs →')),
     h.ol.class('races-ahead').children(
       Arr.map(ahead, (race) => {
         const days = daysBetween(today, race.date)
@@ -186,7 +182,7 @@ const RacesAhead = <M>(h: Html.H<M>, races: RacesView, today: string) => {
 }
 
 // A note's words, after where its pain is pinned: a link to the body map while that part is on
-const NoteText = <M>(h: Html.H<M>, note: Morning['notes'][number], body: boolean) => {
+const NoteText = <M>(h: Html.H<M>, note: HomeDay['notes'][number], body: boolean) => {
   const text = ` : ${note.text}`
   if (note.where === null) {
     return text
@@ -197,7 +193,7 @@ const NoteText = <M>(h: Html.H<M>, note: Morning['notes'][number], body: boolean
 }
 
 // The journal's last notes
-const JournalCard = <M>(h: Html.H<M>, notes: Morning['notes'], body: boolean) =>
+const JournalCard = <M>(h: Html.H<M>, notes: HomeDay['notes'], body: boolean) =>
   h.section
     .class('card')
     .children(
@@ -361,13 +357,16 @@ const Week = <M>(h: Html.H<M>, d: Dashboard) =>
       .children(WeekFigures(h, d, { moving: 'Temps en mouvement', load: "Charge d'entraînement" }))
   )
 
-// The day's training: the last 7 days over the 12 weeks
-const Training = <M>(h: Html.H<M>, d: Dashboard) =>
+// The day's week: the last 7 days against the 7 before, over the 12 weeks
+const ThisWeek = <M>(h: Html.H<M>, d: Dashboard) =>
   h.section(
-    h.h2('7 derniers jours'),
+    h.h2('Cette semaine'),
     h.p
       .class('sub')
-      .children(`Du ${numericDay(addDays(d.today, -6))} à aujourd'hui, face aux 7 jours d'avant`),
+      .children(
+        `Du ${numericDay(addDays(d.today, -6))} à aujourd'hui, face aux 7 jours d'avant · `,
+        h.a.attr('href', AppRoute.Runs.href()).children('les tendances des sorties →')
+      ),
     h.div.class('figures').children(WeekFigures(h, d, { moving: 'En mouvement', load: 'Charge' })),
     h.div.class('card home-volume').children(Volume(h, d.weeks))
   )
@@ -410,7 +409,7 @@ const RecentTable = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
       h.h2('Dernières activités'),
       h.p
         .class('sub')
-        .children(h.a.attr('href', AppRoute.Runs.href()).children('toutes les courses →')),
+        .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les séances →')),
       h.div
         .class('table-wrap')
         .children(
@@ -453,37 +452,39 @@ const RecentTable = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
         )
     )
 
-// The day's latest activities: a list
-const Recent = <M>(h: Html.H<M>, recent: Dashboard['recent']) =>
-  h.section(
-    h.h2('Dernières activités'),
+// The day's last session, as one row: Activités lists them all
+const LastSession = <M>(h: Html.H<M>, recent: Dashboard['recent']) => {
+  const last = Option.getOrUndefined(Arr.head(recent))
+  return h.section(
+    h.h2('Dernière séance'),
     h.p
       .class('sub')
-      .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les activités →')),
-    h.ol.class('recent').children(
-      Arr.map(recent, (a) =>
-        h.li.key(String(a.id)).children(
-          h.a
-            .class('recent-row')
-            .attr('href', AppRoute.Activity.href({ params: { id: String(a.id) } }))
-            .children(
-              h.span.class('recent-day').children(dayLabel(a.day)),
-              h.span
-                .class('recent-name')
-                .children(a.name ?? sport(a.sport), h.small(sport(a.sport))),
-              h.span
-                .class('recent-facts')
-                .children(
-                  h.span(`${fmt(a.distance_km, 1)} km`),
-                  h.span(a.moving_min === null ? '–' : hours(a.moving_min * 60)),
-                  h.span(`${pace(a.pace_s)} /km`),
-                  h.span(`${fmt(a.avg_hr)} bpm`)
-                )
-            )
+      .children(h.a.attr('href', AppRoute.Activities.href()).children('toutes les séances →')),
+    last === undefined
+      ? h.p.class('note').children('Pas encore de séance enregistrée.')
+      : h.ol.class('recent').children(
+          h.li.key(String(last.id)).children(
+            h.a
+              .class('recent-row')
+              .attr('href', AppRoute.Activity.href({ params: { id: String(last.id) } }))
+              .children(
+                h.span.class('recent-day').children(dayLabel(last.day)),
+                h.span
+                  .class('recent-name')
+                  .children(last.name ?? sport(last.sport), h.small(sport(last.sport))),
+                h.span
+                  .class('recent-facts')
+                  .children(
+                    h.span(`${fmt(last.distance_km, 1)} km`),
+                    h.span(last.moving_min === null ? '–' : hours(last.moving_min * 60)),
+                    h.span(`${pace(last.pace_s)} /km`),
+                    h.span(`${fmt(last.avg_hr)} bpm`)
+                  )
+              )
+          )
         )
-      )
-    )
   )
+}
 
 // What the database holds, in a line
 const totalsOf = (totals: Dashboard['totals']) =>
@@ -502,9 +503,7 @@ const Empty = <M>(h: Html.H<M>, totals: Dashboard['totals']) =>
         .children(
           'Connecte ton compte Garmin sur la page ',
           h.a.attr('href', AppRoute.Garmin.href()).children('Connexion Garmin'),
-          " : la première synchro récupère les 14 derniers jours. Pour tout l'historique, importe l'export Garmin (« Exporter vos données ») avec ",
-          h.code('pnpm backfill export.zip'),
-          '.'
+          " : la première synchro récupère les 14 derniers jours, et « Récupérer tout l'historique » le reste."
         )
     )
 
@@ -512,8 +511,8 @@ const Empty = <M>(h: Html.H<M>, totals: Dashboard['totals']) =>
 const Extras = <M>(h: Html.H<M>, d: Dashboard, features: Features, races: RacesView) => [
   features.includes('races') && RacesAhead(h, races, d.today),
   features.includes('journal') &&
-    d.morning.notes.length > 0 &&
-    JournalCard(h, d.morning.notes, features.includes('body')),
+    d.day.notes.length > 0 &&
+    JournalCard(h, d.day.notes, features.includes('body')),
 ]
 
 // The core's page
@@ -546,11 +545,9 @@ const Day = <M>(h: Html.H<M>, view: DashboardView, features: Features, races: Ra
     !healthy && GarminLine(h, garmin),
     Empty(h, d.totals),
     TodayLead(h, view, features),
+    LastSession(h, d.recent),
+    ThisWeek(h, d),
     ...Extras(h, d, features, races),
-    Training(h, d),
-    Recovery(h, d.nights),
-    Recent(h, d.recent),
-    h.p.class('note home-totals').children(totalsOf(d.totals)),
   ]
 }
 
@@ -559,6 +556,9 @@ const Loaded = <M>(h: Html.H<M>, view: DashboardView, features: Features, races:
 
 const featuresOf = (settings: AsyncResult.AsyncResult<{ readonly features: Features }, unknown>) =>
   AsyncResult.isSuccess(settings) ? settings.value.features : []
+
+// The page's name, its tab's (nav.ts)
+const titleOf = (features: Features) => (features.includes('today') ? 'Aujourd’hui' : 'Stats')
 
 const HomePageNoDeps = Html.component({
   name: 'HomePage',
@@ -576,13 +576,16 @@ const HomePageNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  head: () => [Head.title('Stats')],
+  head: ({ queries }) => [Head.title(titleOf(featuresOf(queries.settings)))],
   view: (h) =>
     h.main.class('home').children(
       AsyncResult.match(h.queries.dashboard, {
-        onInitial: () => [h.h1('Stats'), h.p.class('muted').children('Chargement…')],
+        onInitial: () => [
+          h.h1(titleOf(featuresOf(h.queries.settings))),
+          h.p.class('muted').children('Chargement…'),
+        ],
         onFailure: () => [
-          h.h1('Stats'),
+          h.h1(titleOf(featuresOf(h.queries.settings))),
           h.p.attr('role', 'alert').children('Le tableau de bord ne se charge pas.'),
         ],
         onSuccess: ({ value }) =>

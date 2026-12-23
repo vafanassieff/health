@@ -43,6 +43,13 @@ export type Verdict =
       readonly recovery_h: number | null
     }
 
+// The measures' names, as the reasons and the home page's legend say them
+export const MEASURE_LABELS = { hrv: 'HRV', resting_hr: 'FC au repos' } as const
+
+// The reason a measure off its normal gives
+export const offReason = (label: string, { value, normal }: Pick<Measure, 'value' | 'normal'>) =>
+  `${label} ${value} (normale ${normal})`
+
 const NORMAL_DAYS = 28
 const MIN_NIGHTS = 7
 // Garmin's recovery left above this: no hard session yet
@@ -90,7 +97,7 @@ const assess = (
   const limit = worse === 'below' ? normal.mean - spread : normal.mean + spread
   const measure = { value, normal: Math.round(normal.mean), limit }
   return (worse === 'below' ? value <= limit : value >= limit)
-    ? { kind: 'off', measure, reason: `${label} ${value} (normale ${measure.normal})` }
+    ? { kind: 'off', measure, reason: offReason(label, measure) }
     : { kind: 'normal', measure }
 }
 
@@ -123,8 +130,8 @@ export const verdict = (today: string, readings: ReadonlyArray<Reading>): Verdic
   if (hrvNormal === null && restingNormal === null) {
     return { kind: 'too-few', nights: { hrv: hrvs.length, resting_hr: restings.length } }
   }
-  const hrv = assess('HRV', night.hrv, hrvNormal, 'below', 4)
-  const resting = assess('FC au repos', night.resting_hr, restingNormal, 'above', 3)
+  const hrv = assess(MEASURE_LABELS.hrv, night.hrv, hrvNormal, 'below', 4)
+  const resting = assess(MEASURE_LABELS.resting_hr, night.resting_hr, restingNormal, 'above', 3)
   const recovering = (night.recovery_time_h ?? 0) > RECOVERING_H
   const offs = Arr.filter([hrv, resting], (assessment) => assessment.kind === 'off').length
   const missing = hrv.kind === 'missing' || resting.kind === 'missing'

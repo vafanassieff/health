@@ -1,6 +1,9 @@
+import { Array as Arr, String as Str } from 'effect'
 import { describe, expect, test } from 'vitest'
 
-import { measureFraction, shownLimit } from './gauge.ts'
+import { verdict } from '../../today.ts'
+
+import { isOff, measureFraction, shownLimit, shownReasons } from './gauge.ts'
 
 // HRV: worse below its normal; resting HR: worse above it
 const hrv = (value: number) => ({ value, normal: 40, limit: 36 })
@@ -31,5 +34,43 @@ describe('shownLimit', () => {
     expect(shownLimit({ limit: 54.036, normal: 51 })).toBe(54.1)
     expect(shownLimit({ limit: 36.964, normal: 40 })).toBe(36.9)
     expect(shownLimit({ limit: 57, normal: 54 })).toBe(57)
+  })
+})
+
+describe('isOff', () => {
+  test('is past the limit on the worse side, the limit included', () => {
+    expect(isOff(hrv(36))).toBe(true)
+    expect(isOff(hrv(37))).toBe(false)
+    expect(isOff(resting(57))).toBe(true)
+    expect(isOff(resting(56))).toBe(false)
+  })
+})
+
+describe('shownReasons', () => {
+  const nights = Arr.makeBy(28, (index) => ({
+    day: `2026-11-${Str.padStart(String(index + 1), 2, '0')}`,
+    hrv: 40,
+    resting_hr: 54,
+    recovery_time_h: 0,
+  }))
+  const judged = (tonight: { hrv: number | null; recovery_time_h: number }) => {
+    const answer = verdict('2026-11-29', [
+      ...nights,
+      { day: '2026-11-29', resting_hr: 54, ...tonight },
+    ])
+    if (answer.kind !== 'judged') {
+      throw new Error('not judged')
+    }
+    return answer
+  }
+
+  test('leaves out an off measure, which its legend line gives, and keeps the rest', () => {
+    const off = judged({ hrv: 33, recovery_time_h: 20 })
+    expect(off.reasons).toStrictEqual(['HRV 33 (normale 40)', 'récupération Garmin : encore 20 h'])
+    expect(shownReasons(off)).toStrictEqual(['récupération Garmin : encore 20 h'])
+    // A missing measure has no legend line to say why
+    expect(shownReasons(judged({ hrv: null, recovery_time_h: 0 }))).toStrictEqual([
+      'HRV non mesurée cette nuit',
+    ])
   })
 })

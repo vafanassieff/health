@@ -116,7 +116,10 @@ describe('AccessPage', () => {
       const play = yield* HtmlPlay.make(AccessPage, {})
       yield* play.expect(Locator.text('Aucune application autorisée.')).toExist()
       yield* play.expect(Locator.tag('table')).toBeAbsent()
-      yield* play.expect(Locator.text('Connecter Claude Code')).toExist()
+      // How to connect Claude Code, folded
+      yield* play
+        .expect(Locator.inside(Locator.className('install'), Locator.tag('summary')))
+        .toHaveText('Installation : connecter Claude Code')
     }).pipe(over(serverOf([])))
   )
 

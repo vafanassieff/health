@@ -2,38 +2,48 @@ import { Array as Arr, pipe } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { fmt } from '../../format.ts'
+import type { Decision } from '../../morning/decision.ts'
+import type { Morning } from '../../morning/morning.ts'
+import { MEASURE_LABELS } from '../../today.ts'
 import type { Light, Measure, Verdict } from '../../today.ts'
 
-import { measureFraction, shownLimit } from './gauge.ts'
+import { isOff, measureFraction, shownLimit, shownReasons } from './gauge.ts'
+import { StatusLine, statusKey } from './status-line.ts'
 
-// The verdict on the night (the `today` part of the home page): the light, its advice and its
-// reasons, beside a gauge of the two measures against their normal
+// The verdict on the night (the `today` part of the home page): the light and the morning's
+// decision (what to do today, the line the MCP's morning_check says too) with its reasons, beside a
+// gauge of the two measures against their normal
 
-// The light as words too, never as a color alone
-const LIGHTS: Record<
-  Light,
-  { readonly label: string; readonly status: string; readonly advice: string }
-> = {
-  green: { label: 'Feu vert', status: 'good', advice: 'La séance prévue peut se faire.' },
-  orange: {
-    label: 'Facile seulement',
-    status: 'wait',
-    advice: "Pas d'intensité aujourd'hui : footing facile, vélo, renforcement léger.",
-  },
-  red: {
-    label: 'Repos ou très facile',
-    status: 'bad',
-    advice: 'Récupère : repos, marche ou vélo très tranquille.',
-  },
+// The light as words too, never as a color alone; what to do is the decision's
+const LIGHTS: Record<Light, { readonly label: string; readonly status: string }> = {
+  green: { label: 'Feu vert', status: 'good' },
+  orange: { label: 'Facile seulement', status: 'wait' },
+  red: { label: 'Repos ou très facile', status: 'bad' },
 }
 
 type Judged = Extract<Verdict, { kind: 'judged' }>
 
 // The gauge's measures, in ring order, outer first: the legend lists them in that order
 const MEASURES = [
-  { key: 'hrv', label: 'HRV', unit: 'ms', r: 66, color: 'var(--series-1)' },
-  { key: 'resting_hr', label: 'FC au repos', unit: 'bpm', r: 50, color: 'var(--series-3)' },
+  { key: 'hrv', label: MEASURE_LABELS.hrv, unit: 'ms', r: 66, color: 'var(--series-1)' },
+  {
+    key: 'resting_hr',
+    label: MEASURE_LABELS.resting_hr,
+    unit: 'bpm',
+    r: 50,
+    color: 'var(--series-3)',
+  },
 ] as const
+
+// Garmin's recovery when it does not hold the day back (over 12 h it is one of the reasons)
+const recoveryLine = (left: number | null) => {
+  if (left === null || left > 12) {
+    return null
+  }
+  return left === 0
+    ? 'récupération Garmin terminée'
+    : `récupération Garmin : encore ${fmt(left)} h, sous les 12 h qui retiennent`
+}
 
 // One measure's ring: its track, its arc and two ticks, where its normal and its limit fall
 const MeasureArc = <M>(
@@ -97,13 +107,37 @@ const Gauge = <M>(h: Html.H<M>, verdict: Pick<Judged, 'light' | 'hrv' | 'resting
       })
     )
 
-export const VerdictCard = <M>(h: Html.H<M>, verdict: Verdict) => {
+// What to do today, and why: `before`, the night's own reasons the legend does not give
+const DecisionLines = <M>(h: Html.H<M>, decision: Decision, before: ReadonlyArray<string>) => {
+  const why = [...before, ...decision.why]
+  return [
+    h.p.class('decision').children(decision.text),
+    why.length > 0 &&
+      h.ul.class('decision-why').children(Arr.map(why, (line) => h.li.key(line).children(line))),
+  ]
+}
+
+// The night's light and the morning's decision; the status period the morning reads, and its end,
+// close the card
+export const VerdictCard = <M>(
+  h: Html.H<M>,
+  morning: Pick<Morning, 'day' | 'verdict' | 'decision' | 'status'>
+) => {
+  const { verdict, decision } = morning
+  const status =
+    morning.status !== null &&
+    StatusLine(h, {
+      key: statusKey(morning.status),
+      props: { status: morning.status, today: morning.day },
+    })
   if (verdict.kind === 'no-night') {
     return h.div
       .class('card')
       .children(
         h.span.class('status wait').children('Nuit pas encore synchronisée'),
-        h.p.class('note').children("Pas encore de nuit aujourd'hui : synchronise ta montre.")
+        DecisionLines(h, decision, []),
+        h.p.class('note').children('Synchronise ta montre : la décision se fera sur ta nuit.'),
+        status
       )
   }
   if (verdict.kind === 'too-few') {
@@ -111,22 +145,23 @@ export const VerdictCard = <M>(h: Html.H<M>, verdict: Verdict) => {
       .class('card')
       .children(
         h.span.class('status wait').children('Pas assez de données'),
+        DecisionLines(h, decision, []),
         h.p
           .class('note')
           .children(
             `Il faut 7 nuits sur les 28 derniers jours pour connaître ta normale : HRV ${verdict.nights.hrv}, FC au repos ${verdict.nights.resting_hr}.`
-          )
+          ),
+        status
       )
   }
   const light = LIGHTS[verdict.light]
+  const recovery = recoveryLine(verdict.recovery_h)
   return h.div.class('card').children(
     h.div.class('row verdict').children(
       Gauge(h, verdict),
       h.div.class('verdict-text').children(
         h.span.class('status', light.status).children(light.label),
-        h.p.class('note').children(light.advice),
-        verdict.reasons.length > 0 &&
-          h.ul(Arr.map(verdict.reasons, (reason) => h.li.key(reason).children(reason))),
+        DecisionLines(h, decision, shownReasons(verdict)),
         h.p.class('legend').children(
           Arr.map(MEASURES, (m) => {
             const measure = verdict[m.key]
@@ -136,12 +171,13 @@ export const VerdictCard = <M>(h: Html.H<M>, verdict: Verdict) => {
                 h.i.style({ background: m.color }),
                 measure === null
                   ? `${m.label} –`
-                  : `${m.label} ${fmt(measure.value)} ${m.unit} (normale ${fmt(measure.normal)}, seuil ${fmt(shownLimit(measure), 1)})`
+                  : `${m.label} ${fmt(measure.value)} ${m.unit}${isOff(measure) ? ', hors normale' : ''} (normale ${fmt(measure.normal)}, seuil ${fmt(shownLimit(measure), 1)})`
               )
           }),
-          h.span(`récupération ${fmt(verdict.recovery_h)} h`)
+          recovery !== null && h.span(recovery)
         )
       )
-    )
+    ),
+    status
   )
 }

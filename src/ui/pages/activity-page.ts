@@ -60,12 +60,12 @@ const Fact = <M>(h: Html.H<M>, label: string, value: string, unit?: string) =>
 
 const NotFound = <M>(h: Html.H<M>) =>
   h.main(
-    h.h1('Activité introuvable'),
+    h.h1('Séance introuvable'),
     h.p
       .class('note')
       .children(
         "Elle n'est pas (encore) en base. ",
-        h.a.attr('href', AppRoute.Runs.href()).children('Retour aux courses')
+        h.a.attr('href', AppRoute.Activities.href()).children('Retour aux séances')
       )
   )
 
@@ -97,6 +97,12 @@ const Numbers = <M>(h: Html.H<M>, a: Activity) =>
           Fact(h, 'D+', fmt(a.ascent_m), 'm'),
           a.cadence !== null &&
             Fact(h, 'Cadence', fmt(a.cadence), a.on_foot ? 'pas/min' : 'tr/min'),
+          a.ground_contact_ms !== null && Fact(h, 'Contact au sol', fmt(a.ground_contact_ms), 'ms'),
+          a.vertical_oscillation_cm !== null &&
+            Fact(h, 'Oscillation verticale', fmt(a.vertical_oscillation_cm, 1), 'cm'),
+          a.vertical_ratio_pct !== null &&
+            Fact(h, 'Rapport vertical', fmt(a.vertical_ratio_pct, 1), '%'),
+          a.step_length_m !== null && Fact(h, 'Longueur de pas', fmt(a.step_length_m, 2), 'm'),
           a.avg_power !== null && Fact(h, 'Puissance', fmt(a.avg_power), 'W'),
           Fact(h, 'Charge', fmt(a.training_load)),
           Fact(
@@ -120,6 +126,13 @@ const Numbers = <M>(h: Html.H<M>, a: Activity) =>
           .style({ marginBottom: '0' })
           .children(
             "Découplage : de combien la vitesse par battement baisse de la 1re à la 2e moitié. Sous 5 %, l'effort est resté aérobie."
+          ),
+      a.ground_contact_ms !== null &&
+        h.p
+          .class('note', 'muted')
+          .style({ marginBottom: '0' })
+          .children(
+            'Contact au sol, oscillation, rapport vertical et longueur de pas : mesurés au poignet, ils suivent la vitesse. Compare deux sorties à la même allure.'
           )
     )
 
@@ -252,7 +265,7 @@ const ActivityPageNoDeps = Html.component({
   },
   head: ({ queries }) => [
     Head.title(
-      (AsyncResult.isSuccess(queries.activity) ? queries.activity.value?.name : null) ?? 'Activité'
+      (AsyncResult.isSuccess(queries.activity) ? queries.activity.value?.name : null) ?? 'Séance'
     ),
   ],
   view: (h, model) => {
@@ -373,12 +386,8 @@ const ActivityPageNoDeps = Html.component({
       return h.main(
         h.p
           .class('note')
-          .children(
-            h.a
-              .attr('href', a.on_foot ? AppRoute.Runs.href() : AppRoute.Home.href())
-              .children(`← ${a.on_foot ? 'Courses' : 'Stats'}`)
-          ),
-        h.h1(a.name ?? sport(a.sport)),
+          .children(h.a.attr('href', AppRoute.Activities.href()).children('← Séances')),
+        h.h1.class('as-is').children(a.name ?? sport(a.sport)),
         h.p
           .class('sub')
           .children(

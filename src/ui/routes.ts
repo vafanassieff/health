@@ -3,6 +3,7 @@ import { Route } from 'effect/ui'
 
 import { BODY_PERIODS, NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from '../api/periods.ts'
 import type { Feature } from '../features.ts'
+import { EXERCISE_IDS } from '../strength/lighter.ts'
 
 // The app's pages: one route a page, its params and search decoded here. A search value that
 // does not decode is dropped from the URL; a default is never printed.
@@ -37,6 +38,9 @@ export const AppRoute = Route.union({
       source: withDefault(Schema.Literals(['program', 'home']), 'program'),
       id: withDefault(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,40}$/u)), 'A'),
       variant: withDefault(Schema.Literals(['gym', 'maison']), 'gym'),
+      // The morning's lighter version (lighter.ts): the exercises it regresses besides the heavy ones
+      light: Schema.optional(Schema.Boolean),
+      regress: Schema.optional(Schema.String.check(Schema.isPattern(EXERCISE_IDS))),
     },
   }),
   StrengthExercises: Route.make('/renfo/exercices'),

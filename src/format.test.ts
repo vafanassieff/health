@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { dayLabel, longDay, numericDay } from './format.ts'
+import { dayLabel, hrvStatus, longDay, numericDay, sport } from './format.ts'
 
 describe('a day written in French', () => {
   test.for([
@@ -17,5 +17,20 @@ describe('a day written in French', () => {
     expect(dayLabel(day)).toBe('Invalid Date')
     expect(longDay(day)).toBe('Invalid Date')
     expect(numericDay(day)).toBe('Invalid Date')
+  })
+})
+
+describe('the words shown for Garmin’s codes', () => {
+  test('says the HRV status in French, never its code', () => {
+    expect(hrvStatus('LOW')).toBe('statut bas')
+    expect(hrvStatus('BALANCED')).toBe('statut équilibré')
+    expect(hrvStatus('SOMETHING_NEW')).toBe('–')
+    expect(hrvStatus(null)).toBe('–')
+    expect(hrvStatus(undefined)).toBe('–')
+  })
+
+  test('calls a run a run, apart from the races', () => {
+    expect(sport('running')).toBe('Course à pied')
+    expect(sport('treadmill_running')).toBe('Tapis')
   })
 })

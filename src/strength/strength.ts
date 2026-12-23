@@ -27,6 +27,9 @@ import type { WorkoutInput } from '../garmin/workout-builder.ts'
 import { bodyHistory } from '../journal/history.ts'
 import type { BodyNote, BodyPin } from '../journal/history.ts'
 import { NoteBodyJson } from '../journal/note.ts'
+import { restingOn } from '../morning/status.ts'
+import type { RestingKind, StatusPeriod } from '../morning/status.ts'
+import { Statuses } from '../morning/statuses.ts'
 import { dayType } from '../nutrition/day-type.ts'
 import type { DoneSession, PlannedSession } from '../nutrition/day-type.ts'
 import { sessionsOn, z4Floor } from '../nutrition/nutrition.ts'
@@ -38,6 +41,8 @@ import { lastSession, progressions, sessionIdOf, weeklyCounts } from './history.
 import type { LastSession, Progression, SetRow, StrengthActivity, WeekCount } from './history.ts'
 import { HOME_EQUIPMENT_NOTE, HOME_SESSIONS, homeSession } from './home.ts'
 import type { HomeExercise } from './home.ts'
+import { lighterSession, lightSets } from './lighter.ts'
+import type { StrengthMove, Swapped } from './lighter.ts'
 import { adviseLoad, setsSummary, STEP_KG } from './loads.ts'
 import type { DoneExercise, LoadAdvice } from './loads.ts'
 import { doneOf, loggedKey, mergeLogged, sessionsOf } from './log.ts'
@@ -46,6 +51,7 @@ import { Logbook } from './logbook.ts'
 import { painFlags, worstPains, workedStructures } from './pain.ts'
 import type { PainFlag, RecentPain } from './pain.ts'
 import {
+  daysApart,
   DEFAULT_PROGRAM,
   nextSession,
   phaseOn,
@@ -65,7 +71,7 @@ import type {
 } from './program.ts'
 import { placeSessions } from './schedule.ts'
 import type { WeekDay, WeekPlacement } from './schedule.ts'
-import { GYM_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
+import { GYM_WARMUP, HOME_WARMUP, homeSteps, programSteps, sessionMinutes } from './steps.ts'
 import type { Step } from './steps.ts'
 import { strengthWorkout } from './workout.ts'
 
@@ -140,6 +146,8 @@ export interface RunExercise {
   readonly advice: LoadAdvice
   readonly machine: Machine | null
   readonly flag: PainFlag | null
+  // In the morning's lighter version, done as its regression, and why (lighter.ts)
+  readonly swap: Pick<Swapped, 'regression' | 'why'> | null
   // How it is done: Garmin's animation, or a video search
   readonly demo: Demo
 }
@@ -155,6 +163,9 @@ export interface SessionRun {
   // A programme session: where it is best done; the other variant is a link away
   readonly place: Place | null
   readonly minutes: number
+  // The morning's lighter version (sets halved, the heavy and painful exercises regressed): the
+  // exercises it asked to regress; null for the session as planned
+  readonly light: ReadonlyArray<string> | null
   // What to set up first (the chair)
   readonly note: string | null
   readonly steps: ReadonlyArray<Step>
@@ -215,6 +226,7 @@ const libraryOf = (program: StrengthProgram, day: string): Array<LibraryEntry> =
   }
   for (const [where, drills] of [
     ['Échauffement à la salle', GYM_WARMUP],
+    ['Échauffement à la maison', HOME_WARMUP],
     ...Arr.flatMap(HOME_SESSIONS, (session) => [
       [`Échauffement · ${session.name}`, session.warmup] as const,
       [`Étirements · ${session.name}`, session.cooldown] as const,
@@ -298,11 +310,33 @@ export interface StrengthToday {
   readonly title: string
   readonly exercises: ReadonlyArray<string>
   readonly flags: number
+  // The exercises as prescribed that day, for the morning's lighter version (lighter.ts), with the
+  // structures each loads: the morning spares those in a painful region
+  readonly moves: ReadonlyArray<TodayMove>
   // The programme's session (A, B…), for the player; null for a calendar entry that is none
   readonly session: string | null
   // Where it is best done; null without a session
   readonly place: Place | null
+  // The days at least between two strength sessions: the programme's min_hours_apart, rounded up
+  readonly min_days_apart: number
 }
+
+type TodayMove = StrengthMove & Pick<Prescribed, 'primary' | 'secondary'>
+
+const movesOf = (
+  exercises: ReadonlyArray<Prescribed>,
+  flags: ReadonlyArray<PainFlag>
+): Array<TodayMove> =>
+  Arr.map(exercises, (exercise) => ({
+    id: exercise.id,
+    name: exercise.name,
+    sets: exercise.sets,
+    tempo: exercise.tempo,
+    regression: exercise.regression,
+    flagged: Arr.some(flags, (flag) => flag.exercise_id === exercise.id),
+    primary: exercise.primary,
+    secondary: exercise.secondary,
+  }))
 
 // The day whose phase the page shows: today, or in a recovery week the next phase's first day
 const shownDayOf = (program: StrengthProgram, today: string) =>
@@ -361,6 +395,23 @@ const musclesOf = (ids: ReadonlyArray<string>, labelOf: (id: string) => string) 
     ', '
   )
 
+// A programme exercise as the player's steps run it: by its logbook id; in the lighter version
+// (`light`) its sets halved, and when swapped its regression's words for the cue, without the
+// tempo its own lowering set
+const workOf = (
+  exercise: Prescribed,
+  light: { readonly swap: Swapped | null } | null
+): Prescribed => {
+  const id = runId(exercise)
+  if (light === null) {
+    return { ...exercise, id }
+  }
+  const sets = lightSets(exercise.sets)
+  return light.swap === null
+    ? { ...exercise, id, sets }
+    : { ...exercise, id, sets, cue: light.swap.regression, tempo: null }
+}
+
 // The player's view of a programme exercise as prescribed that day
 const programExercise = (
   exercise: Prescribed,
@@ -369,6 +420,7 @@ const programExercise = (
     readonly machine: Machine | null
     readonly body_kg: number | null
     readonly flag: PainFlag | null
+    readonly swap: RunExercise['swap']
     readonly labelOf: (id: string) => string
   }
 ): RunExercise => ({
@@ -389,10 +441,11 @@ const programExercise = (
     history: context.done,
     start_bw: exercise.start_bw,
     body_kg: context.body_kg,
-    painful: context.flag !== null,
+    painful: context.flag !== null || context.swap !== null,
   }),
   machine: context.machine,
   flag: context.flag,
+  swap: context.swap,
   demo: demoOf(
     runId(exercise),
     exercise.name,
@@ -429,6 +482,7 @@ const homeExercise = (
   }),
   machine: null,
   flag: context.flag,
+  swap: null,
   demo: demoOf(exercise.id, exercise.name, null),
 })
 
@@ -479,12 +533,13 @@ const familyOf = (sport: string | null) =>
 
 // A day as the scheduler reads it: its runs (and other sessions) judged by day-type.ts, the
 // calendar's entries still to do (one a session done has replaced is done), a strength session
-// done or planned
+// done or planned, the illness or injury that covers it
 export const weekDayOf = (
   day: string,
   done: ReadonlyArray<DoneSession>,
   planned: ReadonlyArray<PlannedSession>,
-  z4FloorBpm: number | null
+  z4FloorBpm: number | null,
+  blocked: string | null
 ): WeekDay => {
   const judged = dayType(
     Arr.filter(done, (session) => session.sport !== STRENGTH),
@@ -502,7 +557,14 @@ export const weekDayOf = (
       Arr.map((session) => session.name)
     ),
     strength: Arr.some([...done, ...planned], (session) => session.sport === STRENGTH),
+    blocked,
   }
+}
+
+// Why an illness or an injury keeps strength off a day (status.ts)
+const RESTING: Record<RestingKind, string> = {
+  ill: 'malade ce jour-là',
+  injured: 'blessure déclarée ce jour-là',
 }
 
 // The worst pain first, the latest of two as bad
@@ -544,7 +606,7 @@ export const proposeWeek = (input: {
     today: input.today,
     days: input.days,
     target: program.sessions_per_week,
-    minDaysApart: Math.ceil(program.min_hours_apart / 24),
+    minDaysApart: daysApart(program),
   })
   let last: string | null = null
   const sessions = Arr.flatMap(placement.slots, (slot, index): Array<ProposedSession> => {
@@ -639,15 +701,21 @@ export class Strength extends Context.Service<
     readonly view: (
       variant: Variant
     ) => Effect.Effect<StrengthView, StrengthError | SqlError.SqlError>
-    readonly today: Effect.Effect<StrengthToday | null, StrengthError | SqlError.SqlError>
+    // The home page's strength session on `day` (today; the MCP's morning_check may ask another)
+    readonly today: (
+      day: string
+    ) => Effect.Effect<StrengthToday | null, StrengthError | SqlError.SqlError>
     // Every exercise the app runs, with how it is shown done
     readonly library: Effect.Effect<ReadonlyArray<LibraryEntry>, StrengthError>
     // A session for the player: the programme's (A, B… as the phase asks it that day, or the next
-    // phase's in a recovery week) or a home session; null when there is none of that id
+    // phase's in a recovery week) or a home session; null when there is none of that id.
+    // `regress`: the morning's lighter version (lighter.ts), these exercises regressed with the
+    // eccentric and plyometric ones and the pain rule's; null for the session as planned
     readonly run: (
       source: LogSource,
       id: string,
-      variant: Variant
+      variant: Variant,
+      regress: ReadonlyArray<string> | null
     ) => Effect.Effect<SessionRun | null, StrengthError | SqlError.SqlError>
   }
 >()('health/Strength') {
@@ -659,6 +727,7 @@ export class Strength extends Context.Service<
       const database = yield* Database
       const anatomy = yield* Anatomy
       const logbook = yield* Logbook
+      const statusStore = yield* Statuses
       const file = path.join(yield* Config.String('DATA_DIR'), PROGRAM_PATH)
       const lock = yield* Semaphore.make(1)
       const { sql } = database
@@ -724,7 +793,8 @@ export class Strength extends Context.Service<
       const weekDay = Effect.fnUntraced(function* (
         day: string,
         floor: number | null,
-        logged: ReadonlyArray<LoggedSession>
+        logged: ReadonlyArray<LoggedSession>,
+        statuses: ReadonlyArray<StatusPeriod>
       ) {
         const { done, planned } = yield* sessionsOn(day).pipe(
           Effect.provideService(Database, database)
@@ -740,7 +810,14 @@ export class Strength extends Context.Service<
           }))
         )
         const watched = Arr.some(done, (session) => session.sport === STRENGTH)
-        return weekDayOf(day, watched ? done : [...done, ...typed], planned, floor)
+        const resting = restingOn(statuses, day)
+        return weekDayOf(
+          day,
+          watched ? done : [...done, ...typed],
+          planned,
+          floor,
+          resting === null ? null : RESTING[resting.kind]
+        )
       })
 
       // Every strength session named in the activities, the logbook and the calendar, newest first
@@ -792,9 +869,10 @@ export class Strength extends Context.Service<
         const week = mondayOf(input.day)
         const floor = yield* z4Floor.pipe(Effect.provideService(Database, database))
         const logged = yield* loggedSessions
+        const statuses = yield* statusStore.list
         const days = yield* Effect.forEach(
           Array.from({ length: 9 }, (_, index) => addDays(week, index - 1)),
-          (day) => weekDay(day, floor, logged)
+          (day) => weekDay(day, floor, logged, statuses)
         )
         const named = yield* namedSessions
         return proposeWeek({
@@ -1000,6 +1078,7 @@ export class Strength extends Context.Service<
                   Option.getOrUndefined(
                     Arr.findFirst(flags, (flag) => flag.exercise_id === exercise.id)
                   ) ?? null,
+                swap: null,
                 labelOf,
               }).advice
               return [id, advice]
@@ -1044,8 +1123,7 @@ export class Strength extends Context.Service<
         } satisfies StrengthView
       })
 
-      const today = Effect.gen(function* () {
-        const day = yield* parisToday
+      const today = Effect.fn('Strength.today')(function* (day: string) {
         const planned = Option.getOrUndefined(
           Arr.findFirst(yield* calendarFrom(day), (entry) => entry.day === day)
         )
@@ -1066,16 +1144,17 @@ export class Strength extends Context.Service<
         if (planned !== undefined) {
           const plan =
             planned.session === null ? null : sessionPlan(current, planned.session, day, 'gym')
+          const flags =
+            plan === null ? [] : painFlags(plan.exercises, pains, current.pain_rule.threshold)
           return {
             from: 'calendar',
             title: planned.name,
             exercises: Arr.map(plan?.exercises ?? [], (exercise) => exercise.name),
-            flags:
-              plan === null
-                ? 0
-                : painFlags(plan.exercises, pains, current.pain_rule.threshold).length,
+            flags: flags.length,
+            moves: movesOf(plan?.exercises ?? [], flags),
             session: plan === null ? null : planned.session,
             place: plan === null ? null : where(planned.session),
+            min_days_apart: daysApart(current),
           } satisfies StrengthToday
         }
         const proposed = Option.getOrUndefined(
@@ -1098,15 +1177,18 @@ export class Strength extends Context.Service<
               title: proposed.workout.name,
               exercises: Arr.map(proposed.plan.exercises, (exercise) => exercise.name),
               flags: proposed.pain.length,
+              moves: movesOf(proposed.plan.exercises, proposed.pain),
               session: proposed.session,
               place: where(proposed.session),
+              min_days_apart: daysApart(current),
             } satisfies StrengthToday)
       })
 
       const run = Effect.fn('Strength.run')(function* (
         source: LogSource,
         id: string,
-        variant: Variant
+        variant: Variant,
+        regress: ReadonlyArray<string> | null
       ) {
         const today = yield* parisToday
         const current = (yield* program).program
@@ -1126,6 +1208,19 @@ export class Strength extends Context.Service<
           )
           const labelOf = labelFrom(yield* readableCatalog(anatomy))
           const flags = painFlags(plan.exercises, pains, threshold)
+          const lighter =
+            regress === null
+              ? null
+              : lighterSession(
+                  Arr.map(movesOf(plan.exercises, flags), (move) => ({
+                    ...move,
+                    flagged: move.flagged || Arr.contains(regress, move.id),
+                  }))
+                )
+          const swapOf = (exercise: Prescribed) =>
+            lighter === null
+              ? null
+              : Option.getOrNull(Arr.findFirst(lighter.swapped, (swap) => swap.id === exercise.id))
           const exercises = Arr.map(plan.exercises, (exercise) =>
             programExercise(exercise, {
               done: context.doneFor(runId(exercise)),
@@ -1135,20 +1230,25 @@ export class Strength extends Context.Service<
                 Option.getOrUndefined(
                   Arr.findFirst(flags, (flag) => flag.exercise_id === exercise.id)
                 ) ?? null,
+              swap: swapOf(exercise),
               labelOf,
             })
           )
           const steps = programSteps(
-            Arr.map(plan.exercises, (exercise) => ({ ...exercise, id: runId(exercise) }))
+            Arr.map(plan.exercises, (exercise) =>
+              workOf(exercise, lighter === null ? null : { swap: swapOf(exercise) })
+            ),
+            variant
           )
           return {
             source,
             session: plan.session.id,
             title: `Séance ${plan.session.id} · ${plan.session.name}`,
-            subtitle: `${plan.phase.label} · ${variant === 'gym' ? 'à la salle' : 'à la maison'}`,
+            subtitle: `${plan.phase.label} · ${variant === 'gym' ? 'à la salle' : 'à la maison'}${lighter === null ? '' : ' · version allégée'}`,
             variant,
             place,
             minutes: sessionMinutes(steps),
+            light: regress,
             note: null,
             steps,
             exercises: Rec.fromEntries(Arr.map(exercises, (exercise) => [exercise.id, exercise])),
@@ -1168,6 +1268,7 @@ export class Strength extends Context.Service<
           variant: null,
           place: null,
           minutes: sessionMinutes(steps),
+          light: null,
           note: HOME_EQUIPMENT_NOTE,
           steps,
           exercises: Rec.fromEntries(

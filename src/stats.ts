@@ -27,8 +27,13 @@ import {
 } from './days.ts'
 import { Database } from './db.ts'
 import { namesOf } from './journal/history.ts'
+import type { BodyNote } from './journal/history.ts'
 import { NoteBodyJson } from './journal/note.ts'
 import type { MealRow } from './meals/meal.ts'
+import { PAIN_DAYS } from './morning/decision.ts'
+import { AHEAD_DAYS, morningOf } from './morning/morning.ts'
+import type { Morning, PlannedRow } from './morning/morning.ts'
+import { Statuses } from './morning/statuses.ts'
 import { mean, present, round } from './numbers.ts'
 import { dayType } from './nutrition/day-type.ts'
 import { Nutrition, sessionsOn, z4Floor } from './nutrition/nutrition.ts'
@@ -42,12 +47,11 @@ import {
   startedBy,
   supplementsSince,
 } from './sleep-insights.ts'
-import type { MealTime, Note, SleepInsights } from './sleep-insights.ts'
+import type { MealTime, Note, Plan, SleepInsights } from './sleep-insights.ts'
 import { Strength } from './strength/strength.ts'
-import type { StrengthToday } from './strength/strength.ts'
-import { plannedBurn, verdict } from './today.ts'
-import type { Burn, Reading, Verdict } from './today.ts'
-import { decoupling, kmSplits } from './tools.ts'
+import { plannedBurn } from './today.ts'
+import type { Burn, Reading } from './today.ts'
+import { AVG_STRIDE, SAMPLE_COLUMNS, decoupling, kmSplits } from './tools.ts'
 import type { SamplePoint, Split } from './tools.ts'
 
 // The web pages' numbers (ui/pages/): plain JSON, computed in SQLite
@@ -122,9 +126,9 @@ interface NoteLine {
   readonly where: string | null
 }
 
-// The morning: the verdict on the night, the day's plan and energy, the journal
-export interface Morning {
-  readonly verdict: Verdict
+// The rest of the home page's day: its energy and the journal (the morning is morning.ts's)
+export interface HomeDay {
+  // Today's calendar, each workout priced
   readonly planned: ReadonlyArray<PlannedToday>
   // The mean total burn of the 28 days before today without an activity, plus the planned sessions
   readonly burn: Burn
@@ -134,13 +138,22 @@ export interface Morning {
   readonly weighed: boolean
   // The last 14 days', newest first
   readonly notes: ReadonlyArray<NoteLine>
-  // Today's strength session: the calendar's, else the Renfo page's proposal; null without one
-  readonly strength: StrengthToday | null
+}
+
+export interface MorningOptions {
+  // The sleep analysis's plan when the caller already has it (the home page's handler, whose
+  // caffeine card reads it too), else run here
+  readonly sleepPlan?: Plan
+  // Today's strength session (the programme's), while that part of the app is on: off, a strength
+  // workout of the calendar is a session like any other. On by default
+  readonly strength?: boolean
 }
 
 export interface Dashboard {
   readonly today: string
+  // The same answer as the MCP's morning_check
   readonly morning: Morning
+  readonly day: HomeDay
   readonly totals: Totals
   readonly last7: Period
   readonly previous7: Period
@@ -275,6 +288,11 @@ export interface ActivityView {
   readonly ascent_m: number | null
   readonly descent_m: number | null
   readonly cadence: number | null
+  // A run's stride (fit.ts's Stride), null off a run
+  readonly ground_contact_ms: number | null
+  readonly vertical_oscillation_cm: number | null
+  readonly vertical_ratio_pct: number | null
+  readonly step_length_m: number | null
   readonly avg_power: number | null
   readonly calories: number | null
   readonly training_load: number | null
@@ -469,7 +487,13 @@ const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodyJson
 export class Stats extends Context.Service<
   Stats,
   {
-    readonly dashboard: Effect.Effect<Dashboard, SqlError.SqlError>
+    // The home page, its morning as `morning`'s
+    readonly dashboard: (options?: MorningOptions) => Effect.Effect<Dashboard, SqlError.SqlError>
+    // The home page's « Ce matin » and the MCP's morning_check
+    readonly morning: (
+      day: string,
+      options?: MorningOptions
+    ) => Effect.Effect<Morning, SqlError.SqlError>
     readonly runs: (span: RunsSpan) => Effect.Effect<RunsView, SqlError.SqlError>
     readonly activities: (sport: string | null) => Effect.Effect<ActivitiesView, SqlError.SqlError>
     readonly activity: (id: number) => Effect.Effect<ActivityView | null, SqlError.SqlError>
@@ -485,6 +509,7 @@ export class Stats extends Context.Service<
       const anatomy = yield* Anatomy
       const nutrition = yield* Nutrition
       const strength = yield* Strength
+      const statuses = yield* Statuses
 
       const period = (from: string, to: string) =>
         Effect.map(
@@ -497,10 +522,7 @@ export class Stats extends Context.Service<
           (rows) => rows[0] ?? { activities: 0, distance_km: 0, moving_h: 0, training_load: 0 }
         )
 
-      const morningOf = Effect.fnUntraced(function* (today: string) {
-        const readings = yield* sql<Reading>`
-          SELECT day, hrv, resting_hr, recovery_time_h FROM daily
-          WHERE day BETWEEN ${addDays(today, -28)} AND ${today}`
+      const homeDayOf = Effect.fnUntraced(function* (today: string) {
         const planned = yield* sql<PlannedToday>`
           SELECT p.id, p.name, p.sport, p.steps, p.estimated_duration_s / 60.0 AS minutes,
             (SELECT p.estimated_duration_s * sum(calories) * 1.0 / sum(${TIME})
@@ -548,81 +570,12 @@ export class Stats extends Context.Service<
           )
         )
         return {
-          verdict: verdict(today, readings),
           planned,
           burn: plannedBurn(energy?.rest_kcal ?? null, planned),
           protein_g: protein,
           weighed: energy?.weighed === 1,
           notes,
-          strength: yield* strength.today.pipe(
-            Effect.catchTag('StrengthError', (error) =>
-              Effect.as(Effect.logWarning('the strength programme cannot be read', error), null)
-            )
-          ),
-        } satisfies Morning
-      })
-
-      const dashboard = Effect.gen(function* () {
-        const today = yield* parisToday
-        const [totals] = yield* sql<Totals>`
-          SELECT count(*) AS activities, min(day) AS first_day,
-            (SELECT count(*) FROM daily) AS days,
-            coalesce(round(sum(distance_m) / 1000), 0) AS distance_km
-          FROM activities`
-        const last7 = yield* period(addDays(today, -6), today)
-        const previous7 = yield* period(addDays(today, -13), addDays(today, -7))
-        // The last 28 nights, oldest first
-        const nights = yield* sql<Night>`
-          SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
-            body_battery_wake, vo2max
-          FROM daily WHERE day BETWEEN ${addDays(today, -27)} AND ${today} ORDER BY day`
-        const [night] = yield* sql<Night>`
-          SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
-            body_battery_wake,
-            (SELECT vo2max FROM daily d WHERE d.vo2max IS NOT NULL ORDER BY d.day DESC LIMIT 1) AS vo2max
-          FROM daily WHERE sleep_s IS NOT NULL OR hrv IS NOT NULL ORDER BY day DESC LIMIT 1`
-        // 12 ISO weeks, oldest first, the empty ones included
-        const firstWeek = addDays(mondayOf(today), -7 * 11)
-        const rows = yield* sql<Week>`
-          SELECT date(day, '-6 days', 'weekday 1') AS week,
-            round(sum(CASE WHEN ${RUN} THEN ${TIME} ELSE 0 END) / 3600, 1) AS run_h,
-            round(sum(CASE WHEN ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS bike_h,
-            round(sum(CASE WHEN NOT ${RUN} AND NOT ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS other_h,
-            round(sum(${TIME}) / 3600, 1) AS moving_h,
-            round(sum(coalesce(training_load, 0))) AS training_load
-          FROM activities WHERE day >= ${firstWeek}
-          GROUP BY 1`
-        const byWeek = new Map(Arr.map(rows, (row) => [row.week, row]))
-        const weeks = Array.from({ length: 12 }, (_, index) => {
-          const week = addDays(firstWeek, index * 7)
-          return (
-            byWeek.get(week) ?? {
-              week,
-              run_h: 0,
-              bike_h: 0,
-              other_h: 0,
-              moving_h: 0,
-              training_load: 0,
-            }
-          )
-        })
-        const recent = yield* sql<RecentActivity>`
-          SELECT id, day, sport, name, round(distance_m / 1000, 2) AS distance_km,
-            round(${TIME} / 60, 1) AS moving_min,
-            CASE WHEN ${ON_FOOT} THEN ${PACE} END AS pace_s, avg_hr,
-            round(training_load) AS training_load
-          FROM activities ORDER BY start_local DESC LIMIT 12`
-        return {
-          today,
-          morning: yield* morningOf(today),
-          totals: totals ?? { activities: 0, first_day: null, days: 0, distance_km: 0 },
-          last7,
-          previous7,
-          night: night ?? null,
-          nights,
-          weeks,
-          recent,
-        } satisfies Dashboard
+        } satisfies HomeDay
       })
 
       const runPeriod = (from: string, to: string) =>
@@ -724,8 +677,8 @@ export class Stats extends Context.Service<
           SELECT id, day, start_local, name, sport, ${ON_FOOT} AS on_foot,
             round(distance_m / 1000, 2) AS distance_km, ${TIME} AS moving_s, elapsed_s,
             ${PACE} AS pace_s, ${SPEED} AS speed_kmh, avg_hr, max_hr, round(ascent_m) AS ascent_m,
-            round(descent_m) AS descent_m, round(avg_cadence) AS cadence, avg_power, calories,
-            round(training_load) AS training_load, aerobic_te, anaerobic_te, te_label, vo2max, rpe,
+            round(descent_m) AS descent_m, round(avg_cadence) AS cadence, ${AVG_STRIDE},
+            avg_power, calories, round(training_load) AS training_load, aerobic_te, anaerobic_te, te_label, vo2max, rpe,
             workout_name, gear, device, polyline, hr_z1_s, hr_z2_s, hr_z3_s, hr_z4_s, hr_z5_s
           FROM activities WHERE id = ${Math.trunc(id)}`
         if (row === undefined) {
@@ -737,8 +690,7 @@ export class Stats extends Context.Service<
             avg_hr, max_hr, round(avg_cadence) AS cadence, round(ascent_m) AS ascent_m, intensity
           FROM laps WHERE activity_id = ${row.id} ORDER BY idx`
         const samples = yield* sql<SamplePoint>`
-          SELECT t, hr, speed, cadence, alt, distance, power FROM samples
-          WHERE activity_id = ${row.id} ORDER BY t`
+          SELECT ${SAMPLE_COLUMNS} FROM samples WHERE activity_id = ${row.id} ORDER BY t`
         const {
           on_foot: onFoot,
           polyline,
@@ -861,6 +813,123 @@ export class Stats extends Context.Service<
         return yield* insightsOn(today, yield* spanDays(asked, today))
       })
 
+      const withDatabase = Effect.provideService(Database, database)
+
+      // The home page stays up when the programme's file is broken: /renfo says why
+      const strengthOn = (day: string) =>
+        strength
+          .today(day)
+          .pipe(
+            Effect.catchTag('StrengthError', (error) =>
+              Effect.as(Effect.logWarning('the strength programme cannot be read', error), null)
+            )
+          )
+
+      const morning = Effect.fn('Stats.morning')(function* (
+        day: string,
+        options: MorningOptions = {}
+      ) {
+        const readings = yield* sql<Reading>`
+          SELECT day, hrv, resting_hr, recovery_time_h FROM daily
+          WHERE day BETWEEN ${addDays(day, -28)} AND ${day}`
+        const [night] = yield* sql<{ sleep_s: number | null; sleep_score: number | null }>`
+          SELECT sleep_s, sleep_score FROM daily WHERE day = ${day}`
+        const planned = yield* sql<PlannedRow>`
+          SELECT id, day, name, description, sport, steps, estimated_duration_s / 60.0 AS minutes,
+            estimated_distance_m / 1000.0 AS km
+          FROM planned_workouts WHERE day BETWEEN ${day} AND ${addDays(day, AHEAD_DAYS)}
+          ORDER BY day, id`
+        // A pinned pain is its JSON in the row; one the schema no longer reads is left out
+        const painNotes = Arr.flatMap(
+          yield* sql<{ time: string; day: string; text: string; body: string }>`
+            SELECT time, day, text, body FROM journal
+            WHERE body IS NOT NULL AND day BETWEEN ${addDays(day, 1 - PAIN_DAYS)} AND ${day}
+            ORDER BY day, time`,
+          (note): Array<BodyNote> =>
+            Option.match(decodeBody(note.body), {
+              onNone: () => [],
+              onSome: (body) => [{ ...note, body }],
+            })
+        )
+        return morningOf({
+          day,
+          readings,
+          night: night ?? null,
+          sleepPlan: options.sleepPlan ?? (yield* insightsOn(day, INSIGHT_MIN_DAYS)).plan,
+          painNotes,
+          catalog: painNotes.length > 0 ? yield* readableCatalog(anatomy) : null,
+          statuses: yield* statuses.list,
+          planned,
+          done: (yield* sessionsOn(day).pipe(withDatabase)).done,
+          z4FloorBpm: yield* z4Floor.pipe(withDatabase),
+          strength: options.strength === false ? null : yield* strengthOn(day),
+        })
+      })
+
+      const dashboard = Effect.fn('Stats.dashboard')(function* (options: MorningOptions = {}) {
+        const today = yield* parisToday
+        const [totals] = yield* sql<Totals>`
+          SELECT count(*) AS activities, min(day) AS first_day,
+            (SELECT count(*) FROM daily) AS days,
+            coalesce(round(sum(distance_m) / 1000), 0) AS distance_km
+          FROM activities`
+        const last7 = yield* period(addDays(today, -6), today)
+        const previous7 = yield* period(addDays(today, -13), addDays(today, -7))
+        // The last 28 nights, oldest first
+        const nights = yield* sql<Night>`
+          SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
+            body_battery_wake, vo2max
+          FROM daily WHERE day BETWEEN ${addDays(today, -27)} AND ${today} ORDER BY day`
+        const [night] = yield* sql<Night>`
+          SELECT day, sleep_s, sleep_score, hrv, hrv_status, resting_hr, readiness,
+            body_battery_wake,
+            (SELECT vo2max FROM daily d WHERE d.vo2max IS NOT NULL ORDER BY d.day DESC LIMIT 1) AS vo2max
+          FROM daily WHERE sleep_s IS NOT NULL OR hrv IS NOT NULL ORDER BY day DESC LIMIT 1`
+        // 12 ISO weeks, oldest first, the empty ones included
+        const firstWeek = addDays(mondayOf(today), -7 * 11)
+        const rows = yield* sql<Week>`
+          SELECT date(day, '-6 days', 'weekday 1') AS week,
+            round(sum(CASE WHEN ${RUN} THEN ${TIME} ELSE 0 END) / 3600, 1) AS run_h,
+            round(sum(CASE WHEN ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS bike_h,
+            round(sum(CASE WHEN NOT ${RUN} AND NOT ${BIKE} THEN ${TIME} ELSE 0 END) / 3600, 1) AS other_h,
+            round(sum(${TIME}) / 3600, 1) AS moving_h,
+            round(sum(coalesce(training_load, 0))) AS training_load
+          FROM activities WHERE day >= ${firstWeek}
+          GROUP BY 1`
+        const byWeek = new Map(Arr.map(rows, (row) => [row.week, row]))
+        const weeks = Array.from({ length: 12 }, (_, index) => {
+          const week = addDays(firstWeek, index * 7)
+          return (
+            byWeek.get(week) ?? {
+              week,
+              run_h: 0,
+              bike_h: 0,
+              other_h: 0,
+              moving_h: 0,
+              training_load: 0,
+            }
+          )
+        })
+        const recent = yield* sql<RecentActivity>`
+          SELECT id, day, sport, name, round(distance_m / 1000, 2) AS distance_km,
+            round(${TIME} / 60, 1) AS moving_min,
+            CASE WHEN ${ON_FOOT} THEN ${PACE} END AS pace_s, avg_hr,
+            round(training_load) AS training_load
+          FROM activities ORDER BY start_local DESC LIMIT 12`
+        return {
+          today,
+          morning: yield* morning(today, options),
+          day: yield* homeDayOf(today),
+          totals: totals ?? { activities: 0, first_day: null, days: 0, distance_km: 0 },
+          last7,
+          previous7,
+          night: night ?? null,
+          nights,
+          weeks,
+          recent,
+        } satisfies Dashboard
+      })
+
       const sleep = Effect.fn('Stats.sleep')(function* (asked: SleepSpan) {
         const today = yield* parisToday
         const span = yield* spanDays(asked, today)
@@ -907,7 +976,7 @@ export class Stats extends Context.Service<
         } satisfies ActivitiesView
       })
 
-      return Stats.of({ dashboard, runs, activities, activity, sleep, sleepInsights })
+      return Stats.of({ dashboard, morning, runs, activities, activity, sleep, sleepInsights })
     })
   )
 }

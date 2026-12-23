@@ -36,6 +36,7 @@ export const Handlers = WebRpcs.toLayer({
   SaveSettings: (next) => Settings.use((settings) => settings.set(next)),
 
   Dashboard: () => refusing(Views.dashboard),
+  EndStatus: (key) => refusing(Views.endStatus(key)),
 
   Connections: (_, options) => refusing(Views.connections(siteOf(options))),
   GarminLogin: (credentials) => refusing(Views.garminLogin(credentials)),
@@ -61,7 +62,8 @@ export const Handlers = WebRpcs.toLayer({
   Nutrition: ({ span }) => refusing(Views.nutrition(span)),
 
   Strength: ({ variant }) => refusing(Views.strength(variant)),
-  StrengthRun: ({ source, id, variant }) => refusing(Views.strengthRun(source, id, variant)),
+  StrengthRun: ({ source, id, variant, light }) =>
+    refusing(Views.strengthRun(source, id, variant, light ?? null)),
   StrengthLibrary: () => refusing(Views.strengthLibrary),
   StrengthSave: (log) => refusing(Effect.asVoid(Logbook.use((logbook) => logbook.save(log)))),
   StrengthDelete: ({ time }) =>

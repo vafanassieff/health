@@ -1,7 +1,7 @@
 import { expect, it as test } from '@effect/vitest'
 import { Effect, Array as Arr } from 'effect'
 
-import { fitRun } from '../test/fixtures.ts'
+import { fitRun, noStride } from '../test/fixtures.ts'
 
 import { activityStart, parseFit } from './fit.ts'
 
@@ -27,8 +27,19 @@ test.effect('reads an activity: summary, zones, laps, a sample a second', () =>
       workout_name: 'Easy 20',
       device: 'fr230',
       start_lat: 48.8556,
+      // The stride: FIT's millimetres as Connect's centimetres and metres
+      avg_ground_contact_ms: 272.9,
+      avg_vertical_oscillation_cm: 9.42,
+      avg_vertical_ratio_pct: 9.14,
+      avg_step_length_m: 1.0326,
     })
     expect(Arr.map(fit.laps, (lap) => lap.moving_s)).toStrictEqual([500, 500, 200])
+    expect(fit.laps[0]).toMatchObject({
+      avg_ground_contact_ms: 272.9,
+      avg_vertical_oscillation_cm: 9.42,
+      avg_vertical_ratio_pct: 9.14,
+      avg_step_length_m: 1.0326,
+    })
     expect(fit.samples).toHaveLength(1201)
     expect(fit.samples[600]).toMatchObject({
       t: 600,
@@ -36,7 +47,13 @@ test.effect('reads an activity: summary, zones, laps, a sample a second', () =>
       speed: 3,
       cadence: 161,
       distance: 1800,
+      ground_contact_ms: 272,
+      vertical_oscillation_cm: 9.42,
+      vertical_ratio_pct: 9.14,
+      step_length_m: 1.032,
     })
+    // A second the watch measured no stride on
+    expect(fit.samples[0]).toMatchObject({ t: 0, ...noStride })
     expect(fit.polyline?.length).toBeGreaterThan(4)
   })
 )

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
+import { noStride } from '../test/fixtures.ts'
+
 import { activityTrack } from './activity-track.ts'
 import type { Point } from './polyline.ts'
 import type { SamplePoint } from './tools.ts'
@@ -16,6 +18,7 @@ const sample = (t: number, distance: number | null, alt: number | null): SampleP
   alt,
   distance,
   power: null,
+  ...noStride,
 })
 
 describe('an activity’s track', () => {

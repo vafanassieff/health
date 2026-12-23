@@ -199,8 +199,11 @@ export class Nutrition extends Context.Service<
     readonly setSupplements: (
       supplements: Supplements
     ) => Effect.Effect<Supplements, NutritionError>
+    // As of `day` (default today in Paris): its type, target and supplements, the weigh-ins up
+    // to it, the levers over the weeks before it (today's for a day to come)
     readonly view: (
-      span: NutritionSpan
+      span: NutritionSpan,
+      day?: string
     ) => Effect.Effect<NutritionView, NutritionError | SqlError.SqlError>
   }
 >()('health/Nutrition') {
@@ -264,8 +267,9 @@ export class Nutrition extends Context.Service<
         return next
       })
 
-      const view = Effect.fn('Nutrition.view')(function* (span: NutritionSpan) {
-        const today = yield* parisToday
+      const view = Effect.fn('Nutrition.view')(function* (span: NutritionSpan, day?: string) {
+        const now = yield* parisToday
+        const today = day ?? now
         const current = (yield* plan).plan
         // The span, and the first phase's start with the week before it: its corridor's anchor
         const since = addDays(
@@ -274,11 +278,11 @@ export class Nutrition extends Context.Service<
         )
         const rows = yield* database.sql<BodyRow>`
           SELECT time, day, weight_kg, body_fat_pct, muscle_mass_kg FROM body
-          WHERE weight_kg IS NOT NULL AND day >= ${since} ORDER BY time`
+          WHERE weight_kg IS NOT NULL AND day >= ${since} AND day <= ${today} ORDER BY time`
         const { done, planned } = yield* sessionsOn(today).pipe(
           Effect.provideService(Database, database)
         )
-        const windows = leverWindows(today)
+        const windows = leverWindows(earlierDay(today, now))
         const facts = yield* leverFactsOn(windows).pipe(Effect.provideService(Database, database))
         return nutritionView({
           plan: current,

@@ -215,7 +215,7 @@ const rowOf = (label: string) => HtmlLocator.role('row', { name: new RegExp(`^${
 const login = Locator.className('stack')
 const email = HtmlLocator.label('Email Garmin')
 const password = HtmlLocator.label('Mot de passe Garmin')
-const code = HtmlLocator.label('Code MFA')
+const code = HtmlLocator.label('Code reçu')
 const loginError = Locator.inside(login, Locator.className('error'))
 const submit = button('Se connecter à Garmin')
 const syncNow = button(/^Synchro/u)
@@ -459,9 +459,18 @@ describe('GarminPage', () => {
           .expect(Locator.className('sub'))
           .toHaveText("Le compte Garmin Connect dont l'app récupère les données toutes les heures.")
         yield* play
-          .expect(Locator.inside(cardOf('Comment ça marche'), Locator.tag('li')))
+          .expect(
+            Locator.inside(cardOf('Installation : comment la connexion marche'), Locator.tag('li'))
+          )
           .toHaveCount(5)
+        // Folded, under its name
+        yield* play
+          .expect(cardOf('Installation : comment la connexion marche'))
+          .toHaveAttribute('class', 'card install')
         yield* play.expect(Locator.text('Toutes les heures, l')).toExist()
+        // Said in words: no tool name on a page
+        yield* play.expect(Locator.text('ou demande à Claude de synchroniser')).toExist()
+        yield* play.expect(Locator.text('sync_now')).toBeAbsent()
       }).pipe(over(layer))
     })
 
@@ -519,7 +528,7 @@ describe('GarminPage', () => {
         const no = confirming(false)
         yield* play.click(inState(button('Déconnecter')))
         assert.deepStrictEqual(no.mock.calls, [
-          ['Oublier la session Garmin ? Il faudra se reconnecter (avec le code MFA).'],
+          ['Oublier la session Garmin ? Il faudra se reconnecter (avec le code reçu).'],
         ])
         assert.deepStrictEqual(server.calls, [])
         yield* play
@@ -710,9 +719,23 @@ describe('GarminPage', () => {
         const play = yield* pageAt()
         yield* play.expect(Locator.inside(syncs, Locator.tag('tr'))).toHaveCount(5)
         yield* play.expect(row('18 nov., 18:00')).toHaveText('18 nov., 18:00–en cours–')
-        yield* play
-          .expect(row('18 nov., 17:00'))
-          .toHaveText('18 nov., 17:00Ada Lovelaceok32 appel(s) en échec : hrv: 500')
+        yield* (
+          play
+            .expect(row('18 nov., 17:00'))
+            // Its cells: the start, the account, the result, the files, the detail
+            .toHaveText(
+              Arr.join(
+                [
+                  '18 nov., 17:00',
+                  'Ada Lovelace',
+                  'réussie',
+                  '3',
+                  '2 appel(s) en échec : hrv: 500',
+                ],
+                ''
+              )
+            )
+        )
         yield* play
           .expect(row('18 nov., 16:00'))
           .toHaveText('18 nov., 16:00Ada Lovelaceéchec0Garmin rate limit')
@@ -749,12 +772,17 @@ describe('GarminPage', () => {
       return Effect.gen(function* () {
         const play = yield* pageAt()
         yield* play
-          .expect(inWithings(Locator.className('note')))
-          .toHaveText(
-            "Pour récupérer les pesées de ta balance Withings, crée une application sur developer.withings.com avec l'URL de callback https://health.example/withings/callback, puis donne au serveur WITHINGS_CLIENT_ID et WITHINGS_CLIENT_SECRET."
-          )
+          .expect(inWithings(Locator.text('Pas encore branché', { exact: false })))
+          .toHaveText('Pas encore branché : les pesées de la balance Withings n’arrivent pas.')
+        // The setup, folded
         yield* play
-          .expect(HtmlLocator.role('link', { name: 'developer.withings.com' }))
+          .expect(inWithings(Locator.className('install')))
+          .toHaveText(
+            "InstallationCrée une application sur developer.withings.com avec l'URL de callback https://health.example/withings/callback, puis donne son identifiant et son secret à la configuration du serveur."
+          )
+        // A closed fold: out of the accessibility tree, found by its address
+        yield* play
+          .expect(inWithings(Locator.attr('href', 'https://developer.withings.com/dashboard/')))
           .toHaveAttributes({
             href: 'https://developer.withings.com/dashboard/',
             target: '_blank',

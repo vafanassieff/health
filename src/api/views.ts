@@ -2,9 +2,12 @@ import { Effect, Option, Schema, Array as Arr, Number as Num } from 'effect'
 
 import { Anatomy, readableCatalog } from '../anatomy/anatomy.ts'
 import { Caffeine } from '../caffeine/caffeine.ts'
+import { parisToday } from '../days.ts'
 import { explain, GarminLogin } from '../garmin/login.ts'
 import { GarminSync } from '../garmin/sync.ts'
 import { bodyHistory } from '../journal/history.ts'
+import type { StatusKey } from '../morning/status.ts'
+import { Statuses } from '../morning/statuses.ts'
 import { Nutrition } from '../nutrition/nutrition.ts'
 import { OAuth } from '../oauth/oauth.ts'
 import type { GrantView } from '../oauth/oauth.ts'
@@ -15,12 +18,14 @@ import { Races } from '../races/races.ts'
 import type { Slug } from '../races/slug.ts'
 import { Terrain } from '../races/terrain.ts'
 import { boundsOf, demFor, orthoFor } from '../races/terrarium.ts'
+import { Settings } from '../settings.ts'
 import { Stats } from '../stats.ts'
 import type { LogSource } from '../strength/log.ts'
 import { Strength } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
 import { withingsStatus } from '../withings/sync.ts'
 
+import { INSIGHT_MIN_DAYS } from './periods.ts'
 import type { NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
 
 // What the web pages read, built over the app's services: each view is one call of the pages'
@@ -67,16 +72,23 @@ const garminView = Effect.gen(function* () {
   }
 })
 
-// The home page: the dashboard, the Garmin session and its syncs, today's caffeine
+// The home page: the dashboard, the Garmin session and its syncs, today's caffeine. The sleep
+// analysis runs once: « Ce matin » and the caffeine card's bedtime both read its plan
 export const dashboard = Effect.gen(function* () {
   const stats = yield* Stats
+  const { plan } = yield* stats.sleepInsights(INSIGHT_MIN_DAYS)
+  const strength = yield* Settings.use((settings) => settings.enabled('strength'))
   return {
-    dashboard: yield* stats.dashboard,
+    dashboard: yield* stats.dashboard({ sleepPlan: plan, strength }),
     garmin: yield* garminView,
-    caffeine: yield* Caffeine.use((caffeine) => caffeine.today),
+    caffeine: yield* Caffeine.use((caffeine) => caffeine.todayFrom(plan)),
   }
 })
 export type DashboardView = Effect.Success<typeof dashboard>
+
+// « C'est fini » on « Ce matin »: the period ends today (Paris)
+export const endStatus = (key: StatusKey) =>
+  Effect.flatMap(parisToday, (today) => Statuses.use((statuses) => statuses.end(key, today)))
 
 // The connection page: Garmin's session and syncs, and Withings with the callback to register
 // in its developer app, exactly
@@ -163,8 +175,14 @@ export type StrengthView = Effect.Success<ReturnType<typeof strength>>
 
 // The session player: a session's steps, its exercises and their next loads; null when there is
 // no session of that id
-export const strengthRun = (source: LogSource, id: string, variant: 'gym' | 'maison') =>
-  Strength.use((service) => service.run(source, id, variant))
+// light: the exercises the morning's lighter version regresses (lighter.ts), else the session as
+// prescribed
+export const strengthRun = (
+  source: LogSource,
+  id: string,
+  variant: 'gym' | 'maison',
+  light: ReadonlyArray<string> | null
+) => Strength.use((service) => service.run(source, id, variant, light))
 export type StrengthRunView = Effect.Success<ReturnType<typeof strengthRun>>
 
 // Every exercise the app runs, with how it is shown done (the exercises' page)

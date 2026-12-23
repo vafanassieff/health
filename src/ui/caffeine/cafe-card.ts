@@ -21,10 +21,10 @@ import { CaffeineTag } from '../queries/tags.ts'
 import { AppRoute } from '../routes.ts'
 import { Api } from '../rpc.ts'
 
-// The Café card (the home page's day and /cafe): one tap per usual drink, any other with its mg
-// and time, today's intakes (each deletable, the last tap undoable), the caffeine in the body now
-// and at bedtime (tonight's from the sleep analysis, and where it comes from), the cut-off for the
-// last coffee, and last night against SHORT_NIGHT_H. Every write goes through the API; the queries
+// The Café card (/cafe, and the home page's day in one line): one tap per usual drink, any other
+// with its mg and time, today's intakes (each deletable, the last tap undoable), the caffeine in
+// the body now and at bedtime (tonight's from the sleep analysis, and where it comes from), the
+// cut-off for the last coffee, and last night against SHORT_NIGHT_H. Every write goes through the API; the queries
 // carrying the caffeine tag then read again, and the card's `today` comes back in its props.
 
 const QUICK: ReadonlyArray<DrinkKind> = [
@@ -40,6 +40,7 @@ const Kind = Schema.Literals(DRINK_KINDS)
 
 export const CafeCardMessage = UiSchema.TaggedEnum({
   SubmittedQuick: { kind: Kind },
+  ToggledQuick: {},
   SelectedKind: { kind: Kind },
   UpdatedMg: { mg: Schema.String },
   UpdatedTime: { time: Schema.String },
@@ -49,6 +50,8 @@ export const CafeCardMessage = UiSchema.TaggedEnum({
   SucceededDeleteCaffeine: {},
   FailedWrite: { reason: Schema.String },
 })
+
+type CafeMessage = typeof CafeCardMessage.Type
 
 export class LogCaffeine extends UiRpc.CommandService<LogCaffeine>()('caffeine/LogCaffeine', {
   group: WebRpcs,
@@ -109,8 +112,85 @@ const drinkOf = (value: string | undefined) =>
 const isMg = Schema.is(Mg)
 const isClock = Schema.is(ClockSchema)
 
-// The day's caffeine and its quick buttons; compact (the home page): without the method's note
-// nor the custom drink, which /cafe keeps
+// The usual drinks, one tap each: the tapped button names its drink (the submit carries the
+// submitter's name and value)
+const QuickDrinks = (h: Html.H<CafeMessage>, pending: boolean) =>
+  h.form
+    .class('cafe-quick')
+    .attr('aria-label', 'Ajouter une boisson')
+    .on('submit', ({ fields }) => {
+      const kind = drinkOf(fields['kind'])
+      return kind === undefined ? undefined : CafeCardMessage.SubmittedQuick({ kind })
+    })
+    .children(
+      Arr.map(QUICK, (kind) =>
+        h.button
+          .key(kind)
+          .attrs({ type: 'submit', name: 'kind', value: kind })
+          .class('secondary')
+          .disabled(pending)
+          .children(DRINKS[kind].label, h.small(`${DRINKS[kind].mg} mg`))
+      )
+    )
+
+const Undo = (
+  h: Html.H<CafeMessage>,
+  undo: CaffeineToday['intakes'][number] | undefined,
+  pending: boolean
+) =>
+  undo !== undefined &&
+  h.p(
+    h.button
+      .attr('type', 'button')
+      .class('secondary')
+      .disabled(pending)
+      .on('click', CafeCardMessage.ClickedDelete({ time: undo.time }))
+      .children(`Annuler : ${DRINKS[undo.kind].label} de ${undo.clock}`)
+  )
+
+const ErrorLine = <M>(h: Html.H<M>, error: string | null) =>
+  error !== null && h.p.class('error').attr('role', 'alert').children(error)
+
+// The home page's: the day's caffeine and the cut-off in one line, the usual drinks behind
+// « + café », and only the warnings that ask for a change today
+const CafeLine = (
+  h: Html.H<CafeMessage>,
+  today: CaffeineToday,
+  model: { readonly open: boolean; readonly pending: boolean; readonly error: string | null },
+  undo: CaffeineToday['intakes'][number] | undefined
+) => {
+  const night = today.short_night
+  return h.div.class('card cafe').children(
+    h.div.class('cafe-line-row').children(
+      h.p(
+        h.a.attr('href', AppRoute.Caffeine.href()).children('Café'),
+        ' · ',
+        h.strong(`${fmt(today.total_mg)} mg`),
+        `, ${plural(today.intakes.length, 'boisson')} · ${today.cutoff_passed ? `seuil de ${today.cutoff.clock} passé` : `le dernier avant ${today.cutoff.clock}`}`
+      ),
+      h.button
+        .attrs({ type: 'button', 'aria-expanded': model.open ? 'true' : 'false' })
+        .class('secondary cafe-add')
+        .on('click', CafeCardMessage.ToggledQuick())
+        .children('+ café')
+    ),
+    model.open && QuickDrinks(h, model.pending),
+    today.over_day_limit &&
+      h.p.class('status bad').children(`Plus de ${DAY_LIMIT_MG} mg aujourd'hui`),
+    night.kind === 'short' &&
+      night.warning &&
+      h.p
+        .class('status wait')
+        .children(
+          `Nuit courte (${hours(night.sleep_h * 3600)}) et déjà ${plural(today.intakes.length, 'boisson')}`
+        ),
+    Undo(h, undo, model.pending),
+    ErrorLine(h, model.error)
+  )
+}
+
+// The day's caffeine and its quick buttons; compact (the home page): in one line (CafeLine), the
+// method's note, the custom drink and the list on /cafe
 const CafeCardNoDeps = Html.component({
   name: 'CafeCard',
   props: Schema.Struct({
@@ -122,6 +202,8 @@ const CafeCardNoDeps = Html.component({
     last: Schema.NullOr(Schema.String),
     pending: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    // The one line's drinks unfolded
+    open: Schema.Boolean,
     // The custom drink's form, as typed
     kind: Kind,
     mg: Schema.String,
@@ -131,7 +213,15 @@ const CafeCardNoDeps = Html.component({
   // Back never brings a write in flight with it
   restore: (model) => UiStruct.evolve(model, { pending: false }),
 }).make({
-  init: () => ({ last: null, pending: false, error: null, kind: 'custom', mg: '', time: '' }),
+  init: () => ({
+    last: null,
+    pending: false,
+    error: null,
+    open: false,
+    kind: 'custom',
+    mg: '',
+    time: '',
+  }),
   update: ($, message) => {
     // One write at a time: a double tap never logs two cups
     const log = (input: Parameters<typeof LogCaffeine.make>[0]) =>
@@ -148,6 +238,7 @@ const CafeCardNoDeps = Html.component({
           )
     return CafeCardMessage.match(message, {
       SubmittedQuick: ({ kind }) => log({ kind }),
+      ToggledQuick: () => $.evolve({ open: !$.model.open }),
       SelectedKind: ({ kind }) => $.evolve({ kind }),
       UpdatedMg: ({ mg }) => $.evolve({ mg }),
       UpdatedTime: ({ time }) => $.evolve({ time }),
@@ -180,24 +271,22 @@ const CafeCardNoDeps = Html.component({
                 Command.afterRefetch(REFETCH_BUDGET)
               )
             ),
-      SucceededLogCaffeine: ({ time }) => $.evolve({ pending: false, last: time }),
+      // The one line folds its drinks back once one is logged
+      SucceededLogCaffeine: ({ time }) => $.evolve({ pending: false, last: time, open: false }),
       SucceededDeleteCaffeine: () => $.evolve({ pending: false }),
       FailedWrite: ({ reason }) => $.evolve({ pending: false, error: reason }),
     })
   },
   view: (h, model) => {
     const { today } = h.props
-    const compact = h.props.compact === true
     const undo = Option.getOrUndefined(
       Arr.findFirst(today.intakes, (intake) => intake.time === model.last)
     )
+    if (h.props.compact === true) {
+      return CafeLine(h, today, model, undo)
+    }
     return h.div.class('card cafe').children(
-      h.div
-        .class('cafe-head')
-        .children(
-          h.h2('Café'),
-          h.a.attr('href', AppRoute.Caffeine.href()).children('historique et sommeil →')
-        ),
+      h.h2('Café'),
       h.p(
         h.strong(`${fmt(today.total_mg)} mg`),
         ` aujourd'hui · ${today.intakes.length === 1 ? '1 boisson' : `${today.intakes.length} boissons`} · limite ${DAY_LIMIT_MG} mg / jour (EFSA)`
@@ -219,100 +308,73 @@ const CafeCardNoDeps = Html.component({
             ? `Seuil passé : le dernier café était conseillé avant ${today.cutoff.clock}`
             : `Dernier café conseillé avant ${today.cutoff.clock}`
         ),
-      !compact &&
-        h.p
-          .class('note')
-          .children(
-            `Estimations (demi-vie moyenne ${HALF_LIFE_H} h, EFSA 2015). Seuil affiché : un café filtre (${STANDARD_COFFEE_MG} mg) bu avant ${today.cutoff.clock} n'en laisse que ${BEDTIME_LEFT_MG} mg au coucher. Repère des études : ${fmt(RULE_HOURS, 1)} h avant le coucher, soit ${today.rule_cutoff.clock} (Gardiner et al. 2023).`
-          ),
-
-      // The tapped button names its drink: the submit carries the submitter's name and value
-      h.form
-        .class('cafe-quick')
-        .attr('aria-label', 'Ajouter une boisson')
-        .on('submit', ({ fields }) => {
-          const kind = drinkOf(fields['kind'])
-          return kind === undefined ? undefined : CafeCardMessage.SubmittedQuick({ kind })
-        })
+      h.p
+        .class('note')
         .children(
-          Arr.map(QUICK, (kind) =>
-            h.button
-              .key(kind)
-              .attrs({ type: 'submit', name: 'kind', value: kind })
-              .class('secondary')
-              .disabled(model.pending)
-              .children(DRINKS[kind].label, h.small(`${DRINKS[kind].mg} mg`))
-          )
-        ),
-      !compact &&
-        h.details.class('cafe-other').children(
-          h.summary('Autre…'),
-          h.form
-            .class('stack')
-            .on('submit', CafeCardMessage.SubmittedOther())
-            .children(
-              h.label(
-                'Boisson',
-                h.select
-                  .attr('name', 'kind')
-                  .value(model.kind)
-                  .on('change', ({ value }) => {
-                    const kind = drinkOf(value)
-                    return kind === undefined ? undefined : CafeCardMessage.SelectedKind({ kind })
-                  })
-                  .children(
-                    Arr.map(DRINK_KINDS, (kind) =>
-                      h.option
-                        .key(kind)
-                        .attr('value', kind)
-                        .children(
-                          `${DRINKS[kind].label}${DRINKS[kind].mg === null ? '' : ` (${DRINKS[kind].mg} mg)`}`
-                        )
-                    )
-                  )
-              ),
-              h.label(
-                'Caféine en mg (vide : celle du catalogue)',
-                h.input
-                  .attrs({
-                    name: 'mg',
-                    type: 'number',
-                    inputmode: 'numeric',
-                    min: '1',
-                    max: '1000',
-                    step: '1',
-                  })
-                  .value(model.mg)
-                  .on('input', ({ value }) => CafeCardMessage.UpdatedMg({ mg: value }))
-              ),
-              h.label(
-                'Heure (vide : maintenant)',
-                h.input
-                  .attrs({ name: 'time', type: 'time' })
-                  .value(model.time)
-                  .on('input', ({ value }) => CafeCardMessage.UpdatedTime({ time: value }))
-              ),
-              h.button
-                .attr('type', 'submit')
-                .class('primary')
-                .disabled(model.pending)
-                .children('Ajouter')
-            )
+          `Estimations (demi-vie moyenne ${HALF_LIFE_H} h, EFSA 2015). Seuil affiché : un café filtre (${STANDARD_COFFEE_MG} mg) bu avant ${today.cutoff.clock} n'en laisse que ${BEDTIME_LEFT_MG} mg au coucher. Repère des études : ${fmt(RULE_HOURS, 1)} h avant le coucher, soit ${today.rule_cutoff.clock} (Gardiner et al. 2023).`
         ),
 
-      undo !== undefined &&
-        h.p(
-          h.button
-            .attr('type', 'button')
-            .class('secondary')
-            .disabled(model.pending)
-            .on('click', CafeCardMessage.ClickedDelete({ time: undo.time }))
-            .children(`Annuler : ${DRINKS[undo.kind].label} de ${undo.clock}`)
-        ),
-      model.error !== null && h.p.class('error').attr('role', 'alert').children(model.error),
+      QuickDrinks(h, model.pending),
+      h.details.class('cafe-other').children(
+        h.summary('Autre…'),
+        h.form
+          .class('stack')
+          .on('submit', CafeCardMessage.SubmittedOther())
+          .children(
+            h.label(
+              'Boisson',
+              h.select
+                .attr('name', 'kind')
+                .value(model.kind)
+                .on('change', ({ value }) => {
+                  const kind = drinkOf(value)
+                  return kind === undefined ? undefined : CafeCardMessage.SelectedKind({ kind })
+                })
+                .children(
+                  Arr.map(DRINK_KINDS, (kind) =>
+                    h.option
+                      .key(kind)
+                      .attr('value', kind)
+                      .children(
+                        `${DRINKS[kind].label}${DRINKS[kind].mg === null ? '' : ` (${DRINKS[kind].mg} mg)`}`
+                      )
+                  )
+                )
+            ),
+            h.label(
+              'Caféine en mg (vide : celle du catalogue)',
+              h.input
+                .attrs({
+                  name: 'mg',
+                  type: 'number',
+                  inputmode: 'numeric',
+                  min: '1',
+                  max: '1000',
+                  step: '1',
+                })
+                .value(model.mg)
+                .on('input', ({ value }) => CafeCardMessage.UpdatedMg({ mg: value }))
+            ),
+            h.label(
+              'Heure (vide : maintenant)',
+              h.input
+                .attrs({ name: 'time', type: 'time' })
+                .value(model.time)
+                .on('input', ({ value }) => CafeCardMessage.UpdatedTime({ time: value }))
+            ),
+            h.button
+              .attr('type', 'submit')
+              .class('primary')
+              .disabled(model.pending)
+              .children('Ajouter')
+          )
+      ),
+
+      Undo(h, undo, model.pending),
+      ErrorLine(h, model.error),
 
       today.intakes.length === 0
-        ? !compact && h.p.class('note').children("Rien de noté aujourd'hui.")
+        ? h.p.class('note').children("Rien de noté aujourd'hui.")
         : h.ul
             .class('cafe-list')
             .attr('aria-label', "Aujourd'hui")

@@ -10,8 +10,8 @@ import { Device } from './device.ts'
 import { Move3D } from './move-3d.ts'
 
 // How an exercise is done: Garmin's animation of the movement, looping without sound, its five
-// angles under it (the one chosen remembered per exercise in this browser); else the app's own
-// drawing of it as a 3D mannequin; else a link to a video search, opened apart
+// angles under it (the one chosen remembered per exercise in this browser); else the app's studio
+// mannequin doing it in 3D, with its own five angles; else a link to a video search, opened apart
 
 // The angle chosen for an animation, by its key
 const ANGLE = 'garmin.renfo.angle.'
@@ -99,7 +99,7 @@ export const DemoView = Html.component({
     if (!model.started && (key !== null || move !== null)) {
       return h.figure.class('demo').children(
         h.button
-          .attrs({ type: 'button', 'aria-label': `Voir l’animation : ${name}` })
+          .attrs({ type: 'button', 'aria-label': `Voir la démonstration : ${name}` })
           .class('demo-start')
           .on('click', DemoViewMessage.ClickedStart())
           .children(
@@ -115,7 +115,7 @@ export const DemoView = Html.component({
       return h.figure
         .class('demo', compact && 'compact')
         .children(
-          Move3D(h, { props: { id: move, label: name } }),
+          Move3D(h, { props: { id: move, label: name, compact } }),
           demo.note !== null && !compact && h.figcaption.class('note').children(demo.note)
         )
     }
@@ -176,8 +176,8 @@ export const DemoView = Html.component({
   },
 })
 
-// Whether there is anything to show of an exercise: an animation, a drawing, or (where there is
-// room for it) a search
+// Whether there is anything to show of an exercise: an animation, the studio mannequin, or (where
+// there is room for it) a search
 const shows = (demo: Demo, compact: boolean) =>
   demo.key !== null || demo.move !== null || (demo.search !== '' && !compact)
 

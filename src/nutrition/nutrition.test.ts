@@ -192,6 +192,27 @@ layer(TestLayer, { excludeTestServices: true })('Nutrition', (test) => {
         expect(view.latest).toMatchObject({ day: today, weight_kg: 69.5 })
       })
   )
+
+  test.effect('answers as of another day: its sessions, the weigh-ins up to it', () =>
+    Effect.gen(function* () {
+      const today = yield* parisToday
+      const nutrition = yield* Nutrition
+      // Yesterday: the 20-minute run done, the weigh-ins before today's
+      const yesterday = yield* nutrition.view(90, addDays(today, -1))
+      expect(yesterday).toMatchObject({
+        today: addDays(today, -1),
+        day: { type: 'easy', from: 'done' },
+        latest: { weight_kg: 71 },
+      })
+      // Tomorrow: nothing planned, today's weigh-in the latest
+      const tomorrow = yield* nutrition.view(90, addDays(today, 1))
+      expect(tomorrow).toMatchObject({
+        today: addDays(today, 1),
+        day: { type: 'rest', from: 'nothing' },
+        latest: { day: today, weight_kg: 69.5 },
+      })
+    })
+  )
 })
 
 layer(TestLayer)('the levers’ facts and the supplements’ file', (test) => {

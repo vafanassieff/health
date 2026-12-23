@@ -1,5 +1,5 @@
 import { Decoder, Stream } from '@garmin/fitsdk'
-import type { ActivityMesg, FitMessages, SessionMesg } from '@garmin/fitsdk'
+import type { ActivityMesg, FitMessages, LapMesg, SessionMesg } from '@garmin/fitsdk'
 import {
   Array as Arr,
   Effect,
@@ -25,7 +25,25 @@ class FitError extends Schema.TaggedError<FitError>()('FitError', {
   message: Schema.String,
 }) {}
 
-interface Lap {
+// A run's stride as the watch measures it at the wrist (Garmin's running dynamics), in Garmin
+// Connect's units: milliseconds on the ground per step, centimetres of bounce, the bounce over the
+// step's length in %, metres per step. All four follow the speed.
+export interface Stride {
+  readonly ground_contact_ms: number | null
+  readonly vertical_oscillation_cm: number | null
+  readonly vertical_ratio_pct: number | null
+  readonly step_length_m: number | null
+}
+
+// A lap's or an activity's
+interface AvgStride {
+  readonly avg_ground_contact_ms: number | null
+  readonly avg_vertical_oscillation_cm: number | null
+  readonly avg_vertical_ratio_pct: number | null
+  readonly avg_step_length_m: number | null
+}
+
+interface Lap extends AvgStride {
   readonly idx: number
   readonly start_time: string
   readonly elapsed_s: number | null
@@ -44,7 +62,7 @@ interface Lap {
   readonly workout_step: number | null
 }
 
-interface Sample {
+interface Sample extends Stride {
   readonly t: number
   readonly lat: number | null
   readonly lon: number | null
@@ -56,7 +74,7 @@ interface Sample {
   readonly distance: number | null
 }
 
-export interface FitActivity {
+export interface FitActivity extends AvgStride {
   readonly fit_sport: string | null
   readonly fit_sub_sport: string | null
   readonly start_time: string
@@ -130,6 +148,33 @@ const cadence = (whole: unknown, fraction: unknown, footed: boolean) => {
     return null
   }
   return footed ? round((n + (num(fraction) ?? 0)) * 2, 1) : n
+}
+
+// FIT's millimetres of bounce and of step, as centimetres and metres
+const stride = (stance: unknown, oscillation: unknown, ratio: unknown, step: unknown): Stride => {
+  const bounce = num(oscillation)
+  const length = num(step)
+  return {
+    ground_contact_ms: round(num(stance), 1),
+    vertical_oscillation_cm: bounce === null ? null : round(bounce / 10, 2),
+    vertical_ratio_pct: round(num(ratio), 2),
+    step_length_m: length === null ? null : round(length / 1000, 4),
+  }
+}
+
+const avgStride = (mesg: SessionMesg | LapMesg): AvgStride => {
+  const avg = stride(
+    mesg.avgStanceTime,
+    mesg.avgVerticalOscillation,
+    mesg.avgVerticalRatio,
+    mesg.avgStepLength
+  )
+  return {
+    avg_ground_contact_ms: avg.ground_contact_ms,
+    avg_vertical_oscillation_cm: avg.vertical_oscillation_cm,
+    avg_vertical_ratio_pct: avg.vertical_ratio_pct,
+    avg_step_length_m: avg.step_length_m,
+  }
 }
 
 // An activity's start (UTC ISO), to match an exported file with Garmin Connect's activity; null
@@ -240,6 +285,12 @@ const samplesOf = (messages: FitMessages, start: string, footed: boolean): Array
       cadence: cadence(record.cadence, record.fractionalCadence, footed),
       power: int(record.power),
       distance: round(num(record.distance), 1),
+      ...stride(
+        record.stanceTime,
+        record.verticalOscillation,
+        record.verticalRatio,
+        record.stepLength
+      ),
     })
   }
   return Arr.sortWith([...bySecond.values()], (sample) => sample.t, Order.Number)
@@ -263,6 +314,7 @@ const lapsOf = (messages: FitMessages, footed: boolean) =>
             max_speed: num(lap.enhancedMaxSpeed) ?? num(lap.maxSpeed),
             avg_cadence: cadence(lap.avgCadence, lap.avgFractionalCadence, footed),
             avg_power: int(lap.avgPower),
+            ...avgStride(lap),
             ascent_m: num(lap.totalAscent),
             descent_m: num(lap.totalDescent),
             intensity: str(lap.intensity),
@@ -310,6 +362,7 @@ const activityOf = (messages: FitMessages, session: SessionMesg, start: string):
     avg_power: int(session.avgPower),
     max_power: int(session.maxPower),
     norm_power: int(session.normalizedPower),
+    ...avgStride(session),
     calories: total(sessions, (s) => s.totalCalories),
     training_load: num(session.trainingLoadPeak),
     aerobic_te: num(session.totalTrainingEffect),
