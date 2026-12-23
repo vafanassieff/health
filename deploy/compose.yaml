@@ -1,7 +1,7 @@
 # Health on a VPS (see README.md here): the app, and Caddy in front of it for HTTPS on DOMAIN
 # (profile "public"). Without that profile the app answers on the VPS's loopback only, for
 # `tailscale serve`. Its settings come from .env beside this file; the Withings app's from
-# withings.env.
+# withings.env, the Strava app's from strava.env.
 name: health
 
 services:
@@ -15,6 +15,8 @@ services:
     restart: unless-stopped
     env_file:
       - path: withings.env
+        required: false
+      - path: strava.env
         required: false
     environment:
       TZ: Europe/Paris

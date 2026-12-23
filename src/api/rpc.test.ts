@@ -155,7 +155,7 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
 
   describe('the site in the answers', () => {
     test.effect(
-      "prints the MCP's URL and the Withings callback from the Host the browser named",
+      "prints the MCP's URL, the Withings callback and Strava's from the Host the browser named",
       () =>
         Effect.gen(function* () {
           const [access, connections] = yield* run(overHttp, (api) =>
@@ -163,6 +163,7 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           )
           expect(access).toStrictEqual({ mcp: `https://${HOST}/mcp`, grants: [] })
           expect(connections.withings.redirect_uri).toBe(`https://${HOST}/withings/callback`)
+          expect(connections.strava.callback_domain).toBe(HOST)
         })
     )
 

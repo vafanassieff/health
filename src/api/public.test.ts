@@ -418,6 +418,20 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           isError: false,
           data: { ok: false, logged_out: true, files_written: 0 },
         })
+        // Strava's application is set, no account connected yet
+        expect(yield* call('sync_status', {})).toMatchObject({
+          isError: false,
+          data: {
+            strava: {
+              configured: true,
+              athlete_id: null,
+              connected_at: null,
+              kept_off: ['breathwork', 'meditation'],
+              last: null,
+              recent: [],
+            },
+          },
+        })
       })
     )
   })

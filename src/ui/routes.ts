@@ -45,9 +45,10 @@ export const AppRoute = Route.union({
   }),
   Caffeine: Route.make('/cafe'),
   Garmin: Route.make('/garmin', {
-    // What the Withings callback came to (see server/withings.ts)
+    // What the Withings or Strava callback came to (see server/withings.ts, server/strava.ts)
     search: {
       withings: Schema.optional(Schema.Literals(['connected', 'denied', 'failed', 'off'])),
+      strava: Schema.optional(Schema.Literals(['connected', 'denied', 'scope', 'failed', 'off'])),
     },
   }),
   Access: Route.make('/access'),

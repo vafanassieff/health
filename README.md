@@ -23,6 +23,7 @@ it and write workouts to your watch.
 | 🔄  | **Syncs Garmin Connect by itself.** Logs in like the mobile app (SSO + MFA), keeps only its tokens, and pulls activities, sleep, HRV, readiness, weigh-ins and the calendar every hour. The whole history on demand.                                                                                                                                                                             |
 | 📊  | **A web app to look at it.** Today first: the night against your own 28-day normal (green, orange, red, and why), the planned workout, the day's planned burn, your notes. Then stats, runs, every activity with its route and its curves, sleep night by night. Plain SVG charts, in two themes: classic (the default, light and dark) and paper.                                               |
 | ⚖️  | **Withings weigh-ins too.** Connect a Withings scale once (OAuth): its weight, fat, muscle, water, bone mass and visceral fat land in the same `body` table every hour, on a loop of their own.                                                                                                                                                                                                  |
+| 🚴  | **Activities sent to Strava.** Connect Strava once (OAuth, the upload right only): each activity's own FIT file goes there minutes after the watch synced, the breathing and meditation sessions kept off, which Garmin Connect's own link can't do.                                                                                                                                             |
 | 🤖  | **An MCP for Claude.** 41 tools: list and compare runs, a morning readiness check, sleep advice, training load, the planned workouts, your notes, the pains pinned on the body map, your races and their plans, the nutrition plan, the weight trend and the peak weight, your supplements, the strength programme and its sessions, your caffeine, your meals, and read-only SQL on everything. |
 | 🏃  | **Workouts on the watch.** Claude creates, schedules, moves and deletes structured workouts: paces like `"6'05/km"`, HR in bpm, repeat groups, strength circuits from Garmin's catalog. Every write has a dry run.                                                                                                                                                                               |
 | 🧩  | **One API, two faces.** One list of tools serves the MCP (`/mcp`) and REST with its OpenAPI document (`/api`).                                                                                                                                                                                                                                                                                   |
@@ -108,6 +109,25 @@ every night.
 Only the tokens are kept, in their own file (`WITHINGS_SESSION_PATH`, 0600). Each weigh-in is a
 `body` row with `source = 'WITHINGS'`; a weigh-in the scale could not attribute (someone else on
 it) is left out.
+
+## 🚴 Send to Strava (optional)
+
+The app can send the watch's activities to Strava itself, in place of Garmin Connect's own link,
+which sends everything (breathing sessions too).
+
+1. **Create an API application** on [strava.com/settings/api](https://www.strava.com/settings/api).
+   Its « Authorization Callback Domain » is the app's host, exactly as `/garmin` shows it
+   (`health.example.com`).
+2. **Give the server its id and secret:** `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`. Without
+   them, Strava stays off.
+3. **Connect** on `/garmin` ("Connecter Strava"), and allow the upload on Strava's page.
+4. **Cut Garmin Connect's own link to Strava** (its connected apps), or Garmin still sends
+   everything.
+
+Every 10 minutes the app asks Garmin for its newest activity and syncs it when it is new, then
+sends each activity started since the connection, its original FIT file, once: all but breathwork
+and meditation. Each one sent leaves a record in `data/strava/<activityId>.json` (sent, already on
+Strava, or refused). Only the tokens are kept, in their own file (`STRAVA_SESSION_PATH`, 0600).
 
 ## 🤖 Connect Claude
 
@@ -354,6 +374,8 @@ GarminWorkouts.use((workouts) => workouts.library({ limit: 10 })).pipe(
 - **The Withings session.** The same: its tokens only, in `WITHINGS_SESSION_PATH` (0600 in a
   0700 directory), each rotated refresh token saved before its access token is used. The
   developer app's secret comes from the environment, never from a file the app writes.
+- **The Strava session.** The same, in `STRAVA_SESSION_PATH`. It may only upload activities
+  (`activity:write`): the app reads none from Strava.
 - **One password** guards the app.
   - It is chosen on `/setup` (any length) and changed on `/password`.
   - Only its scrypt hash is kept (`PASSWORD_PATH`).
@@ -386,6 +408,7 @@ GarminWorkouts.use((workouts) => workouts.library({ limit: 10 })).pipe(
 | `connect/daily/YYYY/<date>.json`           | one day: stats, sleep, HRV, training readiness, max metrics                            | sync         |
 | `connect/body/YYYY-MM.json`                | a month of weigh-ins and body composition                                              | sync         |
 | `withings/YYYY-MM.json`                    | a month of Withings measure groups, as getmeas returned them                           | sync         |
+| `strava/<activityId>.json`                 | an activity sent to Strava: sent, already there or refused, its Strava id (not in SQL) | Strava sends |
 | `connect/calendar/YYYY-MM.json`            | a month of the Garmin calendar (scheduled workouts)                                    | sync         |
 | `journal/YYYY/<instant>.json`              | one note of your journal                                                               | `log_note`   |
 | `caffeine/YYYY/<instant>.json`             | one drink with caffeine (time, kind, mg, note), from the MCP or the Café card          | the MCP      |
@@ -463,15 +486,18 @@ src/
     workout-builder.ts  workout inputs (paces, HR, durations, exercises) → Garmin's JSON
     workouts.ts         create / schedule / unschedule / delete, then refresh the calendar
     cli.ts              pnpm garmin login | status | logout | sync
+  strava/               the watch's activities → Strava: what is sent and what Strava says of it
+                        (upload.ts, without I/O), its API (client.ts), the session's tokens
+                        (session.ts), the loop every 10 minutes (sync.ts)
   api/                  the public API, one list of tools (tool.ts, public.ts) served as MCP
                         (mcp.ts, /mcp) and REST with its OpenAPI (rest.ts, /api); the pages' own
                         calls: their contract (rpcs.ts), their views (views.ts), /rpc (rpc.ts)
   server/               the HTTP server (effect/http's router): main.ts (Node, the jobs), dev.ts
                         (under Vite), routes.ts (every route), gate.ts (the password in front of
                         everything, the headers), session.ts (login, logout, the password),
-                        oauth.ts, withings.ts, upload.ts (a race's GPX), files.ts (animations,
-                        anatomy, map tiles), pages.ts (the pages, rendered), assets.ts (the
-                        client's bundle)
+                        oauth.ts, withings.ts, strava.ts, upload.ts (a race's GPX), files.ts
+                        (animations, anatomy, map tiles), pages.ts (the pages, rendered),
+                        assets.ts (the client's bundle)
   ui/                   the pages, Effect UI: app.ts (the shell), routes.ts (the routes and the
                         optional part each belongs to), pages/ (one component a page), queries/
                         (what a page reads), charts/ (plain SVG), map/ (the race's 3D map,
@@ -483,7 +509,8 @@ src/
                         map area's box, zooms and IGN tiles), all without I/O; races.ts, terrain.ts
                         (data/races, data/terrain, data/ortho, AWS tiles) and areas.ts (the
                         areas downloaded from IGN)
-  app.ts                the app's layers, composed once: Storage, Garmin, Withings, Services, App
+  app.ts                the app's layers, composed once: Storage, Garmin, Withings, Strava,
+                        Services, App
   main.ts               the Node platform and runMain, for the CLIs and one-off scripts
   tables.ts, db.ts      the tables' rows and the SQLite connection (effect/sql), migrated at
                         startup from migrations/ (app/, auth/: numbered SQL files)
@@ -633,7 +660,8 @@ src/
   - Fat and muscle mass.
 - `/cafe`: caffeine: today's card and its curve to bedtime, 30 days of mg and of last coffees
   against the cut-off, and the nights compared once there are 10 a side.
-- `/garmin`: the connection, the login, sync now, the whole history, and the last syncs.
+- `/garmin`: the connection, the login, sync now, the whole history, and the last syncs; the
+  Withings and Strava connections.
 - `/access`: the apps allowed on the MCP, each revocable.
 - `/settings`: the theme, and the optional parts turned on or off.
 - `/setup`, `/login`, `/password`: the app's password.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Mac's Health to the VPS, over ssh only: data/ (incremental), a consistent snapshot of each
-# SQLite database, the app's password and, with --final, the live Garmin and Withings tokens.
+# SQLite database, the app's password and, with --final, the live Garmin, Withings and Strava
+# tokens.
 #   deploy/push-data.sh [--dry-run] [--final] <ssh-host>
 # Without --final it can run while the Mac's server runs (the big tiles go first, the last pass is
 # quick). --final is the cut-over: the Mac's server must be stopped and disabled, since the tokens
@@ -67,7 +68,7 @@ session_files() {
 	session=("${ROOT}/.tokens/password")
 	if [[ -f "${ROOT}/.tokens/logged-out" ]]; then session+=("${ROOT}/.tokens/logged-out"); fi
 	if ${final}; then
-		for name in garmin.json withings.json; do
+		for name in garmin.json withings.json strava.json; do
 			if [[ -f "${ROOT}/.tokens/${name}" ]]; then session+=("${ROOT}/.tokens/${name}"); fi
 		done
 	fi
@@ -83,9 +84,12 @@ check "the VPS doesn't own the data yet" vps_not_cut_over ||
 	die "the VPS is the writer since the cut-over: copy new files by hand (rsync --ignore-existing)"
 
 session_files
-withings=()
-if [[ -f "${ROOT}/withings.env" ]]; then withings=("${ROOT}/withings.env"); fi
-for file in "${session[@]}" ${withings[@]+"${withings[@]}"}; do
+# The Withings and Strava apps' id and secret
+envs=()
+for name in withings.env strava.env; do
+	if [[ -f "${ROOT}/${name}" ]]; then envs+=("${ROOT}/${name}"); fi
+done
+for file in "${session[@]}" ${envs[@]+"${envs[@]}"}; do
 	private "${file}" || die "${file} is not 0600: chmod 600 it first"
 done
 
@@ -104,8 +108,8 @@ run "${to_vps[@]}" --delete \
 	"${ROOT}/data/" "${host}:${REMOTE_DIR}/data/"
 run "${to_vps[@]}" "${stage}/.incoming-garmin.db" "${host}:${REMOTE_DIR}/data/"
 run "${to_vps[@]}" -p "${session[@]}" "${stage}/.incoming-auth.db" "${host}:${REMOTE_DIR}/session/"
-if [[ "${#withings[@]}" -gt 0 ]]; then
-	run "${to_vps[@]}" -p "${withings[@]}" "${host}:${REMOTE_DIR}/"
+if [[ "${#envs[@]}" -gt 0 ]]; then
+	run "${to_vps[@]}" -p "${envs[@]}" "${host}:${REMOTE_DIR}/"
 fi
 
 settle=("${REMOTE_DIR}")

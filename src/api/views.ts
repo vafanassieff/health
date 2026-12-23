@@ -16,6 +16,7 @@ import type { Slug } from '../races/slug.ts'
 import { Terrain } from '../races/terrain.ts'
 import { boundsOf, demFor, orthoFor } from '../races/terrarium.ts'
 import { Stats } from '../stats.ts'
+import { stravaStatus } from '../strava/sync.ts'
 import type { LogSource } from '../strength/log.ts'
 import { Strength } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
@@ -78,17 +79,19 @@ export const dashboard = Effect.gen(function* () {
 })
 export type DashboardView = Effect.Success<typeof dashboard>
 
-// The connection page: Garmin's session and syncs, and Withings with the callback to register
-// in its developer app, exactly
+// The connection page: Garmin's session and syncs, Withings with the callback to register in its
+// developer app, exactly, and Strava with the domain its API application asks for
 export const connections = (origin: string) =>
-  Effect.all({ garmin: garminView, withings: withingsStatus }).pipe(
-    Effect.map(({ garmin, withings }) => ({
+  Effect.all({ garmin: garminView, withings: withingsStatus, strava: stravaStatus }).pipe(
+    Effect.map(({ garmin, withings, strava }) => ({
       ...garmin,
       withings: { ...withings, redirect_uri: `${origin}/withings/callback` },
+      strava: { ...strava, callback_domain: new URL(origin).hostname },
     }))
   )
 export type ConnectionsView = Effect.Success<ReturnType<typeof connections>>
 export type WithingsView = ConnectionsView['withings']
+export type StravaView = ConnectionsView['strava']
 
 // A login's step as the form shows it: in, a code asked, or why not
 export type LoginAnswer =

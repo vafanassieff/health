@@ -65,7 +65,7 @@ export class WebRpcs extends RpcGroup.make(
   // The home page: the dashboard, the Garmin session and its syncs, today's caffeine
   Rpc.make('Dashboard', { success: Json<DashboardView>(), error: Refused }),
 
-  // The connection page: Garmin's session and its syncs, Withings
+  // The connection page: Garmin's session and its syncs, Withings, Strava
   Rpc.make('Connections', { success: Json<ConnectionsView>(), error: Refused }),
   Rpc.make('GarminLogin', {
     payload: { email: Text(512), password: Text(512) },
@@ -79,7 +79,8 @@ export class WebRpcs extends RpcGroup.make(
   }),
   Rpc.make('GarminLogout', { error: Refused }),
   Rpc.make('WithingsLogout', { error: Refused }),
-  // Garmin and Withings synced now, in the background
+  Rpc.make('StravaLogout', { error: Refused }),
+  // Garmin and Withings synced now, then the sends to Strava, in the background
   Rpc.make('SyncNow', { error: Refused }),
   // The whole history, from the oldest activity: in the background, resumed until it completes
   Rpc.make('Backfill', { error: Refused }),

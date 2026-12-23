@@ -42,6 +42,7 @@ import { FactsInputSchema, MAX_GPX_BYTES, PlanInputSchema, SlugSchema } from '..
 import { Races } from '../races/races.ts'
 import { MAX_ROWS, Reader } from '../reader.ts'
 import { Stats } from '../stats.ts'
+import { stravaStatus, StravaSync } from '../strava/sync.ts'
 import { StrengthProgramJson } from '../strength/program.ts'
 import { proposalOf, Strength, StrengthError } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
@@ -282,7 +283,7 @@ const syncStatus = tool(
     name: 'sync_status',
     title: 'Sync status',
     description:
-      "Whether the data is fresh: the Garmin session (logged in, as whom, until when its token runs before a refresh), the sync's last runs (when, files written, warnings, error; logged_out: Garmin refused the session, the user must log in again at /garmin on the web app), when it last succeeded, the latest activity, night and weigh-in stored, the files that could not be read; withings: the Withings scale's connection (configured, user_id, saved_at) and its last sync since the app started (last: Synced, LoggedOut: the user must connect Withings again at /garmin, Failed). Check it when data looks missing or stale.",
+      "Whether the data is fresh: the Garmin session (logged in, as whom, until when its token runs before a refresh), the sync's last runs (when, files written, warnings, error; logged_out: Garmin refused the session, the user must log in again at /garmin on the web app), when it last succeeded, the latest activity, night and weigh-in stored, the files that could not be read; withings: the Withings scale's connection (configured, user_id, saved_at) and its last sync since the app started (last: Synced, LoggedOut: the user must connect Withings again at /garmin, Failed); strava: the app sends the watch's activities to Strava itself, in place of Garmin Connect's link, a few minutes after they reach Garmin: every activity started since connected_at but the types in kept_off (configured, athlete_id, saved_at, last: Sent with how many were sent, duplicates: Strava already had them, refused: Strava could not read the file; LoggedOut: the user must connect Strava again at /garmin; Failed: tried again within 10 minutes; recent: the latest ones, their result and strava_id). Check it when data looks missing or stale.",
     method: 'GET',
     path: '/sync-status',
     tags: ['sync'],
@@ -294,7 +295,12 @@ const syncStatus = tool(
       Effect.gen(function* () {
         const status = yield* Tools.use((tools) => tools.syncStatus)
         const session = yield* GarminLogin.use((login) => login.status)
-        return { garmin_session: session, withings: yield* withingsStatus, ...status }
+        return {
+          garmin_session: session,
+          withings: yield* withingsStatus,
+          strava: yield* stravaStatus,
+          ...status,
+        }
       }),
   }
 )
@@ -322,7 +328,10 @@ const syncNow = tool(
             message: 'A sync is already running: read sync_status in a minute.',
           })
         }
-        return yield* sync.run()
+        const outcome = yield* sync.run()
+        // What it brought goes to Strava now
+        yield* StravaSync.use((strava) => strava.trigger)
+        return outcome
       }),
   }
 )

@@ -19,10 +19,12 @@ done
 
 chown -R 1000:1000 data session
 chmod -R u=rwX,go= data session
-if [[ -f withings.env ]]; then
-	chown root:root withings.env
-	chmod 600 withings.env
-fi
+for name in withings.env strava.env; do
+	if [[ -f "${name}" ]]; then
+		chown root:root "${name}"
+		chmod 600 "${name}"
+	fi
+done
 
 if [[ "${2:-}" = --final ]]; then
 	date -u +%FT%TZ >.cut-over

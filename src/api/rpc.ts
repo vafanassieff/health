@@ -10,6 +10,8 @@ import { Meals } from '../meals/meals.ts'
 import { OAuth } from '../oauth/oauth.ts'
 import { originOf } from '../server/request.ts'
 import { Settings } from '../settings.ts'
+import { StravaSession } from '../strava/session.ts'
+import { StravaSync } from '../strava/sync.ts'
 import { Logbook } from '../strength/logbook.ts'
 import { WithingsSession } from '../withings/session.ts'
 import { WithingsSync } from '../withings/sync.ts'
@@ -42,10 +44,15 @@ export const Handlers = WebRpcs.toLayer({
   GarminMfa: ({ id, code }) => refusing(Views.garminMfa(id, code)),
   GarminLogout: () => refusing(GarminLogin.use((login) => login.logout)),
   WithingsLogout: () => refusing(WithingsSession.use((session) => session.clear)),
+  StravaLogout: () => refusing(StravaSession.use((session) => session.clear)),
   SyncNow: () =>
     refusing(
       Effect.all(
-        [GarminSync.use((sync) => sync.trigger), WithingsSync.use((sync) => sync.trigger)],
+        [
+          GarminSync.use((sync) => sync.trigger),
+          WithingsSync.use((sync) => sync.trigger),
+          StravaSync.use((sync) => sync.trigger),
+        ],
         { discard: true }
       )
     ),

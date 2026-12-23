@@ -65,7 +65,8 @@ chmod 600 deploy/.env
 Fill in `DOMAIN` and `ACME_EMAIL`. Keep `COMPOSE_PROFILES=public`, or empty it for Tailscale-only.
 `deploy/.env` stays on the Mac (`.gitignore` covers it); `deploy.sh` copies it to the VPS. The
 Withings app's id and secret come from `withings.env` at the root of this checkout, the file
-launchd's server reads: `push-data.sh` copies it to `/opt/health/withings.env` (0600, root).
+launchd's server reads: `push-data.sh` copies it to `/opt/health/withings.env` (0600, root). The
+Strava app's (`STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`) the same way, from `strava.env`.
 
 ## 3. Bootstrap
 
@@ -96,7 +97,7 @@ changed. What it sends:
   replaces the old file only after any stale `-wal`/`-shm` beside it is deleted (replaying another
   database's WAL would corrupt it);
 - `.tokens/password` (and `logged-out`), so the VPS never offers `/setup` to a stranger;
-- `withings.env`.
+- `withings.env` and `strava.env`.
 
 Why a snapshot rather than letting the VPS rebuild `garmin.db` with `pnpm ingest --rebuild`?
 Everything in it is rebuilt from `data/` except `sync_runs`, the sync history `/garmin` shows. The
@@ -107,7 +108,8 @@ ingest reads every file again once (a few seconds, and harmless).
 It refuses to run while the VPS's app runs (rsync `--delete` under a live writer would destroy its
 files), and for good once the cut-over is done (the VPS then owns the data).
 
-The live tokens (`garmin.json`, `withings.json`) only go with `--final`, at the cut-over.
+The live tokens (`garmin.json`, `withings.json`, `strava.json`) only go with `--final`, at the
+cut-over.
 
 ## 5. First deploy (a test: no tokens yet, so nothing syncs)
 
@@ -161,7 +163,9 @@ good, and only then do the tokens move.
 5. **Withings' callback:** in the developer app on
    [developer.withings.com](https://developer.withings.com/dashboard/), set the callback to
    `https://health.example.com/withings/callback` (exactly what `/garmin` shows). The tokens you
-   copied keep working without it; you need it the next time you click "Connecter Withings".
+   copied keep working without it; you need it the next time you click "Connecter Withings". The
+   same for Strava: the callback domain of its API application
+   ([strava.com/settings/api](https://www.strava.com/settings/api)) becomes `health.example.com`.
 6. **Claude's connector:** the MCP's address changed, and OAuth grants are bound to it. In Claude,
    remove the old connector, then add `https://health.example.com/mcp` and approve it on Health's
    consent page.
@@ -205,7 +209,7 @@ healthy, it starts the previous image again (by its ID, retagged `health-app:rol
   beside the live database);
 - `data/` without `terrain/`, `ortho/` and `demos/`: the map tiles are downloaded again from IGN,
   by the race and activity pages, and the exercises' animations from Garmin by the session player;
-- `session/` (the password, the tokens), `.env` and `withings.env`.
+- `session/` (the password, the tokens), `.env`, `withings.env` and `strava.env`.
 
 `backup.sh --dry-run` prints what it would do. The backups live on the same disk: copy them
 elsewhere from time to time, e.g. to the Mac:
@@ -228,9 +232,9 @@ sudo chown -R 1000:1000 data session && sudo chmod -R u=rwX,go= data session
 sudo docker compose up -d
 ```
 
-Once `/garmin` looks right, delete the `*.before-restore` directories. The archive's Garmin and
-Withings tokens may be older than the last refresh, and a refresh token works once: if `/garmin`
-shows either logged out, log in again there. (The tiles weren't in the
+Once `/garmin` looks right, delete the `*.before-restore` directories. The archive's Garmin,
+Withings and Strava tokens may be older than the last refresh, and a refresh token works once: if
+`/garmin` shows one logged out, log in again there. (The tiles weren't in the
 backup: move `data.before-restore/terrain` and `ortho` back if you still have them.)
 
 ## Tailscale-only

@@ -22,9 +22,10 @@ import { GetConnections } from '../queries/get-connections.ts'
 import { GarminTag } from '../queries/tags.ts'
 import { AppRoute } from '../routes.ts'
 import { Api } from '../rpc.ts'
+import { StravaCard } from '../strava/strava-card.ts'
 
 // The Garmin account: is it connected, log it in (email, password, then the MFA code), sync now,
-// the last syncs, and how it works; and the Withings account beside it
+// the last syncs, and how it works; and the Withings and Strava accounts beside it
 
 // What the Withings callback came to: a fixed word, never Withings' text
 const CONNECTED: Record<ConnectResult, { readonly good: boolean; readonly text: string }> = {
@@ -682,7 +683,10 @@ const GarminPageNoDeps = Html.component({
       ),
       h.div
         .class('grid', 'cols-2')
-        .children(WithingsCard(h, view.withings, h.props.route.search.withings)),
+        .children(
+          WithingsCard(h, view.withings, h.props.route.search.withings),
+          StravaCard(h, { props: { view: view.strava, result: h.props.route.search.strava } })
+        ),
       RunsCard(h, runs)
     )
   },

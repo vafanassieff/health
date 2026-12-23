@@ -8,6 +8,8 @@ export interface FakeRequest {
   readonly url: URL
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
+  // A form with a file (a Strava upload)
+  readonly form: FormData | null
 }
 
 const decoder = new TextDecoder()
@@ -17,7 +19,14 @@ export const fakeGarmin = (handle: (request: FakeRequest) => Response | Promise<
   const client = HttpClient.make((request, url) =>
     Effect.gen(function* () {
       const body = request.body._tag === 'Uint8Array' ? decoder.decode(request.body.body) : ''
-      const fake: FakeRequest = { method: request.method, url, headers: request.headers, body }
+      const form = request.body._tag === 'FormData' ? request.body.formData : null
+      const fake: FakeRequest = {
+        method: request.method,
+        url,
+        headers: request.headers,
+        body,
+        form,
+      }
       log.push(fake)
       const answer = yield* Effect.promise(() => Promise.resolve(handle(fake)))
       return HttpClientResponse.fromWeb(request, answer)

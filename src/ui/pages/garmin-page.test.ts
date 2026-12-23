@@ -10,12 +10,13 @@ import { over } from '../../../test/over.ts'
 import { Refused } from '../../api/rpcs.ts'
 import type { ConnectionsView, LoginAnswer, SyncRunView } from '../../api/views.ts'
 import { AppRoute } from '../routes.ts'
+import { connectedOf, stravaOf } from '../strava/testing.ts'
 import { apiOf } from '../testing.ts'
 
 import { GarminPage } from './garmin-page.ts'
 
 // The connection page: the Garmin login (email, password, then the code), the syncs it starts
-// and follows, the session forgotten, and Withings beside
+// and follows, the session forgotten, and Withings and Strava beside
 
 const loggedOut: ConnectionsView = {
   session: {
@@ -35,6 +36,7 @@ const loggedOut: ConnectionsView = {
     last: null,
     redirect_uri: 'https://health.example/withings/callback',
   },
+  strava: stravaOf(),
 }
 
 const run = (started_at: string, rest: Partial<SyncRunView> = {}): SyncRunView => ({
@@ -144,6 +146,10 @@ const serverOf = (
           ...server.view,
           withings: { ...server.view.withings, user_id: null, saved_at: null },
         }
+      }),
+    StravaLogout: () =>
+      call('StravaLogout', () => {
+        server.view = { ...server.view, strava: stravaOf({ configured: true }) }
       }),
     SyncNow: () =>
       call('SyncNow', () => {
@@ -889,6 +895,24 @@ describe('GarminPage', () => {
         }).pipe(Effect.scoped, over(layer))
       })
     )
+  })
+
+  test.effect('places Strava, what its callback came to, and reads it again once forgotten', () => {
+    const { layer, server } = serverOf({ ...loggedIn, strava: connectedOf() })
+    const inStrava = (locator: Locator.Locator) => Locator.inside(cardOf('Strava'), locator)
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(GarminPage, {
+        route: AppRoute.Garmin({ search: { strava: 'connected' } }),
+      })
+      yield* play
+        .expect(inStrava(line('Strava connecté : tes prochaines activités y partent.')))
+        .toExist()
+      confirming(true)
+      yield* play.click(inStrava(button('Déconnecter')))
+      assert.deepStrictEqual(server.calls, ['StravaLogout'])
+      yield* play.expect(inStrava(line('Non connecté'))).toExist()
+      yield* play.expect(inStrava(HtmlLocator.role('link', { name: 'Connecter Strava' }))).toExist()
+    }).pipe(over(layer))
   })
 
   test.effect('waits for the connection', () =>

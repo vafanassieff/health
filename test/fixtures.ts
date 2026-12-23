@@ -31,6 +31,9 @@ const testConfig = Layer.unwrap(
         WITHINGS_SESSION_PATH: path.join(directory, 'session', 'withings.json'),
         WITHINGS_CLIENT_ID: 'client',
         WITHINGS_CLIENT_SECRET: 'secret',
+        STRAVA_SESSION_PATH: path.join(directory, 'session', 'strava.json'),
+        STRAVA_CLIENT_ID: 'strava-client',
+        STRAVA_CLIENT_SECRET: 'strava-secret',
         PASSWORD_PATH: path.join(directory, 'session', 'password'),
         AUTH_DATABASE_PATH: path.join(directory, 'session', 'auth.db'),
       })

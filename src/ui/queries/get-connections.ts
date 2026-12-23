@@ -5,7 +5,7 @@ import { Api } from '../rpc.ts'
 
 import { GarminTag } from './tags.ts'
 
-// The connection page: Garmin's session and its syncs, Withings
+// The connection page: Garmin's session and its syncs, Withings, Strava
 export class GetConnections extends UiRpc.QueryService<GetConnections>()(
   'connections/GetConnections',
   {
