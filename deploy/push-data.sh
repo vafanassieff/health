@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Mac's Health to the VPS, over ssh only: data/ (incremental), a consistent snapshot of each
-# SQLite database, the app's password and, with --final, the live Garmin and Withings tokens.
+# SQLite database, the app's password and, with --final, the live Garmin, Withings and Yazio tokens.
 #   deploy/push-data.sh [--dry-run] [--final] <ssh-host>
 # Without --final it can run while the Mac's server runs (the big tiles go first, the last pass is
 # quick). --final is the cut-over: the Mac's server must be stopped and disabled, since the tokens
@@ -67,7 +67,7 @@ session_files() {
 	session=("${ROOT}/.tokens/password")
 	if [[ -f "${ROOT}/.tokens/logged-out" ]]; then session+=("${ROOT}/.tokens/logged-out"); fi
 	if ${final}; then
-		for name in garmin.json withings.json; do
+		for name in garmin.json withings.json yazio.json; do
 			if [[ -f "${ROOT}/.tokens/${name}" ]]; then session+=("${ROOT}/.tokens/${name}"); fi
 		done
 	fi

@@ -109,6 +109,23 @@ Only the tokens are kept, in their own file (`WITHINGS_SESSION_PATH`, 0600). Eac
 `body` row with `source = 'WITHINGS'`; a weigh-in the scale could not attribute (someone else on
 it) is left out.
 
+## 🥗 Read the Yazio diary (optional)
+
+Yazio has no API for other apps: this one logs in as Yazio's own mobile app does (its API v15, as
+reverse-engineered by [juriadams/yazio](https://github.com/juriadams/yazio)), so it may break the
+day Yazio changes it.
+
+1. **Turn `nutrition` on** in `/settings`: the diary is part of it.
+2. **Log in** on `/garmin` ("Se connecter à Yazio") with the Yazio account's email and password.
+   They go to Yazio once, for its tokens: neither is kept. An account made with Google or Apple
+   has no password: set one in Yazio first.
+
+Every 30 minutes the app asks Yazio for its totals of each day of the last 90 days, then fetches
+the entries of the days that changed (products, recipes and quick entries, with what each amount
+holds) into `data/yazio/YYYY/<day>.json`, the `food` table. `/nutrition` shows what you ate against
+the day's target; `nutrition_today` gives it to Claude. Only the tokens are kept, in their own file
+(`YAZIO_SESSION_PATH`, 0600).
+
 ## 🤖 Connect Claude
 
 ```sh
@@ -206,8 +223,9 @@ install, 40 with everything on.
   each nutrient's daily average against its EFSA upper limit; the peak weight (the last 14 days'
   lean mass at 10–13 % body fat, and the range under the scale's ±5 points of error) and the
   plan's target, each with its gap and dates at the plan's pace; the levers, ranked, each with
-  its number and window from your data; and a day of meal ideas for the target (CIQUAL's kcal and
-  protein, the portions scaled to within 5 %, at least the protein).
+  its number and window from your data; what you ate today, by meal, and over the week, from the
+  Yazio diary; and a day of meal ideas for the target (CIQUAL's kcal and protein, the portions
+  scaled to within 5 %, at least the protein).
 - `supplements`, `set_supplements`: the supplements you take, the whole list at once: brand,
   dose and moments (breakfast, lunch, dinner, bedtime, with a run), contents per serving, daily or
   every N days, start and stop.
@@ -264,7 +282,7 @@ page, no link, no MCP tool and no REST route.
 | `sleep`     | the sleep page's analysis and meals, `sleep_insights`, `log_meal`, `delete_meal` |
 | `caffeine`  | `/cafe`, the Café card, the caffeine tools                                       |
 | `races`     | `/races`, the 3D maps of a race and of an activity, the race and course tools    |
-| `nutrition` | `/nutrition`, the nutrition and supplement tools                                 |
+| `nutrition` | `/nutrition`, the Yazio diary, the nutrition and supplement tools                |
 | `strength`  | `/renfo`, the session player, the strength tools                                 |
 
 Two themes: `classic` (the default, light and dark with the system) and `paper` (ink on paper).
@@ -354,6 +372,8 @@ GarminWorkouts.use((workouts) => workouts.library({ limit: 10 })).pipe(
 - **The Withings session.** The same: its tokens only, in `WITHINGS_SESSION_PATH` (0600 in a
   0700 directory), each rotated refresh token saved before its access token is used. The
   developer app's secret comes from the environment, never from a file the app writes.
+- **The Yazio session.** The same, in `YAZIO_SESSION_PATH`. The Yazio email and password go to
+  Yazio once, and are never stored nor logged.
 - **One password** guards the app.
   - It is chosen on `/setup` (any length) and changed on `/password`.
   - Only its scrypt hash is kept (`PASSWORD_PATH`).
@@ -386,6 +406,7 @@ GarminWorkouts.use((workouts) => workouts.library({ limit: 10 })).pipe(
 | `connect/daily/YYYY/<date>.json`           | one day: stats, sleep, HRV, training readiness, max metrics                            | sync         |
 | `connect/body/YYYY-MM.json`                | a month of weigh-ins and body composition                                              | sync         |
 | `withings/YYYY-MM.json`                    | a month of Withings measure groups, as getmeas returned them                           | sync         |
+| `yazio/YYYY/<date>.json`                   | a day of the Yazio diary: its entries with their nutrients, Yazio's totals of the day  | sync         |
 | `connect/calendar/YYYY-MM.json`            | a month of the Garmin calendar (scheduled workouts)                                    | sync         |
 | `journal/YYYY/<instant>.json`              | one note of your journal                                                               | `log_note`   |
 | `caffeine/YYYY/<instant>.json`             | one drink with caffeine (time, kind, mg, note), from the MCP or the Café card          | the MCP      |
@@ -444,6 +465,9 @@ Tables and views:
   day (Paris), kind, mg, note.
 - `meals`: when you ate (`log_meal`), one file each in `data/meals/`: time (its key), day (Paris),
   kind, note.
+- `food`: what you ate, from the Yazio diary, one file a day in `data/yazio/`: day, time logged,
+  meal, name, amount and unit, and what the amount holds (kcal, carbs, protein, fat). A day without
+  rows is a day not logged.
 - `raw_files`, `sync_runs`: what was ingested, and each sync with Garmin Connect.
 - Views: `activity_summary` (paces, minutes, zones in minutes), `weekly` (per ISO week and sport).
 
@@ -483,7 +507,8 @@ src/
                         map area's box, zooms and IGN tiles), all without I/O; races.ts, terrain.ts
                         (data/races, data/terrain, data/ortho, AWS tiles) and areas.ts (the
                         areas downloaded from IGN)
-  app.ts                the app's layers, composed once: Storage, Garmin, Withings, Services, App
+  app.ts                the app's layers, composed once: Storage, Garmin, Withings, Yazio,
+                        Services, App
   main.ts               the Node platform and runMain, for the CLIs and one-off scripts
   tables.ts, db.ts      the tables' rows and the SQLite connection (effect/sql), migrated at
                         startup from migrations/ (app/, auth/: numbered SQL files)
@@ -500,10 +525,12 @@ src/
                         (kinetics.ts), caffeine against the nights (sleep.ts), all without I/O;
                         caffeine.ts (the writer, the views)
   meals/                a meal and its kinds (meal.ts, without I/O); meals.ts (the writer)
+  yazio/                the food diary: Yazio's answers and the day files (diary.ts, without I/O),
+                        its API (client.ts), the session's tokens (session.ts), the loop (sync.ts)
   nutrition/            the nutrition plan (plan.ts), the day's type (day-type.ts), the weight
                         trend (trend.ts), the supplements (supplements.ts), the peak weight
-                        (peak.ts) and its levers (levers.ts), the meal ideas (ideas.ts), all
-                        without I/O; nutrition.ts (the files, the view)
+                        (peak.ts) and its levers (levers.ts), the meal ideas (ideas.ts), what was
+                        eaten (eaten.ts), all without I/O; nutrition.ts (the files, the view)
   strength/             the strength programme (program.ts), the week's placement (schedule.ts),
                         the sets from Connect and FIT (sets.ts), the history (history.ts), the
                         pain rule (pain.ts), a session as a workout (workout.ts), the next loads
@@ -621,6 +648,8 @@ src/
 - `/nutrition`: weight and nutrition, over 90 days or a year.
   - Today's target: the day's type (rest, easy, quality, long) from the planned or done session,
     its kcal, the protein, carbs per hour during a long run.
+  - What you ate, from the Yazio diary: today by meal against the target, and the last 7 days, a
+    day not logged as a dash.
   - Ideas for today: a breakfast, a lunch for the office microwave, a snack and a dinner (no oven),
     each meal's kcal and protein, the day's total against the target.
   - The weight trend against the plan (on track, too fast, slow, stalled, not enough weigh-ins),
@@ -633,7 +662,8 @@ src/
   - Fat and muscle mass.
 - `/cafe`: caffeine: today's card and its curve to bedtime, 30 days of mg and of last coffees
   against the cut-off, and the nights compared once there are 10 a side.
-- `/garmin`: the connection, the login, sync now, the whole history, and the last syncs.
+- `/garmin`: the connection, the login, sync now, the whole history, and the last syncs; Withings,
+  and Yazio with the `nutrition` part.
 - `/access`: the apps allowed on the MCP, each revocable.
 - `/settings`: the theme, and the optional parts turned on or off.
 - `/setup`, `/login`, `/password`: the app's password.

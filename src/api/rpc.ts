@@ -13,6 +13,8 @@ import { Settings } from '../settings.ts'
 import { Logbook } from '../strength/logbook.ts'
 import { WithingsSession } from '../withings/session.ts'
 import { WithingsSync } from '../withings/sync.ts'
+import { YazioSession } from '../yazio/session.ts'
+import { loginYazio, YazioSync } from '../yazio/sync.ts'
 
 import { Refused, WebRpcs } from './rpcs.ts'
 import { refusalOf } from './tool.ts'
@@ -42,10 +44,16 @@ export const Handlers = WebRpcs.toLayer({
   GarminMfa: ({ id, code }) => refusing(Views.garminMfa(id, code)),
   GarminLogout: () => refusing(GarminLogin.use((login) => login.logout)),
   WithingsLogout: () => refusing(WithingsSession.use((session) => session.clear)),
+  YazioLogin: (credentials) => refusing(loginYazio(credentials)),
+  YazioLogout: () => refusing(YazioSession.use((session) => session.clear)),
   SyncNow: () =>
     refusing(
       Effect.all(
-        [GarminSync.use((sync) => sync.trigger), WithingsSync.use((sync) => sync.trigger)],
+        [
+          GarminSync.use((sync) => sync.trigger),
+          WithingsSync.use((sync) => sync.trigger),
+          YazioSync.use((sync) => sync.trigger),
+        ],
         { discard: true }
       )
     ),

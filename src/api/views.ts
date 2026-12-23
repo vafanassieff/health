@@ -20,6 +20,7 @@ import type { LogSource } from '../strength/log.ts'
 import { Strength } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
 import { withingsStatus } from '../withings/sync.ts'
+import { yazioStatus } from '../yazio/sync.ts'
 
 import type { NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
 
@@ -78,13 +79,14 @@ export const dashboard = Effect.gen(function* () {
 })
 export type DashboardView = Effect.Success<typeof dashboard>
 
-// The connection page: Garmin's session and syncs, and Withings with the callback to register
-// in its developer app, exactly
+// The connection page: Garmin's session and syncs, Withings with the callback to register in its
+// developer app, exactly, and Yazio (null: not shown)
 export const connections = (origin: string) =>
-  Effect.all({ garmin: garminView, withings: withingsStatus }).pipe(
-    Effect.map(({ garmin, withings }) => ({
+  Effect.all({ garmin: garminView, withings: withingsStatus, yazio: yazioStatus }).pipe(
+    Effect.map(({ garmin, withings, yazio }) => ({
       ...garmin,
       withings: { ...withings, redirect_uri: `${origin}/withings/callback` },
+      yazio,
     }))
   )
 export type ConnectionsView = Effect.Success<ReturnType<typeof connections>>

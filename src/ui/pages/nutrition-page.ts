@@ -9,6 +9,7 @@ import type { NutritionView } from '../../nutrition/nutrition.ts'
 import { LEAN_WINDOW_DAYS } from '../../nutrition/peak.ts'
 import { LineChart } from '../charts/line-chart.ts'
 import { shortDay } from '../charts/shared.ts'
+import { EatenSection } from '../nutrition/eaten-section.ts'
 import { IdeasSection } from '../nutrition/ideas-section.ts'
 import { LeversCard, PeakCard } from '../nutrition/peak-section.ts'
 import { SupplementsSection } from '../nutrition/supplements-section.ts'
@@ -18,7 +19,8 @@ import { GetNutrition } from '../queries/get-nutrition.ts'
 import { AppRoute } from '../routes.ts'
 
 // Weight and nutrition: today's target from the day's type, the weight trend against the plan
-// agreed with the coach and the phase; a day of meal ideas for the target; today's supplements and
+// agreed with the coach and the phase; what was eaten (the Yazio diary) against the target, today
+// and the week; a day of meal ideas for the target; today's supplements and
 // their nutrients against their upper limits; the weigh-ins with their 7-day mean and the deficit's
 // corridor; the peak weight and its levers; then fat and muscle. The plan is
 // data/nutrition/plan.json (the MCP's set_nutrition_plan), the supplements
@@ -68,6 +70,7 @@ const Loaded = <M>(h: Html.H<M>, view: NutritionView) => {
     h.div
       .class('grid cols-3')
       .children(TargetCard(h, view), TrendCard(h, view), PhaseCard(h, view)),
+    EatenSection(h, { eaten: view.eaten, days: view.eaten_days, target: view.target }),
     IdeasSection(h, { ideas: view.ideas, target: view.target, type: view.day.type }),
     SupplementsSection(h, view.supplements),
     h.section

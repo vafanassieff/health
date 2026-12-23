@@ -8,8 +8,8 @@ import type { NutritionPlan } from './plan.ts'
 
 // The levers toward the peak weight, without I/O: each with its number from the user's own data
 // over its window, its expected effect when it is energy, and a plain French sentence; the ones
-// the data shows room on first. Meals are not recorded: a lever on them says so rather than
-// pretend to measure a gap.
+// the data shows room on first. They do not read what was eaten (eaten.ts, an optional diary): a
+// lever on the meals is untracked rather than pretend to measure a gap.
 
 // Running, a kcal a km: the coach's figure (about 1 kcal per kg of body weight per km)
 const KCAL_PER_KM = 75
@@ -103,8 +103,8 @@ interface Measured {
   readonly to: string
 }
 
-// room: the data shows room; fine: it shows none; untracked: what the lever acts on is not
-// recorded (meals); no-data: nothing in its window
+// room: the data shows room; fine: it shows none; untracked: what the lever acts on is not read
+// (meals); no-data: nothing in its window
 export type Lever = {
   readonly key: LeverKey
   // The expected effect, when it is energy
@@ -135,7 +135,7 @@ const kcalEach = (kcal: number) => {
   return { min: whole, max: whole }
 }
 
-// The days without a session: always untracked (meals are not recorded); its number, the rest
+// The days without a session: always untracked (what was eaten is not read); its number, the rest
 // days, is where the plan's deficit is made
 const restDaysLever = (activeDays: number, days: Window, restKcal: number): Lever => {
   const rest = daysIn(days) - activeDays
@@ -144,7 +144,7 @@ const restDaysLever = (activeDays: number, days: Window, restKcal: number): Leve
     status: 'untracked',
     measured: { value: rest, unit: 'jours sans séance', ...days },
     kcal_per_day: null,
-    text: `${plural(rest, 'jour')} sans séance sur ${daysIn(days)} : à ${fmt(restKcal)} kcal, ce sont eux qui font le déficit. Les repas ne sont pas suivis : ${REST_DAY_OVER_KCAL} kcal de trop un jour de repos effacent environ ${fmt((REST_DAY_OVER_KCAL / KCAL_PER_KG_FAT) * 1000)} g de graisse perdue.`,
+    text: `${plural(rest, 'jour')} sans séance sur ${daysIn(days)} : à ${fmt(restKcal)} kcal, ce sont eux qui font le déficit. ${REST_DAY_OVER_KCAL} kcal de trop un jour de repos effacent environ ${fmt((REST_DAY_OVER_KCAL / KCAL_PER_KG_FAT) * 1000)} g de graisse perdue.`,
   }
 }
 
@@ -192,7 +192,7 @@ const placeOf = (perKg: number) => {
   return perKg > PROTEIN_G_PER_KG.max ? 'au-dessus de' : 'dans'
 }
 
-// The plan's protein per kg of the weight (intake is not recorded: it judges the plan's target);
+// The plan's protein per kg of the weight (intake is not read: it judges the plan's target);
 // room under PROTEIN_G_PER_KG.min, fine in it or above it (more is no lever); no-data without a
 // weight
 const proteinLever = (
@@ -216,7 +216,7 @@ const proteinLever = (
     status: place === 'sous' ? 'room' : 'fine',
     measured: { value: perKg, unit: 'g/kg', from: weight.from, to: weight.to },
     kcal_per_day: null,
-    text: `Le plan prévoit ${fmt(proteinG)} g de protéines, ${fmt(perKg, 2)} g/kg : ${place} la fourchette qui garde le muscle en déficit (${range}). Les apports ne sont pas suivis${place === 'dans' ? ' : vise le haut les jours durs' : ''}.`,
+    text: `Le plan prévoit ${fmt(proteinG)} g de protéines, ${fmt(perKg, 2)} g/kg : ${place} la fourchette qui garde le muscle en déficit (${range}).${place === 'dans' ? ' Vise le haut les jours durs.' : ''}`,
   }
 }
 

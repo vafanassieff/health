@@ -6,8 +6,8 @@ import { parisWall } from '../days.ts'
 import type { MealRow } from '../tables.ts'
 
 // When the user eats, without I/O: one meal per file in data/meals/YYYY/ (the source of truth, as
-// every file of data/), named by the instant it was eaten, its key. What was eaten is not tracked:
-// the sleep analysis reads only when, and which meal of the day.
+// every file of data/), named by the instant it was eaten, its key. What was eaten is not in it (see
+// yazio/diary.ts): the sleep analysis reads only when, and which meal of the day.
 
 export const MEAL_KINDS = ['breakfast', 'lunch', 'snack', 'dinner'] as const
 export type MealKind = (typeof MEAL_KINDS)[number]

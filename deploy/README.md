@@ -107,7 +107,8 @@ ingest reads every file again once (a few seconds, and harmless).
 It refuses to run while the VPS's app runs (rsync `--delete` under a live writer would destroy its
 files), and for good once the cut-over is done (the VPS then owns the data).
 
-The live tokens (`garmin.json`, `withings.json`) only go with `--final`, at the cut-over.
+The live tokens (`garmin.json`, `withings.json`, `yazio.json`) only go with `--final`, at the
+cut-over.
 
 ## 5. First deploy (a test: no tokens yet, so nothing syncs)
 

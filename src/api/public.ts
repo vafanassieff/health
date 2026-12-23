@@ -46,6 +46,7 @@ import { StrengthProgramJson } from '../strength/program.ts'
 import { proposalOf, Strength, StrengthError } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
 import { withingsStatus } from '../withings/sync.ts'
+import { yazioStatus } from '../yazio/sync.ts'
 
 import { SLEEP_PERIODS } from './periods.ts'
 import { BadRequest, Day, NotFound, tool } from './tool.ts'
@@ -70,6 +71,7 @@ Tables and views:
 - journal: the user's notes (log_note): time (the instant written, its key), day (the day it is about), text, body (JSON, NULL unless the note is a pain pinned on the body map: structure (the anatomy model's id, e.g. vastus_lateralis_r), side, point [x, y, z] (metres on the model, Y up, origin between the feet, right side at -x), pain 0-10, kind, when (array), since; read it with json_extract(body, '$.pain'), body_history names the structures); one file each in data/journal/.
 - caffeine: what the user drank (log_caffeine; delete_caffeine removes a mistake): time (the instant drunk, its key), day (Paris), kind (espresso, double_espresso, double_long, filter, capsule, cappuccino, black_tea, green_tea, cola, red_bull, monster, custom), mg, note; one file each in data/caffeine/. caffeine_today and caffeine_vs_sleep estimate what is left in the body.
 - meals: when the user ate (log_meal; delete_meal removes a mistake): time (the instant eaten, its key), day (Paris), kind (breakfast, lunch, snack, dinner), note; one file each in data/meals/. sleep_insights' dinner reads it.
+- food: what the user ate, from their Yazio diary (the last 90 days, synced on its own every 30 minutes; one file per day in data/yazio/): day, id (Yazio's entry), time (when it was logged, Yazio's local YYYY-MM-DD HH:MM:SS: not reliably when it was eaten), meal (breakfast, lunch, snack, dinner), name, amount and unit (g or ml for a product, portion for a recipe, NULL for a quick entry), kcal, carb_g, protein_g, fat_g of the amount (NULL when Yazio no longer knows the product). A day without rows: nothing logged, not nothing eaten. nutrition_today's eaten sums them.
 - races are not in SQL: list_races, get_race (files in data/races/: <slug>.gpx, <slug>.json, <slug>.plan.json).
 - the nutrition plan is not in SQL: nutrition_plan, and nutrition_today for today's target and the weight trend against it (file data/nutrition/plan.json).
 - strength_sets: a strength session's active sets, in order: activity_id (activities.sport = 'strength_training'), idx, start_time, category and exercise_name (Garmin's catalog keys, find_exercises: LUNGE / DUMBBELL_BULGARIAN_SPLIT_SQUAT; NULL when the watch did not know it), reps, weight_kg, duration_s, source ('connect': Garmin Connect's exercise sets, as corrected there; else 'fit': the watch's). strength_history aggregates them.
@@ -282,7 +284,7 @@ const syncStatus = tool(
     name: 'sync_status',
     title: 'Sync status',
     description:
-      "Whether the data is fresh: the Garmin session (logged in, as whom, until when its token runs before a refresh), the sync's last runs (when, files written, warnings, error; logged_out: Garmin refused the session, the user must log in again at /garmin on the web app), when it last succeeded, the latest activity, night and weigh-in stored, the files that could not be read; withings: the Withings scale's connection (configured, user_id, saved_at) and its last sync since the app started (last: Synced, LoggedOut: the user must connect Withings again at /garmin, Failed). Check it when data looks missing or stale.",
+      "Whether the data is fresh: the Garmin session (logged in, as whom, until when its token runs before a refresh), the sync's last runs (when, files written, warnings, error; logged_out: Garmin refused the session, the user must log in again at /garmin on the web app), when it last succeeded, the latest activity, night and weigh-in stored, the files that could not be read; withings: the Withings scale's connection (configured, user_id, saved_at) and its last sync since the app started (last: Synced, LoggedOut: the user must connect Withings again at /garmin, Failed); yazio: the food diary's session (logged_in, refused: the user must log in to Yazio again at /garmin, connected_at, saved_at) and its last sync since the app started, every 30 minutes (last: Synced with days_written, the days that changed; LoggedOut; Failed: tried again at the next one), null while the nutrition part is off and no session is saved. Check it when data looks missing or stale.",
     method: 'GET',
     path: '/sync-status',
     tags: ['sync'],
@@ -294,7 +296,12 @@ const syncStatus = tool(
       Effect.gen(function* () {
         const status = yield* Tools.use((tools) => tools.syncStatus)
         const session = yield* GarminLogin.use((login) => login.status)
-        return { garmin_session: session, withings: yield* withingsStatus, ...status }
+        return {
+          garmin_session: session,
+          withings: yield* withingsStatus,
+          yazio: yield* yazioStatus,
+          ...status,
+        }
       }),
   }
 )
@@ -791,7 +798,8 @@ const nutritionToday = tool(
     description: `What the nutrition plan says today (Paris): the day's type and why (from what was done, else planned, else nothing), its target (kcal, protein, carbs per hour during a long run), the current phase, the weight trend (kg_per_week over its window, negative = losing, with the weigh-ins in it; too-few when there are not enough) and its status: on-track (losing within the plan's range), too-fast (losing more than its max: muscle and injury risk), slow (less than its min), stalled (less than stall_kg_per_week once the phase is stall_after_days old), too-few (not enough weigh-ins to say), maintenance, no-phase; and the latest weigh-in.
 Supplements: today's intakes by moment, every supplement not stopped with its schedule (dose or off today with its next dose day, upcoming with its start), and totals: each nutrient's daily average from totals.from (once every supplement not stopped has started) with its upper limit (scope supplements = from supplements alone, total = food included), status over / under / no-limit, and a caution where one applies.
 Peak: the lean mass of the last 14 days' weigh-ins with a fat % (weight × (1 - fat %), the Withings impedance scale: its fat % is ±5 points, bia_kg is the peak range under that error), the peak weight range at 10-13 % body fat assuming the lean mass is kept (10 % is the floor: never aim below it; low energy availability, RED-S, is the risk under it), and the plan's target_kg as the near target; each with its gap and, at the plan's loss per week, the weeks and dates (fastest, slowest) and where they fall against the current deficit phase's end (deficit: within = both dates before it, fastest-only = only the fastest, after = neither; null outside a deficit phase). too-few: fewer than 3 weigh-ins with a fat %; no-weigh-in: none in 14 days.
-Levers, ranked (room, then untracked, then fine, then no-data; the biggest kcal effect first): rest days (days without a session in the 28 before today; meals are not recorded), breakfast (the pastry swap), batch-cooking (one more portion at dinner for the next day's office lunch), frozen-veg (plain frozen vegetables, legumes in place of pasta), snack (a late-afternoon snack out of dinner's share, then a light dinner well before bed), protein (the plan's g per kg of weight), strength (sessions in the 8 full weeks before this one, 2 a week wanted), running (km a week over those weeks against a first marathon plan's 24 km first week), steps (a day over the 28 days), sleep (hours a night over 28 nights, and bedtimes after 00:30 Paris time); each with its measured value and window, its kcal_per_day effect when it is energy, and a French sentence.
+Levers, ranked (room, then untracked, then fine, then no-data; the biggest kcal effect first): rest days (days without a session in the 28 before today; the levers do not read the diary), breakfast (the pastry swap), batch-cooking (one more portion at dinner for the next day's office lunch), frozen-veg (plain frozen vegetables, legumes in place of pasta), snack (a late-afternoon snack out of dinner's share, then a light dinner well before bed), protein (the plan's g per kg of weight), strength (sessions in the 8 full weeks before this one, 2 a week wanted), running (km a week over those weeks against a first marathon plan's 24 km first week), steps (a day over the 28 days), sleep (hours a night over 28 nights, and bedtimes after 00:30 Paris time); each with its measured value and window, its kcal_per_day effect when it is energy, and a French sentence.
+Eaten: today's Yazio diary (the food table): logged (false: nothing logged, not nothing eaten), its kcal, carb_g, protein_g and fat_g, and its meals (breakfast, lunch, snack, dinner: their totals and entries: name, amount, unit, nutrients); eaten_days: the week up to today, oldest first, the same totals per day. Compare them with target (kcal, protein); today is not over.
 Ideas: a day of breakfast, lunch, snack and dinner for today's day type from a small catalogue (per-100 g kcal and protein from the ANSES CIQUAL table; no oven, lunches boxed for the office microwave), its portions scaled (scale, ${SCALE.min} to ${SCALE.max} of the recipes' own) to within ${KCAL_TOLERANCE * 100} % of the target's kcal with at least its protein: each meal's slot, name, portions (food key and g), kcal and protein_g, the day's kcal and protein_g (the sums of the meals'; a long day's carbs during the run are not in them); kind none when no combination fits. ${NUTRITION_MODEL}`,
     method: 'GET',
     path: '/nutrition/today',

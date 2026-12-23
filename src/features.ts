@@ -19,7 +19,8 @@ export const DEFAULT_THEME: Theme = 'classic'
 // - sleep: the analysis of the nights and the meal log (sleep_insights, log_meal)
 // - caffeine: the caffeine tracker (/cafe)
 // - races: the target races, their courses in 3D and their pacing (/races), courses on the watch
-// - nutrition: the nutrition plan, the weight trend and the supplements (/nutrition)
+// - nutrition: the nutrition plan, the weight trend, the supplements and the food diary
+//   (/nutrition)
 // - strength: the strength programme, its session player and logbook (/renfo)
 export const FEATURES = [
   'today',

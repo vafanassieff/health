@@ -737,6 +737,8 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
         })
         expect(Arr.sort(Rec.keys(data as object), Order.String)).toStrictEqual([
           'day',
+          'eaten',
+          'eaten_days',
           'ideas',
           'latest',
           'levers',
@@ -748,8 +750,10 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           'today',
           'trend',
         ])
-        // No weigh-in, no supplement file: said, not guessed; a rest day's meal ideas
+        // No weigh-in, no supplement file, no diary: said, not guessed; a rest day's meal ideas
         expect(data).toMatchObject({
+          eaten: { day: today, logged: false, meals: [] },
+          eaten_days: { length: 7 },
           ideas: { kind: 'day', meals: [{ slot: 'breakfast' }, {}, {}, { slot: 'dinner' }] },
           peak: { kind: 'no-weigh-in' },
           supplements: { moments: [], items: [], totals: { nutrients: [] } },
@@ -1067,6 +1071,24 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
           })
         )
         expect((yield* request('/api/caffeine/today')).status).toBe(200)
+      })
+    )
+
+    test.effect("leaves Yazio out of the sync's status without the nutrition part", () =>
+      Effect.gen(function* () {
+        expect(yield* call('sync_status', {})).toMatchObject({
+          isError: false,
+          data: { yazio: { logged_in: false, refused: false, last: null } },
+        })
+        yield* withFeatures(
+          Arr.filter(FEATURES, (feature) => feature !== 'nutrition'),
+          Effect.gen(function* () {
+            expect(yield* call('sync_status', {})).toMatchObject({
+              isError: false,
+              data: { yazio: null },
+            })
+          })
+        )
       })
     )
   })

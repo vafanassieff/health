@@ -481,6 +481,41 @@ export interface MealRow {
 
 export const meals = table<MealRow>()('meals', ['time', 'day', 'kind', 'note'])
 
+// What the user ate: an entry of their Yazio diary each, one file per day in data/yazio/ (see
+// yazio/diary.ts); rebuilt whenever one of them changes or goes
+export interface FoodRow {
+  // The diary's day
+  readonly day: string
+  // Yazio's id of the entry
+  readonly id: string
+  // When it was logged, Yazio's local YYYY-MM-DD HH:MM:SS
+  readonly time: string
+  readonly meal: MealKind
+  readonly name: string
+  // In `unit`: g or ml (a product), portion (a recipe); null for a quick entry
+  readonly amount: number | null
+  readonly unit: string | null
+  // Of the amount eaten; null when Yazio no longer knows the product or the recipe
+  readonly kcal: number | null
+  readonly carb_g: number | null
+  readonly protein_g: number | null
+  readonly fat_g: number | null
+}
+
+export const food = table<FoodRow>()('food', [
+  'day',
+  'id',
+  'time',
+  'meal',
+  'name',
+  'amount',
+  'unit',
+  'kcal',
+  'carb_g',
+  'protein_g',
+  'fat_g',
+])
+
 // Every file of data/ ingested: one whose size and mtime have not changed is not read again
 export interface RawFileRow {
   readonly path: string

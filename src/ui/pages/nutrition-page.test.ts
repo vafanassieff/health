@@ -7,6 +7,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { over } from '../../../test/over.ts'
 import { Refused } from '../../api/rpcs.ts'
 import { addDays } from '../../days.ts'
+import type { FoodEntry } from '../../nutrition/eaten.ts'
 import { leverWindows } from '../../nutrition/levers.ts'
 import { nutritionView } from '../../nutrition/nutrition.ts'
 import type { NutritionView } from '../../nutrition/nutrition.ts'
@@ -18,7 +19,7 @@ import { apiOf } from '../testing.ts'
 
 import { NutritionPage } from './nutrition-page.ts'
 
-// The nutrition page on a test host, over made-up weigh-ins, sessions and supplements
+// The nutrition page on a test host, over made-up weigh-ins, sessions, supplements and diary
 
 const TODAY = '2026-12-10'
 
@@ -69,6 +70,18 @@ const SUPPLEMENTS: ReadonlyArray<Supplement> = [
   },
 ]
 
+const entry = (fields: Pick<FoodEntry, 'meal' | 'name'> & Partial<FoodEntry>): FoodEntry => ({
+  day: TODAY,
+  time: `${TODAY} 08:00:00`,
+  amount: 100,
+  unit: 'g',
+  kcal: 350,
+  carb_g: 60,
+  protein_g: 10,
+  fat_g: 5,
+  ...fields,
+})
+
 const viewOf = (change: Partial<Parameters<typeof nutritionView>[0]> = {}): NutritionView =>
   nutritionView({
     plan: DEFAULT_PLAN,
@@ -87,6 +100,7 @@ const viewOf = (change: Partial<Parameters<typeof nutritionView>[0]> = {}): Nutr
       nights: [],
     },
     windows: leverWindows(TODAY),
+    food: [],
     ...change,
   })
 
@@ -167,6 +181,91 @@ describe('NutritionPage', () => {
       yield* play
         .expect(Locator.text('Ensuite : Maintien du 01/02/2027 au 11/04/2027 (Marathon de Paris)'))
         .toExist()
+    })
+  )
+
+  test.effect('shows what was eaten today, meal by meal, against the target, and the week', () =>
+    Effect.gen(function* () {
+      const play = yield* pageOf(
+        Effect.succeed(
+          viewOf({
+            food: [
+              entry({ day: '2026-12-08', meal: 'dinner', name: 'Pâtes', kcal: 900 }),
+              entry({ meal: 'breakfast', name: 'Flocons d’avoine', amount: 80, kcal: 296 }),
+              // Yazio no longer knows it
+              entry({
+                meal: 'breakfast',
+                name: 'Aliment inconnu de Yazio',
+                kcal: null,
+                carb_g: null,
+                protein_g: null,
+                fat_g: null,
+              }),
+              entry({ meal: 'lunch', name: 'Curry', amount: 1.5, unit: 'portion', kcal: 600 }),
+              entry({ meal: 'snack', name: 'Barre', amount: null, unit: null, kcal: 200 }),
+              entry({ meal: 'dinner', name: 'Soupe', amount: 2, unit: 'portion', kcal: 150 }),
+            ],
+          })
+        )
+      ).play
+      const eaten = section('Mangé')
+      const inEaten = (locator: Locator.Locator) => Locator.inside(eaten, locator)
+      yield* play.expect(inEaten(Locator.className('value'))).toHaveText('1 246/ 1 900 kcal')
+      yield* play
+        .expect(inEaten(Locator.text('reste ', { exact: false })))
+        .toHaveText('reste 654 kcal · protéines 40 / 130 g · glucides 240 g · lipides 20 g')
+      const meals = inEaten(Locator.className('moments'))
+      assert.deepStrictEqual(
+        Arr.map(play.root.all(Locator.inside(meals, Locator.tag('div'))), Locator.textOf),
+        [
+          'Petit-déjeuner · 296\u00A0kcalFlocons d’avoine · 80\u00A0g · 296 kcalAliment inconnu de Yazio · 100\u00A0g · ? kcal',
+          'Déjeuner · 600\u00A0kcalCurry · 1,5\u00A0portion · 600 kcal',
+          'Collation · 200\u00A0kcalBarre · 200 kcal',
+          'Dîner · 150\u00A0kcalSoupe · 2\u00A0portions · 150 kcal',
+        ]
+      )
+      assert.deepStrictEqual(Arr.map(play.root.all(inEaten(Locator.tag('th'))), Locator.textOf), [
+        'Jour',
+        'kcal',
+        'Protéines',
+        'Glucides',
+        'Lipides',
+      ])
+      assert.deepStrictEqual(
+        Arr.map(play.root.all(inEaten(Locator.tag('tr'))), Locator.textOf).slice(1, 4),
+        ['jeu. 10 déc.1\u202F24640 g240 g20 g', 'mer. 9 déc.––––', 'mar. 8 déc.90010 g60 g5 g']
+      )
+      yield* play.expect(inEaten(Locator.tag('tr'))).toHaveCount(8)
+    })
+  )
+
+  test.effect('tells a day over the target', () =>
+    Effect.gen(function* () {
+      const food = [entry({ meal: 'dinner', name: 'Raclette', kcal: 2000 })]
+      const play = yield* pageOf(Effect.succeed(viewOf({ food }))).play
+      yield* play.expect(Locator.text('100 kcal au-dessus', { exact: false })).toExist()
+    })
+  )
+
+  test.effect('never tells a day not logged as one without eating', () =>
+    Effect.gen(function* () {
+      const yesterday = [entry({ day: '2026-12-09', meal: 'dinner', name: 'Pâtes' })]
+      const today = yield* pageOf(Effect.succeed(viewOf({ food: yesterday }))).play
+      const eaten = section('Mangé')
+      yield* today
+        .expect(Locator.inside(eaten, Locator.className('tile')))
+        .toHaveText('Aujourd’hui–/ 1 900 kcalRien de noté aujourd’hui.')
+
+      const week = yield* pageOf(Effect.succeed(viewOf())).play
+      yield* week.expect(Locator.inside(eaten, Locator.className('tile'))).toBeAbsent()
+      yield* week
+        .expect(Locator.inside(eaten, Locator.className('note')))
+        .toHaveText(
+          'Rien de noté dans Yazio ces 7 derniers jours. Connecte Yazio pour voir ici ce que tu manges.'
+        )
+      yield* week
+        .expect(HtmlLocator.role('link', { name: 'Connecte Yazio' }))
+        .toHaveAttribute('href', '/garmin')
     })
   )
 

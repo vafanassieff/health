@@ -27,6 +27,8 @@ import { Strength } from './strength/strength.ts'
 import { Tools } from './tools.ts'
 import { WithingsSession } from './withings/session.ts'
 import { WithingsSync } from './withings/sync.ts'
+import { YazioSession } from './yazio/session.ts'
+import { YazioSync } from './yazio/sync.ts'
 
 // The app's layers, composed once: the server, the CLIs, scripts and tests pick the part they need.
 // Each part leaves the platform (files, child processes, HTTP) and the config open, so a test gives
@@ -55,10 +57,16 @@ export const Withings = WithingsSync.layer.pipe(
   Layer.provideMerge(Storage)
 )
 
-// Everything the server runs: Garmin, Withings, the MCP's and the web pages' queries, the journal,
-// the caffeine tracker, the meal log, the races (their files, the elevation tiles, and the map
-// areas downloaded from IGN), the nutrition plan and the weight trend, the strength programme, its
-// sessions and logbook, the anatomy model of the body map, the password and the MCP's OAuth
+// The Yazio account (a food diary): the same
+export const Yazio = YazioSync.layer.pipe(
+  Layer.provideMerge(YazioSession.layer),
+  Layer.provideMerge(Storage)
+)
+
+// Everything the server runs: Garmin, Withings, Yazio, the MCP's and the web pages' queries, the
+// journal, the caffeine tracker, the meal log, the races (their files, the elevation tiles, and the
+// map areas downloaded from IGN), the nutrition plan and the weight trend, the strength programme,
+// its sessions and logbook, the anatomy model of the body map, the password and the MCP's OAuth
 // server. A layer is built once however many parts use it: Storage is one SQLite connection, the
 // only writer.
 export const Services = Layer.mergeAll(
@@ -77,6 +85,7 @@ export const Services = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(Garmin),
   Layer.provideMerge(Withings),
+  Layer.provideMerge(Yazio),
   // The caffeine tracker's bedtime is the sleep analysis's
   Layer.provideMerge(Stats.layer),
   Layer.provideMerge(Strength.layer),
@@ -90,6 +99,12 @@ export const Services = Layer.mergeAll(
 // The server's layer, on Node
 export const App = Services.pipe(Layer.provideMerge(Platform))
 
-// The background jobs: the Garmin and Withings syncs every hour (each ingests what it wrote),
-// and the ingest of data/ every 5 minutes for what lands there otherwise (an export's backfill)
-export const Jobs = Layer.mergeAll(GarminSync.scheduler, WithingsSync.scheduler, Ingest.scheduler)
+// The background jobs: the Garmin and Withings syncs every hour, Yazio's every 30 minutes (each
+// ingests what it wrote), and the ingest of data/ every 5 minutes for what lands there otherwise
+// (an export's backfill)
+export const Jobs = Layer.mergeAll(
+  GarminSync.scheduler,
+  WithingsSync.scheduler,
+  YazioSync.scheduler,
+  Ingest.scheduler
+)

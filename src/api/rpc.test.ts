@@ -1,9 +1,10 @@
 import { describe, expect, layer } from '@effect/vitest'
-import { Context, Effect, Layer, Array as Arr } from 'effect'
+import { Context, Effect, Layer, Array as Arr, String as Str } from 'effect'
 import { FetchHttpClient, HttpRouter } from 'effect/http'
 import { RpcClient, RpcSerialization, RpcTest } from 'effect/rpc'
 
 import { testLayer } from '../../test/fixtures.ts'
+import { fakeGarmin, json } from '../../test/garmin.ts'
 import { over } from '../../test/over.ts'
 import { Services } from '../app.ts'
 import { SlugSchema } from '../races/slug.ts'
@@ -14,7 +15,16 @@ import { WebRpcs } from './rpcs.ts'
 
 // The pages' calls over the app's services on an empty test database, by both of their ways: in
 // process, as the server's own render calls them, and over /rpc, as the browser does.
-const App = testLayer(Layer.merge(Services, Settings.layer))
+const App = testLayer(
+  Layer.merge(Services, Settings.layer),
+  // Nothing is asked of the outside but Yazio's tokens, against one password
+  fakeGarmin(({ url, body }) => {
+    expect(url.href).toBe('https://yzapi.yazio.com/v15/oauth/token')
+    return Str.includes('"yazio-password"')(body)
+      ? json({ access_token: 'access', refresh_token: 'refresh', expires_in: 172_800 })
+      : json({ error: 'invalid_grant' }, { status: 400 })
+  }).layer
+)
 
 // /rpc as the server answers it, over the app's services
 class Server extends Context.Service<Server, (request: Request) => Promise<Response>>()(
@@ -138,6 +148,23 @@ layer(Server.layer.pipe(Layer.provideMerge(App)), { excludeTestServices: true })
         yield* run(client, (api) => api.DeleteCaffeine({ time: intake.time }))
         const after = yield* run(client, (api) => api.Dashboard())
         expect(after.caffeine.intakes).toStrictEqual([])
+      })
+    )
+
+    test.effect('logs in to Yazio and out, on the page with the nutrition part', () =>
+      Effect.gen(function* () {
+        const yazio = run(client, (api) => Effect.map(api.Connections(), (page) => page.yazio))
+        const login = (password: string) =>
+          run(client, (api) => api.YazioLogin({ email: 'ada@example.com', password }))
+        expect(yield* yazio).toBeNull()
+        yield* run(client, (api) => api.SaveSettings({ theme: 'classic', features: ['nutrition'] }))
+        expect(yield* yazio).toMatchObject({ logged_in: false })
+        expect(yield* login('not-the-password')).toBe('refused')
+        expect(yield* login('yazio-password')).toBe('connected')
+        expect(yield* yazio).toMatchObject({ logged_in: true, refused: false, last: null })
+        yield* run(client, (api) => api.YazioLogout())
+        expect(yield* yazio).toMatchObject({ logged_in: false })
+        yield* run(client, (api) => api.SaveSettings({ theme: 'classic', features: [] }))
       })
     )
 

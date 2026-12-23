@@ -5,7 +5,10 @@ import { describe, test } from 'vitest'
 import { fitRun, put, rows, sql, testLayer } from '../../test/fixtures.ts'
 import { addDays, monthEnd, parisToday } from '../days.ts'
 import { Ingest, Storage } from '../ingest.ts'
+import { foodPath } from '../yazio/diary.ts'
 
+import { eatenDays, eatenOn } from './eaten.ts'
+import type { FoodEntry } from './eaten.ts'
 import { leverWindows } from './levers.ts'
 import { leverFactsOn, Nutrition, nutritionView } from './nutrition.ts'
 import { DEFAULT_PLAN } from './plan.ts'
@@ -34,6 +37,19 @@ const putWeighIns = (weighIns: ReadonlyArray<readonly [string, number]>) =>
 
 const NO_FACTS = { active_days: 0, strength_sessions: 0, running_km: 0, steps: [], nights: [] }
 
+// An entry of the diary: 10.4 g of protein, 30 of carbs and 5 of fat, but for what is given
+const entry = (
+  fields: Pick<FoodEntry, 'day' | 'time' | 'meal' | 'kcal'> & Partial<FoodEntry>
+): FoodEntry => ({
+  name: 'Riz',
+  amount: 100,
+  unit: 'g',
+  carb_g: 30,
+  protein_g: 10.4,
+  fat_g: 5,
+  ...fields,
+})
+
 describe('nutritionView', () => {
   test('judges the trend in the phase today falls in, from that phase’s start', () => {
     const view = nutritionView({
@@ -55,6 +71,7 @@ describe('nutritionView', () => {
       supplements: [],
       facts: NO_FACTS,
       windows: leverWindows('2026-11-24'),
+      food: [],
     })
     expect(view).toMatchObject({
       day: { type: 'rest' },
@@ -107,6 +124,7 @@ describe('nutritionView', () => {
       supplements: [],
       facts: NO_FACTS,
       windows: leverWindows('2026-11-24'),
+      food: [],
     })
     expect(view.peak.kind).toBe('no-weigh-in')
     expect(
@@ -114,6 +132,61 @@ describe('nutritionView', () => {
     ).toMatchObject({
       measured: { from: '2026-10-01', to: '2026-10-01' },
     })
+  })
+})
+
+describe('eatenOn, eatenDays', () => {
+  const food = [
+    entry({ day: '2026-11-22', time: '2026-11-22 19:30:00', meal: 'dinner', kcal: 900 }),
+    entry({ day: '2026-11-24', time: '2026-11-24 08:05:00', meal: 'breakfast', kcal: 410.4 }),
+    // Yazio no longer knows it
+    entry({
+      day: '2026-11-24',
+      time: '2026-11-24 08:10:00',
+      meal: 'breakfast',
+      kcal: null,
+      carb_g: null,
+      protein_g: null,
+      fat_g: null,
+    }),
+    entry({ day: '2026-11-24', time: '2026-11-24 12:40:00', meal: 'lunch', kcal: 620.3 }),
+  ]
+
+  test('sums a day by meal, an entry without nutrients for nothing', () => {
+    expect(eatenOn(food, '2026-11-24')).toStrictEqual({
+      day: '2026-11-24',
+      logged: true,
+      kcal: 1031,
+      carb_g: 60,
+      protein_g: 21,
+      fat_g: 10,
+      meals: [
+        {
+          meal: 'breakfast',
+          kcal: 410,
+          carb_g: 30,
+          protein_g: 10,
+          fat_g: 5,
+          entries: food.slice(1, 3),
+        },
+        { meal: 'lunch', kcal: 620, carb_g: 30, protein_g: 10, fat_g: 5, entries: food.slice(3) },
+      ],
+    })
+  })
+
+  test('tells a day not logged from one eaten, over the week up to today', () => {
+    expect(
+      Arr.map(eatenDays(food, '2026-11-24'), ({ day, logged, kcal }) => [day, logged, kcal])
+    ).toStrictEqual([
+      ['2026-11-18', false, 0],
+      ['2026-11-19', false, 0],
+      ['2026-11-20', false, 0],
+      ['2026-11-21', false, 0],
+      ['2026-11-22', true, 900],
+      ['2026-11-23', false, 0],
+      ['2026-11-24', true, 1031],
+    ])
+    expect(eatenOn([], '2026-11-24')).toMatchObject({ logged: false, meals: [] })
   })
 })
 
@@ -191,6 +264,41 @@ layer(TestLayer, { excludeTestServices: true })('Nutrition', (test) => {
         })
         expect(view.latest).toMatchObject({ day: today, weight_kg: 69.5 })
       })
+  )
+
+  test.effect('reads the diary of the week up to today, by the day files', () =>
+    Effect.gen(function* () {
+      const today = yield* parisToday
+      const putDay = (day: string, kcal: number) =>
+        put(foodPath(day), {
+          day,
+          totals: { kcal, carb_g: 30, protein_g: 10, fat_g: 5 },
+          items: [
+            {
+              id: 'e1',
+              time: `${day} 12:40:00`,
+              meal: 'lunch',
+              name: 'Riz',
+              amount: 100,
+              unit: 'g',
+              nutrients: { kcal, carb_g: 30, protein_g: 10, fat_g: 5 },
+            },
+          ],
+          fetched_at: `${day}T12:00:00.000Z`,
+        })
+      yield* putDay(today, 350)
+      yield* putDay(addDays(today, -6), 500)
+      yield* putDay(addDays(today, -7), 700)
+      yield* Ingest.use((ingest) => ingest.run())
+      const view = yield* Nutrition.use((nutrition) => nutrition.view(90))
+      expect(view.eaten).toMatchObject({
+        day: today,
+        logged: true,
+        kcal: 350,
+        meals: [{ meal: 'lunch', entries: [{ name: 'Riz', amount: 100, unit: 'g' }] }],
+      })
+      expect(Arr.map(view.eaten_days, (day) => day.kcal)).toStrictEqual([500, 0, 0, 0, 0, 0, 350])
+    })
   )
 })
 

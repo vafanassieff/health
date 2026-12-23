@@ -15,7 +15,7 @@ import { apiOf } from '../testing.ts'
 import { GarminPage } from './garmin-page.ts'
 
 // The connection page: the Garmin login (email, password, then the code), the syncs it starts
-// and follows, the session forgotten, and Withings beside
+// and follows, the session forgotten, and Withings beside (Yazio's card has its own test)
 
 const loggedOut: ConnectionsView = {
   session: {
@@ -35,6 +35,7 @@ const loggedOut: ConnectionsView = {
     last: null,
     redirect_uri: 'https://health.example/withings/callback',
   },
+  yazio: null,
 }
 
 const run = (started_at: string, rest: Partial<SyncRunView> = {}): SyncRunView => ({
@@ -889,6 +890,28 @@ describe('GarminPage', () => {
         }).pipe(Effect.scoped, over(layer))
       })
     )
+  })
+
+  test.effect('shows Yazio when the server gives it', () => {
+    const { layer, server } = serverOf(loggedIn)
+    return Effect.gen(function* () {
+      const without = yield* pageAt()
+      yield* without.expect(cardOf('Yazio')).toBeAbsent()
+      server.view = {
+        ...loggedIn,
+        yazio: {
+          logged_in: false,
+          refused: false,
+          connected_at: null,
+          saved_at: null,
+          last: null,
+        },
+      }
+      const play = yield* pageAt()
+      yield* play
+        .expect(Locator.inside(cardOf('Yazio'), Locator.className('status')))
+        .toHaveText('Non connecté')
+    }).pipe(over(layer))
   })
 
   test.effect('waits for the connection', () =>

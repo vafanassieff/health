@@ -33,7 +33,7 @@ const FEATURE_LABELS: Record<Feature, { readonly name: string; readonly about: s
   },
   nutrition: {
     name: 'Nutrition',
-    about: 'Le plan alimentaire, la tendance du poids, les compléments.',
+    about: 'Le plan alimentaire, la tendance du poids, les compléments, le journal Yazio.',
   },
   strength: { name: 'Renfo', about: 'Le programme de renforcement, ses séances et son carnet.' },
 }

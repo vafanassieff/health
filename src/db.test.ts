@@ -20,6 +20,7 @@ const DRIZZLE = [
   '20261124162155_caffeine',
   '20261127130926_meals',
   '20261129230900_strength_log',
+  '20261217102659_food',
 ]
 
 // The ids and names effect/sql files them under
@@ -32,6 +33,7 @@ const MIGRATED = [
   { migration_id: 6, name: 'caffeine' },
   { migration_id: 7, name: 'meals' },
   { migration_id: 8, name: 'strength_log' },
+  { migration_id: 10, name: 'food' },
 ]
 
 const TABLES = [
@@ -39,6 +41,7 @@ const TABLES = [
   'body',
   'caffeine',
   'daily',
+  'food',
   'journal',
   'laps',
   'meals',
@@ -120,6 +123,7 @@ const stateOf = Effect.fn(function* (path: string) {
     }>`SELECT migration_id, name, created_at FROM effect_sql_migrations ORDER BY migration_id`,
     daily: yield* sql`SELECT day, recovery_time_h, steps FROM daily ORDER BY day`,
     syncRuns: yield* sql`SELECT id, started_at, ok, logged_out, account FROM sync_runs ORDER BY id`,
+    food: yield* sql`SELECT day, id, name, kcal FROM food ORDER BY day, id`,
   }
 }, Effect.scoped)
 
@@ -186,7 +190,9 @@ describe('Database.connect', () => {
         path,
         DRIZZLE,
         `INSERT INTO daily (day, recovery_time_h, steps) VALUES ('2026-11-30', 81, 9000);
-         INSERT INTO journal (time, day, text) VALUES ('2026-11-30T07:00:00.000Z', '2026-11-30', 'kept');`
+         INSERT INTO journal (time, day, text) VALUES ('2026-11-30T07:00:00.000Z', '2026-11-30', 'kept');
+         INSERT INTO food (day, id, time, meal, name, kcal)
+           VALUES ('2026-12-17', 'e1', '2026-12-17 08:05:00', 'breakfast', 'Riz', 350);`
       )
 
       const state = yield* stateOf(path)
@@ -198,6 +204,8 @@ describe('Database.connect', () => {
       )
       expect(state.migrated).toMatchObject(MIGRATED)
       expect(state.daily).toStrictEqual([{ day: '2026-11-30', recovery_time_h: 81, steps: 9000 }])
+      // The table is drizzle's, its rows kept
+      expect(state.food).toStrictEqual([{ day: '2026-12-17', id: 'e1', name: 'Riz', kcal: 350 }])
 
       expect(yield* stateOf(path)).toStrictEqual(state)
     }).pipe(over(NodeServices.layer))
