@@ -451,13 +451,13 @@ const WithingsCard = (
             .class('row')
             .style({ marginTop: '12px' })
             .children(
-              // A plain form: the server sends the browser on to Withings
-              h.form.attrs({ method: 'get', action: '/withings/connect' }).children(
-                h.button
-                  .class('primary')
-                  .attr('type', 'submit')
-                  .children(view.user_id === null ? 'Connecter Withings' : 'Reconnecter Withings')
-              ),
+              // The server sends the browser on to Withings: a link out of the pages' router, not a
+              // form, whose redirect the CSP's form-action 'self' would stop
+              h.a
+                .class('cta')
+                .attrs({ href: '/withings/connect', rel: 'external' })
+                .style({ margin: '0' })
+                .children(view.user_id === null ? 'Connecter Withings' : 'Reconnecter Withings'),
               view.user_id !== null &&
                 h.button
                   .class('secondary')
