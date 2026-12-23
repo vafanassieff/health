@@ -39,7 +39,7 @@ describe('StrengthSessionPage', () => {
   test.effect('waits for its session, under its title and the way back', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(StrengthSessionPage, { route })
-      assert.strictEqual(play.root.head().title, 'Séance')
+      assert.strictEqual(play.root.head().title, 'Séance de renfo')
       yield* play.expect(Locator.tag('main')).toHaveAttribute('class', 'seance-page')
       yield* play
         .expect(HtmlLocator.role('link', { name: '← Renfo' }))

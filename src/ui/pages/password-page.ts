@@ -32,7 +32,7 @@ export const PasswordPage = Html.component({
       h.p
         .class('sub')
         .children(
-          'Celui du site et du MCP. Le changer déconnecte tes autres navigateurs, et le MCP devra prendre le nouveau.'
+          'Celui du site et de Claude. Le changer déconnecte tes autres navigateurs, et Claude devra se reconnecter avec le nouveau.'
         ),
       h.section
         .class('card')

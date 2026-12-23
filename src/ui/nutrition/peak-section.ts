@@ -149,7 +149,7 @@ const LEVER_TITLE: Record<LeverKey, string> = {
   snack: 'Collation de fin d’après-midi',
   protein: 'Protéines',
   strength: 'Renforcement',
-  running: 'Volume de course',
+  running: 'Volume de course à pied',
   steps: 'Pas au quotidien',
   sleep: 'Sommeil',
 }

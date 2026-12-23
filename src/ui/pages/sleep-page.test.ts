@@ -11,13 +11,13 @@ import type { Feature } from '../../features.ts'
 import type { SleepSpan, SleepView } from '../../stats.ts'
 import { App } from '../app.ts'
 import { AppRoute } from '../routes.ts'
-import { insightsOf, mealOf, sleepViewOf, TODAY, trackerOf } from '../sleep/testing.ts'
+import { insightsOf, mealOf, sleepViewOf, trackerOf } from '../sleep/testing.ts'
 import { apiOf } from '../testing.ts'
 
 import { SleepPage } from './sleep-page.ts'
 
-// The sleep page on a test host: its states, the period it asks, and the analysis with its meal
-// card, there only while the sleep part is on
+// The sleep page on a test host: its states, the period it asks, and tonight's advice with its meal
+// card, there only while the sleep part is on (what the advice rests on: analyses-page.test.ts)
 
 // The page's calls over a tracker of today's meals: the periods asked, in order
 const sleep = (
@@ -55,14 +55,14 @@ const heading = (name: string | RegExp) => HtmlLocator.role('heading', { name, l
 const chart = (name: RegExp) => HtmlLocator.role('img', { name })
 const todayMeals = HtmlLocator.role('list', { name: "Repas d'aujourd'hui" })
 
-// The original page's sections, then the analysis's
+// The original page's sections, then the advice's; the analysis is on /analyses
 const CORE = ['Dernière nuit', /^Moyennes/u, /^Phases/u, 'Horaires', 'HRV (ms)', 'Score de sommeil']
+const ADVICE = ['Conseils', 'Repas et lumière']
 const ANALYSIS = [
-  'Analyse & conseils',
-  'Repas et lumière',
   "Score selon l'heure d'endormissement",
   'Score selon la durée de sommeil',
   'Régularité',
+  'Charge de la veille et nuit',
   'Dîner et sommeil',
   'Nuits notées',
 ]
@@ -133,7 +133,7 @@ describe('SleepPage', () => {
       for (const name of CORE) {
         yield* play.expect(heading(name)).toExist()
       }
-      for (const name of ANALYSIS) {
+      for (const name of [...ADVICE, ...ANALYSIS]) {
         yield* play.expect(heading(name)).toBeAbsent()
       }
       yield* play.expect(todayMeals).toBeAbsent()
@@ -159,7 +159,7 @@ describe('SleepPage', () => {
         /^HRV :/u,
         /^Score :/u,
         /^FC au repos :/u,
-        /^Body battery au réveil :/u,
+        /^Body Battery au réveil :/u,
       ]) {
         yield* play.expect(chart(name)).toExist()
       }
@@ -218,18 +218,22 @@ describe('SleepPage', () => {
     )
   })
 
-  test.effect('adds the analysis and the meal card while the sleep part is on', () => {
+  test.effect('adds tonight’s advice and the meal card while the sleep part is on', () => {
     const { layer } = sleep(['sleep'], { meals: [mealOf('12:40', 'lunch')] })
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(SleepPage, { route: AppRoute.Sleep() })
-      for (const name of [...CORE, ...ANALYSIS]) {
+      for (const name of [...CORE, ...ADVICE]) {
         yield* play.expect(heading(name)).toExist()
+      }
+      // What the advice rests on is on /analyses
+      for (const name of ANALYSIS) {
+        yield* play.expect(heading(name)).toBeAbsent()
       }
       // Between the averages and the stages, in the page's order
       const headings = play.root.all(HtmlLocator.role('heading', { level: 2 }))
       assert.deepStrictEqual(
-        Arr.map(headings.slice(1, 10), (node) => Locator.textOf(node)),
-        ['Moyennes, 30 nuits', ...ANALYSIS, 'Phases par nuit (h)']
+        Arr.map(headings.slice(1, 5), (node) => Locator.textOf(node)),
+        ['Moyennes, 30 nuits', ...ADVICE, 'Phases par nuit (h)']
       )
 
       yield* play
@@ -243,34 +247,9 @@ describe('SleepPage', () => {
       yield* play.expect(Locator.text('Endormi à 23:00 pour un lever à 06:45.')).toExist()
       yield* play.expect(Locator.text('30 min plus tôt')).toExist()
       yield* play.expect(Locator.text('sur 6 nuits')).toExist()
-
-      // The measured bedtime bucket is charted, the one with too few nights only tabled
       yield* play
-        .expect(
-          chart(
-            /^Score de sommeil moyen selon l'heure d'endormissement : avant 23:30 82,4 \(9 nuits\) ; trop peu de nuits 23:30–00:30/u
-          )
-        )
-        .toExist()
-      const bedtime = HtmlLocator.role('table', {
-        name: "Récupération selon l'heure d'endormissement",
-      })
-      yield* play
-        .expect(HtmlLocator.role('row', { name: /^avant 23:30/u }).pipe(Locator.inside(bedtime)))
-        .toHaveText(/^avant 23:30982,4 ± 3,1–/u)
-      yield* play
-        .expect(HtmlLocator.role('row', { name: /^23:30–00:30/u }).pipe(Locator.inside(bedtime)))
-        .toHaveText(/^23:30–00:303 trop peu–/u)
-      // The plateau's row is flagged
-      yield* play.expect(Locator.text('7 h–7 h 30 · plateau')).toExist()
-      yield* play.expect(Locator.text('± 42 min')).toExist()
-      yield* play.expect(Locator.text('3 nuits, trop peu')).toExist()
-      yield* play.expect(Locator.text('+0 h 48')).toExist()
-      yield* play
-        .expect(HtmlLocator.role('table', { name: 'Nuits par soir de la semaine' }))
-        .toExist()
-      yield* play.expect(Locator.text('Aucun dîner noté', { exact: false })).toExist()
-      yield* play.expect(Locator.text('Aucune note de compléments', { exact: false })).toExist()
+        .expect(HtmlLocator.role('link', { name: 'Le détail dans Analyses' }))
+        .toHaveAttribute('href', '/analyses')
 
       // The meal card, with today's meals
       yield* play.expect(Locator.text('Dîner conseillé avant')).toExist()
@@ -278,114 +257,34 @@ describe('SleepPage', () => {
     }).pipe(over(layer))
   })
 
-  test.effect(
-    'tables the dinners, the tagged nights and the supplements once there are some',
-    () => {
-      const few = { kind: 'few', n: 2 } as const
-      const score = { kind: 'measured', n: 9, mean: 80, ci95: 2 } as const
-      const recovery = { score, hrv: few, resting_hr: few, body_battery: few, readiness: few }
-      const side = { nights: 9, score, hrv: few, resting_hr: few }
-      const { layer } = sleep(['sleep'], {
-        over: {
-          days: 90,
-          insights: insightsOf({
-            plan: {
-              kind: 'too-few',
-              missing: ['anchor'],
-              mornings: 1,
-              reason: 'Trop peu de matins.',
-            },
-            dinner: {
-              gap: [
-                {
-                  label: 'moins de 2 h',
-                  nights: 9,
-                  median_s: 26_000,
-                  from_s: null,
-                  to_s: 7200,
-                  recovery,
-                },
-              ],
-              nights: [
-                {
-                  night: TODAY,
-                  dinner: mealOf('20:00', 'dinner', '2026-03-09').time,
-                  gap_s: 6000,
-                  fast_s: null,
-                  sleep_score: 82,
-                  hrv: 61,
-                  resting_hr: 47,
-                },
-              ],
-            },
-            tags: {
-              nights: [
-                {
-                  source: 'journal',
-                  time: '2026-03-08T19:00:00.000Z',
-                  text: 'deux bières',
-                  tags: ['alcohol'],
-                  day: '2026-03-08',
-                  night: '2026-03-09',
-                  started: [],
-                  sleep_score: 71,
-                  hrv: 48,
-                  resting_hr: 52,
-                },
-                {
-                  source: 'supplements',
-                  tags: ['supplements'],
-                  day: '2026-03-01',
-                  night: '2026-03-02',
-                  started: ['magnésium'],
-                  sleep_score: null,
-                  hrv: null,
-                  resting_hr: null,
-                },
-              ],
-              supplements: {
-                kind: 'compared',
-                first_night: '2026-03-02',
-                before: side,
-                after: side,
-              },
-            },
-          }),
-        },
-      })
-      return Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(SleepPage, { route: AppRoute.Sleep() })
-        // No plan yet: its reason, once in the analysis and once in the meal card
-        yield* play.expect(Locator.text('Trop peu de matins.')).toHaveCount(2)
-        yield* play.expect(Locator.text('Fenêtre conseillée')).toBeAbsent()
-        // The period covers what the analysis reads: nothing to add
-        yield* play
-          .expect(
-            Locator.text(
-              'Sur les 23 nuits mesurées depuis le 11/12/2025 · des associations, pas des causes'
-            )
+  test.effect('says why there is no window yet, once in the advice and once in the card', () => {
+    const { layer } = sleep(['sleep'], {
+      over: {
+        days: 90,
+        insights: insightsOf({
+          plan: {
+            kind: 'too-few',
+            missing: ['anchor'],
+            mornings: 1,
+            reason: 'Trop peu de matins.',
+          },
+        }),
+      },
+    })
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SleepPage, { route: AppRoute.Sleep() })
+      yield* play.expect(Locator.text('Trop peu de matins.')).toHaveCount(2)
+      yield* play.expect(Locator.text('Fenêtre conseillée')).toBeAbsent()
+      // The period covers what the analysis reads: nothing to add
+      yield* play
+        .expect(
+          Locator.text(
+            'Sur les 23 nuits mesurées depuis le 11/12/2025 · des associations, pas des causes'
           )
-          .toExist()
-        yield* play
-          .expect(
-            HtmlLocator.role('table', {
-              name: 'Récupération selon le temps entre le dîner et le sommeil',
-            })
-          )
-          .toHaveText(/moins de 2 h980 ± 2/u)
-        const tagged = HtmlLocator.role('table', { name: 'Nuits notées : journal et compléments' })
-        yield* play.expect(tagged).toHaveText(/09\/03\/2026alcool · deux bières714852/u)
-        yield* play.expect(tagged).toHaveText(/02\/03\/2026compléments · début : magnésium–––/u)
-        yield* play
-          .expect(
-            HtmlLocator.role('table', {
-              name: "Compléments : les nuits depuis le 02/03/2026 contre les 28 jours d'avant",
-            })
-          )
-          .toHaveText(/28 jours avant980 ± 2––depuis le 02\/03\/2026980 ± 2––/u)
-      }).pipe(over(layer))
-    }
-  )
+        )
+        .toExist()
+    }).pipe(over(layer))
+  })
 
   test.effect("logs a dinner from the card: today's list reads it back", () => {
     const { layer, tracker, asked } = sleep(['sleep'])
@@ -414,7 +313,7 @@ describe('SleepPage', () => {
     return Effect.gen(function* () {
       const result = yield* ssr(SleepPage, { route: AppRoute.Sleep() })
       assert.include(result.html, 'mardi 10 mars')
-      assert.include(result.html, 'Analyse &amp; conseils')
+      assert.include(result.html, 'Conseils')
       assert.include(result.html, 'Repas et lumière')
       assert.include(result.adopted, '/SleepPage/MealCard[]')
     }).pipe(over(layer))

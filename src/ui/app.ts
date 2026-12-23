@@ -1,4 +1,4 @@
-import { Schema, Array as Arr } from 'effect'
+import { Schema, Option, Array as Arr } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html, HtmlHead } from 'effect/ui/html'
@@ -6,11 +6,12 @@ import { Html, HtmlHead } from 'effect/ui/html'
 import { DEFAULT_THEME } from '../features.ts'
 import type { Feature } from '../features.ts'
 
-import { isActive, pagesOf, tabsOf } from './nav.ts'
-import type { Page } from './nav.ts'
+import { placeOf, SETTINGS, tabsOf } from './nav.ts'
+import type { Page, Tab, TabKey } from './nav.ts'
 import { AccessPage } from './pages/access-page.ts'
 import { ActivitiesPage } from './pages/activities-page.ts'
 import { ActivityPage } from './pages/activity-page.ts'
+import { AnalysesPage } from './pages/analyses-page.ts'
 import { BodyPage } from './pages/body-page.ts'
 import { CaffeinePage } from './pages/caffeine-page.ts'
 import { GarminPage } from './pages/garmin-page.ts'
@@ -18,6 +19,7 @@ import { HomePage } from './pages/home-page.ts'
 import { LoginPage } from './pages/login-page.ts'
 import { NutritionPage } from './pages/nutrition-page.ts'
 import { PasswordPage } from './pages/password-page.ts'
+import { ProjectionsPage } from './pages/projections-page.ts'
 import { RacePage } from './pages/race-page.ts'
 import { RacesPage } from './pages/races-page.ts'
 import { RunsPage } from './pages/runs-page.ts'
@@ -29,17 +31,38 @@ import { StrengthPage } from './pages/strength-page.ts'
 import { StrengthSessionPage } from './pages/strength-session-page.ts'
 import { GetSettings } from './queries/get-settings.ts'
 import { AppRoute, BARE, FEATURE_OF } from './routes.ts'
+import { TabIcon } from './tab-icons.ts'
 
-// The app's root: the route, the chrome around the page (the header's nav; on a phone a tab bar
-// and its Plus sheet) and the page itself. The settings choose the stylesheet and which optional
-// pages exist.
+// The app's root: the route, the chrome around the page (the tabs: the header's, a phone's tab
+// bar; a tab's pages over the page; the Réglages menu) and the page itself. The settings choose
+// the stylesheet and which optional pages exist.
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
 })
 
-const PageLink = <M>(h: Html.H<M>, page: Page, path: string) => {
-  const active = isActive(page, path)
+// A tab: lit on its pages and on the pages under them (Entraînement on a session), which its own
+// address alone would not tell. The tab bar draws its icon over the label.
+const TabLink = <M>(
+  h: Html.H<M>,
+  tab: Tab,
+  options: {
+    readonly place: TabKey | 'settings' | null
+    readonly path: string
+    readonly icon: boolean
+  }
+) => {
+  const active = options.place === tab.key
+  return h.a
+    .key(tab.key)
+    .attr('href', tab.href)
+    .attr('aria-current', active ? (options.path === tab.href ? 'page' : 'true') : undefined)
+    .class(active && 'active')
+    .children(options.icon && TabIcon(h, tab.key), tab.label)
+}
+
+const PageLink = <M>(h: Html.H<M>, page: Page, current: AppRoute['_tag']) => {
+  const active = page.route === current
   return h.a
     .key(page.href)
     .attr('href', page.href)
@@ -48,6 +71,17 @@ const PageLink = <M>(h: Html.H<M>, page: Page, path: string) => {
     .children(page.label)
 }
 
+// A tab's pages (Séances · Sorties · Renfo, Sommeil · Corps, Poids & repas · Café, Objectifs ·
+// Projections · Analyses), over the page
+// of each: text tabs, the current one underlined, so they never read as the page's own periods
+const TabPages = <M>(h: Html.H<M>, tab: Tab, current: AppRoute['_tag']) =>
+  tab.pages.length > 1 &&
+  Arr.some(tab.pages, (page) => page.route === current) &&
+  h.nav
+    .class('tab-pages')
+    .attr('aria-label', tab.label)
+    .children(Arr.map(tab.pages, (page) => PageLink(h, page, current)))
+
 // A plain form: the server ends the session and redirects (see server/session.ts)
 const LogoutForm = <M>(h: Html.H<M>) =>
   h.form
@@ -55,10 +89,13 @@ const LogoutForm = <M>(h: Html.H<M>) =>
     .children(h.button.attr('type', 'submit').children('Déconnexion'))
 
 const NotFound = <M>(h: Html.H<M>) =>
-  h.main(
-    h.h1('Page introuvable'),
-    h.p(h.a.attr('href', AppRoute.Home.href()).children('Retour aux stats'))
-  )
+  h.main
+    .class('state')
+    .children(
+      h.h1('Page introuvable'),
+      h.p.class('sub').children('Cette adresse ne mène à aucune page de l’app.'),
+      h.a.class('cta').attr('href', AppRoute.Home.href()).children('Retour à l’accueil')
+    )
 
 const AppNoDeps = Html.component({
   name: 'App',
@@ -105,6 +142,8 @@ const AppNoDeps = Html.component({
             Sleep: (route) => SleepPage(h, { key, props: { route } }),
             Races: (route) => RacesPage(h, { key, props: { route } }),
             Race: (route) => RacePage(h, { key, props: { route } }),
+            Projections: () => ProjectionsPage(h, { key }),
+            Analyses: (route) => AnalysesPage(h, { key, props: { route } }),
             Body: (route) => BodyPage(h, { key, props: { route } }),
             Strength: (route) => StrengthPage(h, { key, props: { route } }),
             StrengthSession: (route) => StrengthSessionPage(h, { key, props: { route } }),
@@ -122,40 +161,35 @@ const AppNoDeps = Html.component({
     if (BARE.has(route._tag)) {
       return page
     }
-    const pages = pagesOf(features)
-    const { more, tabs } = tabsOf(pages)
+    const tabs = tabsOf(features)
+    const place = placeOf(route._tag)
+    const tab = Arr.findFirst(tabs, (candidate) => candidate.key === place)
+    const tabLinks = (icon: boolean) =>
+      Arr.map(tabs, (candidate) => TabLink(h, candidate, { place, path: key, icon }))
     return h.div.class('shell').children(
-      h.header
-        .class('top')
+      h.header.class('top').children(
+        h.a.class('brand').attr('href', AppRoute.Home.href()).children('Health'),
+        h.nav(tabLinks(false)),
+        h.button
+          .class('top-settings')
+          .attrs({ type: 'button', popovertarget: 'settings' })
+          .attr('data-status', place === 'settings' ? 'active' : undefined)
+          .children('Réglages')
+      ),
+      // The settings and the way out: a popover (light dismiss, Esc) under the header's end, keyed
+      // by the path, so following one of its links closes it
+      h.nav
+        .key(`settings ${key}`)
+        .attrs({ id: 'settings', popover: 'auto', 'aria-label': 'Réglages' })
+        .class('menu')
         .children(
-          h.a.class('brand').attr('href', AppRoute.Home.href()).children('Health'),
-          h.nav(Arr.map(pages, (page) => PageLink(h, page, key))),
+          Arr.map(SETTINGS, (page) => PageLink(h, page, route._tag)),
           LogoutForm(h)
         ),
+      Option.isSome(tab) && TabPages(h, tab.value, route._tag),
       page,
-      // Phones: the first pages as tabs, the rest in the Plus sheet (a popover: light dismiss,
-      // Esc). The sheet is keyed by the path, so following one of its links closes it.
-      h.nav
-        .class('tabs')
-        .attr('aria-label', 'Navigation')
-        .children(
-          Arr.map(tabs, (page) => PageLink(h, page, key)),
-          h.button
-            .attrs({ type: 'button', popovertarget: 'more' })
-            .attr(
-              'data-status',
-              Arr.some(more, (page) => isActive(page, key)) ? 'active' : undefined
-            )
-            .children('Plus')
-        ),
-      h.nav
-        .key(`more ${key}`)
-        .attrs({ id: 'more', popover: 'auto', 'aria-label': 'Plus de pages' })
-        .class('sheet')
-        .children(
-          Arr.map(more, (page) => PageLink(h, page, key)),
-          LogoutForm(h)
-        )
+      // Phones: the tabs along the bottom edge, each an icon over its label
+      h.nav.class('tabs').attr('aria-label', 'Navigation').children(tabLinks(true))
     )
   },
 })

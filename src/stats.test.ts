@@ -79,6 +79,8 @@ layer(TestLayer, { excludeTestServices: true })('Stats', (test) => {
         nights: 2,
         plan: { kind: 'too-few', missing: ['plateau', 'anchor'] },
       })
+      // The run is today's: no night follows it yet, and the nights before it follow unknown days
+      expect(Arr.map(sleep.insights.load, (bucket) => bucket.nights)).toStrictEqual([0, 0, 0, 0])
       expect(yield* stats.sleepInsights(30)).toMatchObject({ from: addDays(today, -29), nights: 2 })
       // The whole history: from the first night (at least 30)
       expect(yield* stats.sleep('all')).toMatchObject({ span: 'all', days: 30 })

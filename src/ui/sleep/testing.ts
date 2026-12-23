@@ -154,6 +154,7 @@ export const insightsOf = (over: Partial<SleepInsights> = {}): SleepInsights => 
   },
   dinner: { gap: [], nights: [] },
   tags: { nights: [], supplements: null },
+  load: [],
   ...over,
 })
 

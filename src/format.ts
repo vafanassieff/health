@@ -72,7 +72,7 @@ export const numericDay = written({})
 export const localTime = (local: string) => Str.slice(local, 11, 16)
 
 const SPORTS: Record<string, string> = {
-  running: 'Course',
+  running: 'Course à pied',
   trail_running: 'Trail',
   treadmill_running: 'Tapis',
   track_running: 'Piste',
@@ -91,3 +91,15 @@ const SPORTS: Record<string, string> = {
   yoga: 'Yoga',
 }
 export const sport = (key: string) => SPORTS[key] ?? Str.replaceAll(key, '_', ' ')
+
+// Garmin's HRV status in words, agreeing with « statut »; a dash for none or an unknown one
+const HRV_STATUS: Record<string, string> = {
+  BALANCED: 'équilibré',
+  UNBALANCED: 'déséquilibré',
+  LOW: 'bas',
+  POOR: 'faible',
+}
+export const hrvStatus = (code: string | null | undefined): string => {
+  const word = HRV_STATUS[code ?? '']
+  return word === undefined ? '–' : `statut ${word}`
+}

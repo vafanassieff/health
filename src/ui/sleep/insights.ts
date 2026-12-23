@@ -5,8 +5,8 @@ import { INSIGHT_MIN_DAYS, MIN_NIGHTS, TAG_BEFORE_DAYS } from '../../api/periods
 import { clock, fmt, hours, numericDay } from '../../format.ts'
 import type {
   BedtimeBucket,
+  Bucket,
   Dinner,
-  DurationBucket,
   Measured,
   Plan,
   Regularity,
@@ -17,12 +17,14 @@ import type {
 } from '../../sleep-insights.ts'
 import type { SleepView } from '../../stats.ts'
 import { StackedColumns } from '../charts/stacked-columns.ts'
+import { AppRoute } from '../routes.ts'
 
 import { MealCard } from './meal-card.ts'
 
-// What the nights say, the optional part of the sleep page: the window, tonight, the meal card,
-// recovery by bedtime and by duration, regularity, the nights by the gap from dinner to sleep, the
-// tagged nights
+// What the nights say, the sleep part's (see features.ts): on the sleep page, tonight's advice (the
+// window, tonight, the meal card); on /analyses, what it rests on (recovery by bedtime and by
+// duration, regularity, the nights by the day before's training load and by the gap from dinner to
+// sleep) and the tagged nights
 
 // A mean ± its 95 % interval, or a dash under 5 nights
 const MeasuredCell = <M>(h: Html.H<M>, value: Measured) =>
@@ -40,10 +42,12 @@ const MeasuredCell = <M>(h: Html.H<M>, value: Measured) =>
 const BucketTable = <M>(
   h: Html.H<M>,
   options: {
-    readonly rows: ReadonlyArray<BedtimeBucket | DurationBucket>
+    readonly rows: ReadonlyArray<Bucket>
     readonly label: string
     // The row to flag (the plateau), by its label
     readonly mark?: string | undefined
+    // The first column's name
+    readonly head?: string
   }
 ) =>
   h.div
@@ -54,13 +58,13 @@ const BucketTable = <M>(
         .children(
           h.thead(
             h.tr(
-              h.th('Tranche'),
+              h.th(options.head ?? 'Tranche'),
               h.th.class('num').children('Nuits'),
               h.th.class('num').children('Score'),
               h.th.class('num').children('HRV'),
               h.th.class('num').children('FC repos'),
-              h.th.class('num').children('Body battery'),
-              h.th.class('num').children('Readiness')
+              h.th.class('num').children('Body Battery'),
+              h.th.class('num').children('Disponibilité')
             )
           ),
           h.tbody(
@@ -247,7 +251,7 @@ const TaggedNights = <M>(h: Html.H<M>, tags: Tags) => {
       ? h.p
           .class('note muted')
           .children(
-            "Aucune note de compléments ou d'alcool, aucun complément commencé : le journal (log_note) et les compléments (set_supplements) les mettent ici, chacun à côté de la nuit qui le suit."
+            "Aucune note de compléments ou d'alcool, aucun complément commencé. Dis-le à Claude (« deux verres de vin hier soir ») : chaque note vient ici, à côté de la nuit qui la suit."
           )
       : h.div.class('table-wrap').children(
           h.table.attr('aria-label', 'Nuits notées : journal et compléments').children(
@@ -334,7 +338,7 @@ const DinnerGap = <M>(h: Html.H<M>, dinner: Dinner) =>
     ? h.p
         .class('note muted')
         .children(
-          "Aucun dîner noté sur la période : « J'ai dîné » (ou log_meal) les met ici, chacun à côté de la nuit qui le suit."
+          "Aucun dîner noté sur la période : « J'ai dîné » (ou un mot à Claude) les met ici, chacun à côté de la nuit qui le suit."
         )
     : BucketTable(h, {
         rows: dinner.gap,
@@ -362,7 +366,8 @@ const bedtimeSummary = (buckets: ReadonlyArray<BedtimeBucket>) => {
   }`
 }
 
-// The sections, in the page's order; each keyed, as they come and go between the page's own
+// Tonight's advice, the sleep page's: the window, tonight's bedtime and debt, then the meal card;
+// each keyed, as they come and go between the page's own. What they rest on is on /analyses.
 export const Insights = <M>(
   h: Html.H<M>,
   options: {
@@ -374,6 +379,35 @@ export const Insights = <M>(
   }
 ) => {
   const { insights, floored, today, meals } = options
+  return [
+    h.section
+      .key('analysis')
+      .class('card')
+      .children(
+        h.h2('Conseils'),
+        h.p
+          .class('sub')
+          .children(
+            `Sur les ${insights.nights} nuits mesurées depuis le ${numericDay(insights.from)}${floored ? ` (l'analyse lit ${INSIGHT_MIN_DAYS} jours au moins)` : ''} · des associations, pas des causes`
+          ),
+        WindowCard(h, insights.plan),
+        TonightFacts(h, insights.plan),
+        h.p
+          .class('note')
+          .children(
+            h.a.attr('href', AppRoute.Analyses.href()).children('Le détail dans Analyses'),
+            " : le score selon l'heure et la durée, la régularité, la charge de la veille, le dîner, les nuits notées."
+          )
+      ),
+
+    MealCard(h, { props: { plan: insights.plan, today, meals } }),
+  ]
+}
+
+// What the advice rests on, /analyses's: the score by bedtime (a chart and its table) and by
+// duration, regularity, the nights by the day before's training load and by the gap from dinner to
+// sleep; each keyed
+export const Analysis = <M>(h: Html.H<M>, insights: SleepInsights) => {
   const columns = Arr.flatMap(insights.bedtime, (bucket) =>
     bucket.recovery.score.kind === 'measured'
       ? [
@@ -388,22 +422,6 @@ export const Insights = <M>(
   )
   const plateau = insights.plan.kind === 'plan' ? insights.plan.window.plateau.label : undefined
   return [
-    h.section
-      .key('analysis')
-      .class('card')
-      .children(
-        h.h2('Analyse & conseils'),
-        h.p
-          .class('sub')
-          .children(
-            `Sur les ${insights.nights} nuits mesurées depuis le ${numericDay(insights.from)}${floored ? ` (l'analyse lit ${INSIGHT_MIN_DAYS} jours au moins)` : ''} · des associations, pas des causes`
-          ),
-        WindowCard(h, insights.plan),
-        TonightFacts(h, insights.plan)
-      ),
-
-    MealCard(h, { props: { plan: insights.plan, today, meals } }),
-
     h.section
       .key('bedtime')
       .class('card')
@@ -453,6 +471,23 @@ export const Insights = <M>(
       ),
 
     h.section
+      .key('load')
+      .class('card')
+      .children(
+        h.h2('Charge de la veille et nuit'),
+        h.p
+          .class('sub')
+          .children(
+            'La charge d’entraînement du jour, contre la nuit qui suit · associé à, pas causé par'
+          ),
+        BucketTable(h, {
+          rows: insights.load,
+          label: 'Récupération selon la charge d’entraînement de la veille',
+          head: 'Charge de la veille',
+        })
+      ),
+
+    h.section
       .key('dinner')
       .class('card')
       .children(
@@ -464,16 +499,18 @@ export const Insights = <M>(
           ),
         DinnerGap(h, insights.dinner)
       ),
-
-    h.section
-      .key('tagged')
-      .class('card')
-      .children(
-        h.h2('Nuits notées'),
-        h.p
-          .class('sub')
-          .children('Une note du jour J compte pour la nuit qui suit, finie le matin de J+1'),
-        TaggedNights(h, insights.tags)
-      ),
   ]
 }
+
+// The nights the journal and the supplements' first days tag, keyed
+export const TaggedSection = <M>(h: Html.H<M>, tags: Tags) =>
+  h.section
+    .key('tagged')
+    .class('card')
+    .children(
+      h.h2('Nuits notées'),
+      h.p
+        .class('sub')
+        .children('Une note du jour J compte pour la nuit qui suit, finie le matin de J+1'),
+      TaggedNights(h, tags)
+    )

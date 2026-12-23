@@ -10,11 +10,12 @@ import type { Classified } from './nutrition/day-type.ts'
 import type { Supplement } from './nutrition/supplements.ts'
 import type { SleepNight } from './stats.ts'
 
-// The sleep page's analysis and the coach's (sleep_insights), without I/O: recovery by bedtime and
-// by duration, the window they point to, how regular the nights are, the week's debt, tonight's
-// advice (bedtime, dinner, morning light), the nights by the gap from dinner to sleep, and the nights
-// the journal and the supplements' first days tag. Descriptive only: under 5 nights a bucket says
-// nothing, every number carries its n, and a difference is "associé à", never a cause.
+// The sleep analysis of the /sleep and /analyses pages and the coach's (sleep_insights), without
+// I/O: recovery by bedtime and by duration, the window they point to, how regular the nights are,
+// the week's debt, tonight's advice (bedtime, dinner, morning light), the nights by the gap from
+// dinner to sleep and by the day's training load, and the nights the journal and the supplements'
+// first days tag. Descriptive only: under 5 nights a bucket says nothing, every number carries its
+// n, and a difference is "associé à", never a cause.
 
 // A night with its sleep measured; its day is the morning it ends, bed_min and wake_min are on the
 // noon axis (minutes from noon the day before, Paris time: see stats.ts withClock)
@@ -77,7 +78,7 @@ export interface Recovery {
   readonly readiness: Measured
 }
 
-interface Bucket {
+export interface Bucket {
   readonly label: string
   readonly nights: number
   // The nights' median sleep
@@ -285,6 +286,19 @@ export interface Dinner {
   readonly nights: ReadonlyArray<DinnerNight>
 }
 
+// The training load of each day with activities, and the first day with one: the days before it
+// are unknown, not rest days
+export interface DayLoads {
+  readonly first: string | null
+  readonly byDay: ReadonlyMap<string, number>
+}
+
+// From `from` of load the day before the night (inclusive) to `to` (exclusive); null: open
+export interface LoadBucket extends Bucket {
+  readonly from: number | null
+  readonly to: number | null
+}
+
 export interface SleepInsights {
   readonly from: string
   readonly to: string
@@ -295,6 +309,8 @@ export interface SleepInsights {
   readonly regularity: Regularity
   readonly dinner: Dinner
   readonly tags: Tags
+  // The nights by the training load of the day before
+  readonly load: ReadonlyArray<LoadBucket>
 }
 
 // 23:30, 00:30, 01:30 and 02:30 on the noon axis
@@ -303,6 +319,8 @@ const BEDTIME_EDGES = [690, 750, 810, 870]
 const DURATION_EDGES = Arr.map([6, 6.5, 7, 7.5, 8], (h) => h * 3600)
 // From dinner to sleep: 2 h and 3 h
 const DINNER_GAP_EDGES = Arr.map([2, 3], (h) => h * 3600)
+// A day's training load: none, under 100, 100 to 200, 200 and more
+const LOAD_EDGES = [1, 100, 200]
 const EVENINGS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche']
 // Student's t for a two-sided 95 % interval, 1 to 30 degrees of freedom; 1.96 past them
 const T95 = [
@@ -431,6 +449,31 @@ export const durationBuckets = (nights: ReadonlyArray<SleptNight>): Array<Durati
       to_s: to,
     })
   )
+
+// "aucune", "moins de 100", "100 – 200", "200 et plus"
+const loadSpan = (from: number | null, to: number | null) => {
+  if (from === null) {
+    return 'aucune'
+  }
+  if (to === null) {
+    return `${from} et plus`
+  }
+  return from === LOAD_EDGES[0] ? `moins de ${to}` : `${from} – ${to}`
+}
+
+// Nights by the training load of the day before (the night ending on `day` follows `day` − 1); a
+// night after a day before the first activity known is in no bucket, its load unknown
+export const loadBuckets = (
+  nights: ReadonlyArray<SleptNight>,
+  loads: DayLoads
+): Array<LoadBucket> => {
+  const { first } = loads
+  const known = Arr.filter(nights, (night) => first !== null && addDays(night.day, -1) >= first)
+  return Arr.map(
+    bucketsOf(known, LOAD_EDGES, (night) => loads.byDay.get(addDays(night.day, -1)) ?? 0),
+    ({ from, to, nights: part }) => ({ ...bucketOf(loadSpan(from, to), part), from, to })
+  )
+}
 
 // Where more sleep stops helping: the shortest measured duration bucket at or before the best one
 // from which every measured bucket up to the best stays within PLATEAU_POINTS of it, on the
@@ -1006,6 +1049,7 @@ export const insightsOf = ({
   notes,
   started,
   meals,
+  loads,
 }: {
   readonly from: string
   readonly today: string
@@ -1015,6 +1059,7 @@ export const insightsOf = ({
   readonly notes: ReadonlyArray<Note>
   readonly started: ReadonlyArray<Started>
   readonly meals: ReadonlyArray<MealTime>
+  readonly loads: DayLoads
 }): SleepInsights => {
   const bedtime = bedtimeBuckets(span)
   const duration = durationBuckets(span)
@@ -1037,5 +1082,6 @@ export const insightsOf = ({
     regularity: regularityOf(span),
     dinner: { gap: dinnerGapBuckets(span, dinners), nights: dinners },
     tags: tagsOf({ notes, started, from, span, history }),
+    load: loadBuckets(span, loads),
   }
 }

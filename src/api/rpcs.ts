@@ -12,11 +12,12 @@ import type { AreaProgress } from '../races/areas.ts'
 import { SlugSchema } from '../races/slug.ts'
 import { ExerciseId, LOG_SOURCES, SessionLogJson } from '../strength/log.ts'
 
-import { NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
+import { ANALYSIS_PERIODS, NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
 import type {
   AccessView,
   ActivitiesView,
   ActivityView,
+  AnalysesView,
   AreaView,
   BodyHistoryView,
   CaffeineView,
@@ -24,6 +25,7 @@ import type {
   DashboardView,
   LoginAnswer,
   NutritionView,
+  ProjectionsView,
   RacesView,
   RaceView,
   RunsView,
@@ -180,6 +182,17 @@ export class WebRpcs extends RpcGroup.make(
   Rpc.make('BuildArea', {
     payload: { target: AreaTarget },
     success: Json<AreaView>(),
+    error: Refused,
+  }),
+
+  // The /projections page: where the last weeks lead by the next race, and the load where the
+  // planned sessions take it
+  Rpc.make('Projections', { success: Json<ProjectionsView>(), error: Refused }),
+  // The /analyses page: what the nights say against bedtime, duration, the day before's load,
+  // dinner, the notes and the caffeine left at bedtime
+  Rpc.make('Analyses', {
+    payload: { days: Schema.Literals(ANALYSIS_PERIODS) },
+    success: Json<AnalysesView>(),
     error: Refused,
   }),
 

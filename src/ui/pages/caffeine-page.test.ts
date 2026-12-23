@@ -7,6 +7,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { over } from '../../../test/over.ts'
 import { Refused } from '../../api/rpcs.ts'
 import type { CaffeineView } from '../../api/views.ts'
+import type { Feature } from '../../features.ts'
 import { intakeOf, pageOf, trackerOf } from '../caffeine/testing.ts'
 import { apiOf } from '../testing.ts'
 
@@ -17,6 +18,12 @@ import { CaffeinePage } from './caffeine-page.ts'
 const espresso = intakeOf('07:12', 'espresso', 63)
 
 const hostOf = (api: ReturnType<typeof apiOf>) => api.pipe(Layer.provideMerge(TestHost.layer()))
+
+// The parts that are on: the caffeine part's alone, unless a test says otherwise
+const settings =
+  (features: ReadonlyArray<Feature> = ['caffeine']) =>
+  () =>
+    Effect.succeed({ theme: 'classic' as const, features })
 
 // The page over a tracker of the day's intakes
 const cafe = (
@@ -29,6 +36,7 @@ const cafe = (
     tracker,
     layer: hostOf(
       apiOf({
+        Settings: settings(),
         Caffeine: () => Effect.sync(() => pageOf(tracker.today(), over)),
         ...tracker.calls,
         ...calls,
@@ -98,6 +106,23 @@ describe('CaffeinePage', () => {
         .expect(HtmlLocator.role('row', { name: /^HRV/u }))
         .toHaveText(/pas assez de nuits mesurées \(4 et 15 sur 10\)/u)
       yield* play.expect(Locator.text("Rien de noté aujourd'hui.")).toExist()
+    }).pipe(over(layer))
+  })
+
+  test.effect('leaves the nights to /analyses while the sleep part is on', () => {
+    const { layer } = cafe([espresso], {}, { Settings: settings(['caffeine', 'sleep']) })
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(CaffeinePage, {})
+      yield* play.expect(HtmlLocator.role('img', { name: /^Dernière prise/u })).toExist()
+      yield* play
+        .expect(HtmlLocator.role('link', { name: 'Caféine et sommeil' }))
+        .toHaveAttribute('href', '/analyses')
+      yield* play
+        .expect(Locator.text('tes nuits avec et sans caféine', { exact: false }))
+        .toHaveText(
+          'Caféine et sommeil : tes nuits avec et sans caféine au coucher, dans Analyses.'
+        )
+      yield* play.expect(Locator.text('Pas encore assez de nuits', { exact: false })).toBeAbsent()
     }).pipe(over(layer))
   })
 
@@ -180,6 +205,7 @@ describe('CaffeinePage', () => {
       over(
         hostOf(
           apiOf({
+            Settings: settings(),
             Caffeine: () =>
               Effect.fail(new Refused({ status: 500, message: 'The server could not answer.' })),
           })

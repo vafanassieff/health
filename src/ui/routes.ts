@@ -1,7 +1,13 @@
 import { Effect, Schema } from 'effect'
 import { Route } from 'effect/ui'
 
-import { BODY_PERIODS, NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from '../api/periods.ts'
+import {
+  ANALYSIS_PERIODS,
+  BODY_PERIODS,
+  NUTRITION_SPANS,
+  RUNS_SPANS,
+  SLEEP_PERIODS,
+} from '../api/periods.ts'
 import type { Feature } from '../features.ts'
 
 // The app's pages: one route a page, its params and search decoded here. A search value that
@@ -28,6 +34,10 @@ export const AppRoute = Route.union({
     search: { error: Schema.optional(Schema.String), detail: Schema.optional(Schema.String) },
   }),
   Race: Route.make('/races/:slug', { params: { slug: Schema.String } }),
+  Projections: Route.make('/projections'),
+  Analyses: Route.make('/analyses', {
+    search: { days: withDefault(Schema.Literals(ANALYSIS_PERIODS), 90) },
+  }),
   Body: Route.make('/body', { search: { days: withDefault(Schema.Literals(BODY_PERIODS), 30) } }),
   Strength: Route.make('/renfo', {
     search: { variant: withDefault(Schema.Literals(['gym', 'maison']), 'gym') },
@@ -68,6 +78,8 @@ export type AppRoute = typeof AppRoute.Type
 export const FEATURE_OF: Partial<Record<AppRoute['_tag'], Feature>> = {
   Races: 'races',
   Race: 'races',
+  // The nights' analysis, the sleep part's; its café section with the caffeine part too
+  Analyses: 'sleep',
   Body: 'body',
   Strength: 'strength',
   StrengthSession: 'strength',

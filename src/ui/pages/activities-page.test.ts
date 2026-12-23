@@ -102,15 +102,15 @@ describe('ActivitiesPage', () => {
   test.effect('lists every activity by year', () =>
     Effect.gen(function* () {
       const play = yield* pageAt()
-      assert.strictEqual(play.root.head().title, 'Activités')
+      assert.strictEqual(play.root.head().title, 'Séances')
       yield* play.expect(Locator.tag('section')).toHaveCount(2)
       yield* play.expect(rows).toHaveCount(4)
-      yield* play.expect(total).toHaveText('4 activités depuis le dim. 1 juin 2025')
-      yield* play.expect(lineOf('2 activités · 63 km · 3 h')).toHaveAttribute('class', 'sub')
-      yield* play.expect(lineOf('2 activités · 8 km · 1 h')).toHaveAttribute('class', 'sub')
+      yield* play.expect(total).toHaveText('4 séances depuis le dim. 1 juin 2025')
+      yield* play.expect(lineOf('2 séances · 63 km · 3 h')).toHaveAttribute('class', 'sub')
+      yield* play.expect(lineOf('2 séances · 8 km · 1 h')).toHaveAttribute('class', 'sub')
       yield* play
         .expect(HtmlLocator.role('row', { name: /Sortie longue/u }))
-        .toHaveText('sam. 14 mars 08:47Sortie longueCourse21,11:50:005:12 /km148180210')
+        .toHaveText('sam. 14 mars 08:47Sortie longueCourse à pied21,11:50:005:12 /km148180210')
       // No name: the sport's; not on foot: a speed, not a pace
       yield* play
         .expect(HtmlLocator.role('row', { name: /2 janv\./u }))
@@ -118,6 +118,16 @@ describe('ActivitiesPage', () => {
       yield* play
         .expect(HtmlLocator.role('link', { name: 'Sortie longue' }))
         .toHaveAttribute('href', '/activities/31')
+      // A phone's card shows the name, the day and the sport, then km (with its unit), time, pace
+      const long = HtmlLocator.role('row', { name: /Sortie longue/u })
+      yield* play.expect(Locator.inside(long, Locator.className('s-fact'))).toHaveCount(3)
+      yield* play.expect(Locator.inside(long, Locator.attr('data-unit'))).toHaveText('21,1')
+      // No distance: no unit after the dash
+      yield* play
+        .expect(
+          Locator.inside(HtmlLocator.role('row', { name: /1 juin/u }), Locator.attr('data-unit'))
+        )
+        .toBeAbsent()
     }).pipe(over(serverOf(all)))
   )
 
@@ -127,7 +137,7 @@ describe('ActivitiesPage', () => {
       yield* play
         .expect(sportLink('Tout (4)'))
         .toHaveAttributes({ href: '/activities', class: 'on', 'aria-current': 'page' })
-      yield* play.expect(sportLink('Course (2)')).toHaveAttributes({
+      yield* play.expect(sportLink('Course à pied (2)')).toHaveAttributes({
         href: '/activities?sport=running',
         class: false,
         'aria-current': false,
@@ -142,9 +152,9 @@ describe('ActivitiesPage', () => {
     Effect.gen(function* () {
       const play = yield* pageAt('running')
       yield* play.expect(rows).toHaveCount(2)
-      yield* play.expect(total).toHaveText('2 Course depuis le mar. 28 oct. 2025')
+      yield* play.expect(total).toHaveText('2 Course à pied depuis le mar. 28 oct. 2025')
       yield* play
-        .expect(sportLink('Course (2)'))
+        .expect(sportLink('Course à pied (2)'))
         .toHaveAttributes({ class: 'on', 'aria-current': 'page' })
       yield* play
         .expect(sportLink('Tout (4)'))
@@ -155,17 +165,17 @@ describe('ActivitiesPage', () => {
       yield* play
         .expect(sportLink('Vélo (1)'))
         .toHaveAttributes({ class: 'on', 'aria-current': 'page' })
-      yield* play.expect(sportLink('Course (2)')).toHaveAttribute('aria-current', false)
+      yield* play.expect(sportLink('Course à pied (2)')).toHaveAttribute('aria-current', false)
     }).pipe(over(serverOf(all)))
   )
 
   test.effect('points to the Garmin connection when there is no activity', () =>
     Effect.gen(function* () {
       const play = yield* pageAt()
-      yield* play.expect(total).toHaveText('0 activités')
+      yield* play.expect(total).toHaveText('0 séances')
       yield* play
         .expect(Locator.className('note'))
-        .toHaveText('Aucune activité en base : connecte Garmin sur la page Connexion Garmin.')
+        .toHaveText('Aucune séance pour l’instant : connecte Garmin sur la page Connexion Garmin.')
       yield* play
         .expect(HtmlLocator.role('link', { name: 'Connexion Garmin' }))
         .toHaveAttribute('href', '/garmin')
@@ -186,7 +196,7 @@ describe('ActivitiesPage', () => {
   test.effect('says when the activities do not load', () =>
     Effect.gen(function* () {
       const play = yield* pageAt()
-      yield* play.expect(HtmlLocator.role('alert')).toHaveText('Les activités ne se chargent pas.')
+      yield* play.expect(HtmlLocator.role('alert')).toHaveText('Les séances ne se chargent pas.')
     }).pipe(
       over(
         apiOf({

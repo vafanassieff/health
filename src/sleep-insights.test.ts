@@ -13,6 +13,7 @@ import {
   eveningOf,
   firstDayRead,
   insightsOf,
+  loadBuckets,
   mealAdviceOf,
   measure,
   plateauOf,
@@ -39,6 +40,7 @@ import type {
 // A Tuesday: the night ending this morning is Monday's
 const TODAY = '2026-11-24'
 const REST: Classified = { type: 'rest', from: 'nothing', reason: 'rien de prévu ni de fait' }
+const NO_LOADS = { first: null, byDay: new Map<string, number>() }
 
 // 07:00 on the noon axis, 23:00, 7 h
 const SEVEN = 1140
@@ -214,6 +216,42 @@ describe('the buckets', () => {
       nights: 4,
       recovery: { score: { kind: 'few', n: 4 } },
     })
+  })
+})
+
+describe('loadBuckets', () => {
+  // Monday's night ends this Tuesday morning: Monday's load counts for it
+  const MONDAY = addDays(TODAY, -1)
+  const LABELS = ['aucune', 'moins de 100', '100 – 200', '200 et plus']
+
+  test.for([
+    { load: undefined, label: 'aucune' },
+    { load: 0.5, label: 'aucune' },
+    { load: 1, label: 'moins de 100' },
+    { load: 99, label: 'moins de 100' },
+    { load: 100, label: '100 – 200' },
+    { load: 200, label: '200 et plus' },
+  ])('puts a night after a day of load $load in $label', ({ load, label }) => {
+    const byDay = new Map(load === undefined ? [] : [[MONDAY, load]])
+    const buckets = loadBuckets([night()], { first: '2026-09-01', byDay })
+    expect(Arr.map(buckets, (bucket) => bucket.label)).toStrictEqual(LABELS)
+    expect(
+      pipe(
+        Arr.findFirst(buckets, (bucket) => bucket.nights === 1),
+        Option.map((bucket) => bucket.label),
+        Option.getOrUndefined
+      )
+    ).toBe(label)
+  })
+
+  test('reads the day before the night, and nothing before the first activity known', () => {
+    const byDay = new Map([[MONDAY, 150]])
+    const counted = (first: string | null) =>
+      Arr.map(loadBuckets([night()], { first, byDay }), (bucket) => bucket.nights)
+    expect(counted('2026-09-01')).toStrictEqual([0, 0, 1, 0])
+    expect(counted(MONDAY)).toStrictEqual([0, 0, 1, 0])
+    expect(counted(TODAY)).toStrictEqual([0, 0, 0, 0])
+    expect(counted(null)).toStrictEqual([0, 0, 0, 0])
   })
 })
 
@@ -968,6 +1006,7 @@ describe('insightsOf', () => {
       notes: [],
       started: [],
       meals: [],
+      loads: NO_LOADS,
     })
     expect(insights).toMatchObject({ from: addDays(TODAY, -69), to: TODAY, nights: 70 })
     expect(insights.plan).toMatchObject({
@@ -989,6 +1028,8 @@ describe('insightsOf', () => {
     // No meal logged: three empty buckets
     expect(insights.dinner.nights).toStrictEqual([])
     expect(Arr.map(insights.dinner.gap, (bucket) => bucket.nights)).toStrictEqual([0, 0, 0])
+    // No activity known: no night after a known day, four empty buckets
+    expect(Arr.map(insights.load, (bucket) => bucket.nights)).toStrictEqual([0, 0, 0, 0])
   })
 
   test('says what is missing for the window', () => {
@@ -1001,6 +1042,7 @@ describe('insightsOf', () => {
       notes: [],
       started: [],
       meals: [],
+      loads: NO_LOADS,
     })
     expect(insights.plan).toStrictEqual({
       kind: 'too-few',

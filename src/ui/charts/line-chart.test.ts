@@ -8,7 +8,14 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { over } from '../../../test/over.ts'
 
-import { bandAreas, LineChart, LineChartEvents, linePath, pointAt } from './line-chart.ts'
+import {
+  bandAreas,
+  LineChart,
+  LineChartEvents,
+  linePath,
+  pointAt,
+  projectionPath,
+} from './line-chart.ts'
 import { FollowPointer, WatchWidth } from './shared.ts'
 
 const days = [
@@ -45,6 +52,32 @@ describe('linePath', () => {
     Effect.sync(() => {
       assert.strictEqual(linePath([1, 2, null, 4], x, y), 'M0.0,99.0 L10.0,98.0 M30.0,96.0 ')
       assert.strictEqual(linePath([null, null], x, y), '')
+    })
+  )
+})
+
+describe('projectionPath', () => {
+  test.effect('dashes the projected points on from the measure before them', () =>
+    Effect.sync(() => {
+      assert.strictEqual(
+        projectionPath(
+          [
+            { value: 1 },
+            { value: 2 },
+            { value: 3, projected: true },
+            { value: 4, projected: true },
+          ],
+          x,
+          y
+        ),
+        'M10.0,98.0 L20.0,97.0 L30.0,96.0 '
+      )
+      // Without a measure before, it starts on its own; nothing projected, nothing drawn
+      assert.strictEqual(
+        projectionPath([{ value: null }, { value: 5, projected: true }], x, y),
+        'M10.0,95.0 '
+      )
+      assert.strictEqual(projectionPath([{ value: 1 }, { value: 2 }], x, y), '')
     })
   )
 })
@@ -140,6 +173,40 @@ describe('LineChart', () => {
         .expect(tooltip)
         .toHaveText('lundi70,2Moyenne sur 7 jours70,6Pesée69–71Couloir du plan')
       yield* play.expect(readout).toHaveText('lundi : 70,2, Pesée 70,6, Couloir du plan 69–71')
+    }).pipe(over(TestHost.layer()))
+  )
+
+  test.effect('dashes and names the projection, after the last measure', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(LineChart, {
+        ...props,
+        points: [
+          { key: 'a', label: 'semaine 1', value: 70 },
+          { key: 'b', label: 'semaine 2', value: 69.5, lo: 69.5, hi: 69.5 },
+          { key: 'c', label: 'le 12 avr.', value: 69, lo: 68.5, hi: 69.4, projected: true },
+        ],
+        format: { kind: 'number', digits: 1, unit: 'kg' },
+        title: 'Poids',
+        projectionLabel: 'Projection',
+        bandLabel: 'Fourchette',
+      })
+      yield* play.expect(Locator.className('legend')).toHaveText('PoidsProjectionFourchette')
+      // The measures' line, then the projection's from the last measure, dashed
+      yield* play.expect(line).toHaveCount(2)
+      yield* play
+        .expect(Locator.attr('stroke-dasharray', '5 5'))
+        .toHaveAttribute('d', /^M141\.0,\S+ L276\.0,\S+ $/u)
+      // The last measure's dot, not the projection's
+      yield* play.expect(Locator.tag('circle')).toHaveAttribute('cx', '141')
+      yield* play
+        .expect(Locator.tag('tbody'))
+        .toHaveText(/le 12 avr\. · Projection69 kg68,5 kg–69,4 kg$/u)
+      yield* play.focus(chart('Poids'))
+      yield* play.press('End')
+      yield* play.expect(tooltip).toHaveText('le 12 avr.69 kgProjection68,5 kg–69,4 kgFourchette')
+      yield* play
+        .expect(readout)
+        .toHaveText('le 12 avr. : 69 kg (Projection), Fourchette 68,5 kg–69,4 kg')
     }).pipe(over(TestHost.layer()))
   )
 

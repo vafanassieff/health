@@ -83,6 +83,9 @@ export const Handlers = WebRpcs.toLayer({
   Area: ({ target }) => refusing(Views.area(target)),
   BuildArea: ({ target }) => refusing(Views.buildArea(target)),
 
+  Projections: () => refusing(Views.projections),
+  Analyses: ({ days }) => refusing(Views.analyses(days)),
+
   Caffeine: () => refusing(Views.caffeine),
   LogCaffeine: (input) => refusing(Caffeine.use((caffeine) => caffeine.log(input))),
   DeleteCaffeine: ({ time }) => refusing(Caffeine.use((caffeine) => caffeine.remove(time))),

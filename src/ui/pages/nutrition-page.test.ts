@@ -245,7 +245,7 @@ describe('NutritionPage', () => {
       const supplements = section('Compléments')
       yield* play
         .expect(Locator.inside(supplements, Locator.className('note')))
-        .toHaveText('Aucun complément enregistré : le coach les ajoute avec set_supplements.')
+        .toHaveText('Aucun complément enregistré : demande à Claude d’en ajouter un.')
       yield* play.expect(Locator.inside(supplements, Locator.tag('table'))).toBeAbsent()
     })
   )

@@ -16,7 +16,7 @@ import {
 
 // One measure over evenly spaced points: a 2px line broken where a point has none (or dots, for
 // separate events), its last value marked, a crosshair snapping to the nearest point; behind it, a
-// band and the readings it smooths, when given.
+// band and the readings it smooths, when given; after it, dashed, the points projected.
 //
 // Props:
 //   points        the points, left to right (see LinePoint)
@@ -28,6 +28,7 @@ import {
 //   height?       in pixels, 110 when left out
 //   bandLabel?    the band's name (legend, tooltip, table); without it the band is not named
 //   readingLabel? the readings' name (legend, tooltip, table)
+//   projectionLabel? the projected points' name (legend, tooltip, table)
 //   hover?        the hovered point's index, or null, when the parent holds it (two charts sharing
 //                 their crosshair); left out, the chart holds its own
 // Events:
@@ -54,6 +55,8 @@ export const LinePoint = Schema.Struct({
   hi: Schema.optional(Schema.NullOr(Schema.Finite)),
   // A reading the line smooths (a weigh-in under its 7-day mean), a hollow dot
   reading: Schema.optional(Schema.NullOr(Schema.Finite)),
+  // Where a trend leads rather than a measure: dashed, on from the measure before
+  projected: Schema.optional(Schema.Boolean),
 })
 export type LinePoint = typeof LinePoint.Type
 
@@ -67,6 +70,7 @@ const LineChartProps = Schema.Struct({
   height: Schema.optional(Schema.Finite),
   bandLabel: Schema.optional(Schema.String),
   readingLabel: Schema.optional(Schema.String),
+  projectionLabel: Schema.optional(Schema.String),
   hover: Schema.optional(Schema.NullOr(Schema.Finite)),
 })
 
@@ -96,6 +100,30 @@ export const linePath = (values: ReadonlyArray<number | null>, x: Scale, y: Scal
     } else {
       d += `${open ? 'L' : 'M'}${x(index).toFixed(1)},${y(value).toFixed(1)} `
       open = true
+    }
+  }
+  return d
+}
+
+// The projection, dashed: from the measure just before its first point, then point to point
+export const projectionPath = (
+  points: ReadonlyArray<Pick<LinePoint, 'value' | 'projected'>>,
+  x: Scale,
+  y: Scale
+) => {
+  let d = ''
+  for (const [index, { value, projected }] of points.entries()) {
+    if (projected === true && value !== null) {
+      const at = `${x(index).toFixed(1)},${y(value).toFixed(1)}`
+      const before = points[index - 1]
+      const from = before?.value ?? null
+      if (from === null) {
+        d += `M${at} `
+      } else if (before?.projected === true) {
+        d += `L${at} `
+      } else {
+        d += `M${x(index - 1).toFixed(1)},${y(from).toFixed(1)} L${at} `
+      }
     }
   }
   return d
@@ -159,18 +187,21 @@ const anchorOf = (index: number, count: number) => {
 
 type Props = typeof LineChartProps.Type
 
-// What the marks are, when the line is not alone: the band and the readings that are drawn
+// What the marks are, when the line is not alone: the projection, the band and the readings that
+// are drawn
 const Legend = <Message>(
   h: Html.H<Message>,
   props: Props,
-  shown: { readonly band: boolean; readonly readings: boolean }
+  shown: { readonly band: boolean; readonly readings: boolean; readonly projection: boolean }
 ) =>
-  (shown.band || shown.readings) &&
+  (shown.band || shown.readings || shown.projection) &&
   h.div
     .class('legend')
     .attr('aria-hidden', 'true')
     .children(
       h.span(h.i.class('line').style({ background: props.color }), props.title),
+      shown.projection &&
+        h.span(h.i.class('line dashed').style({ color: props.color }), props.projectionLabel),
       shown.band && h.span(h.i.class('band').style({ background: props.color }), props.bandLabel),
       shown.readings &&
         h.span(
@@ -179,9 +210,13 @@ const Legend = <Message>(
         )
     )
 
+// A point's name: the projection's for a projected point, when it is named
+const nameOf = (props: Props, p: LinePoint) =>
+  p.projected === true && props.projectionLabel !== undefined ? props.projectionLabel : props.title
+
 // The hovered point in its tooltip: when, its value, then its reading and its band when named
 const tooltipRows = <Message>(h: Html.H<Message>, props: Props, hovered: LinePoint) => {
-  const { color, format, title, readingLabel, bandLabel } = props
+  const { color, format, readingLabel, bandLabel } = props
   return [
     h.div.class('when').children(hovered.label),
     h.div
@@ -189,7 +224,7 @@ const tooltipRows = <Message>(h: Html.H<Message>, props: Props, hovered: LinePoi
       .children(
         h.i.class('key').style({ background: color }),
         h.b(hovered.value === null ? '–' : formatValue(format, hovered.value)),
-        h.span(title)
+        h.span(nameOf(props, hovered))
       ),
     readingLabel !== undefined &&
       known(hovered.reading) &&
@@ -215,9 +250,10 @@ const tooltipRows = <Message>(h: Html.H<Message>, props: Props, hovered: LinePoi
 // The same in one sentence, for the readout
 const readoutOf = (props: Props, hovered: LinePoint) => {
   const { format, readingLabel, bandLabel } = props
+  const named = hovered.projected === true && props.projectionLabel !== undefined
   return pipe(
     [
-      `${hovered.label} : ${hovered.value === null ? 'pas de donnée' : formatValue(format, hovered.value)}`,
+      `${hovered.label} : ${hovered.value === null ? 'pas de donnée' : `${formatValue(format, hovered.value)}${named ? ` (${nameOf(props, hovered)})` : ''}`}`,
       readingLabel !== undefined && known(hovered.reading)
         ? `${readingLabel} ${formatValue(format, hovered.reading)}`
         : null,
@@ -237,7 +273,8 @@ const Table = <Message>(
   format: ValueFormat,
   title: string,
   readingLabel: string | undefined,
-  bandLabel: string | undefined
+  bandLabel: string | undefined,
+  projectionLabel: string | undefined
 ) =>
   h.details
     .class('table-view')
@@ -258,7 +295,12 @@ const Table = <Message>(
             h.tr
               .key(p.key)
               .children(
-                h.td(p.label),
+                h.td(
+                  p.label,
+                  p.projected === true &&
+                    projectionLabel !== undefined &&
+                    h.small.class('muted').children(` · ${projectionLabel}`)
+                ),
                 h.td.class('num').children(p.value === null ? '–' : formatValue(format, p.value)),
                 readingLabel !== undefined &&
                   h.td
@@ -297,7 +339,7 @@ export const LineChart = Html.component({
     })
   },
   view: (h, model) => {
-    const { points, color, format, title, bandLabel, readingLabel } = h.props
+    const { points, color, format, title, bandLabel, readingLabel, projectionLabel } = h.props
     const invert = h.props.invert ?? false
     const dots = h.props.dots ?? false
     const hover = h.props.hover === undefined ? model.hover : h.props.hover
@@ -335,14 +377,17 @@ export const LineChart = Html.component({
       return pad.top + (invert ? ratio : 1 - ratio) * plotH
     }
     const areas = bandAreas(points, x, y)
+    const dashed = projectionPath(points, x, y)
+    // The last measure: a projection after it is not one
     const lastIndex = Option.getOrElse(
-      Arr.findLastIndex(points, (p) => p.value !== null),
+      Arr.findLastIndex(points, (p) => p.value !== null && p.projected !== true),
       () => -1
     )
     const last = points[lastIndex]
     const hovered = hover === null ? undefined : points[hover]
     const showBand = bandLabel !== undefined && areas.length > 0
     const showReadings = readingLabel !== undefined && Arr.some(points, (p) => known(p.reading))
+    const showProjection = projectionLabel !== undefined && dashed !== ''
     const every = labelEvery(points.length, Math.max(2, Math.floor(plotW / 90)))
     const gridline = (value: number) =>
       h.line.class('gridline').attrs({
@@ -365,7 +410,7 @@ export const LineChart = Html.component({
       .class('chart')
       .onMount(measure)
       .children(
-        Legend(h, h.props, { band: showBand, readings: showReadings }),
+        Legend(h, h.props, { band: showBand, readings: showReadings, projection: showProjection }),
         h.svg
           .attrs({
             viewBox: `0 0 ${W} ${H}`,
@@ -417,12 +462,15 @@ export const LineChart = Html.component({
                 )
               : h.path.class('line').attrs({
                   d: linePath(
-                    Arr.map(points, (p) => p.value),
+                    Arr.map(points, (p) => (p.projected === true ? null : p.value)),
                     x,
                     y
                   ),
                   stroke: color,
                 }),
+            !dots &&
+              dashed !== '' &&
+              h.path.class('line').attrs({ d: dashed, stroke: color, 'stroke-dasharray': '5 5' }),
             !dots && last !== undefined && last.value !== null && dot(lastIndex, last.value, 4),
             Arr.map(
               points,
@@ -472,7 +520,7 @@ export const LineChart = Html.component({
             children: tooltipRows(h, h.props, hovered),
           }),
         Readout(h, hovered === undefined ? '' : readoutOf(h.props, hovered)),
-        h.lazy(Table, points, format, title, readingLabel, bandLabel)
+        h.lazy(Table, points, format, title, readingLabel, bandLabel, projectionLabel)
       )
   },
 })

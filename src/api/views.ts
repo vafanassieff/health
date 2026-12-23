@@ -15,13 +15,15 @@ import { Races } from '../races/races.ts'
 import type { Slug } from '../races/slug.ts'
 import { Terrain } from '../races/terrain.ts'
 import { boundsOf, demFor, orthoFor } from '../races/terrarium.ts'
+import { Settings } from '../settings.ts'
 import { Stats } from '../stats.ts'
 import type { LogSource } from '../strength/log.ts'
 import { Strength } from '../strength/strength.ts'
 import { Tools } from '../tools.ts'
+import { projections as projectionsTo } from '../vision/projections.ts'
 import { withingsStatus } from '../withings/sync.ts'
 
-import type { NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
+import type { ANALYSIS_PERIODS, NUTRITION_SPANS, RUNS_SPANS, SLEEP_PERIODS } from './periods.ts'
 
 // What the web pages read, built over the app's services: each view is one call of the pages'
 // RPC group (rpcs.ts names them and types their answers from here, rpc.ts answers them). Plain
@@ -207,6 +209,26 @@ export type RaceView = Effect.Success<ReturnType<typeof race>>
 // The /cafe page: 30 days of caffeine, today's curve, the nights compared
 export const caffeine = Caffeine.use((service) => service.page)
 export type CaffeineView = Effect.Success<typeof caffeine>
+
+// The /projections page: the next race's time and the weight if the last weeks go on, the load
+// where the planned sessions take it. The races are read while their part is on only: off, the
+// time is the marathon's, carried nowhere.
+export const projections = Effect.gen(function* () {
+  const races = (yield* Settings.use((settings) => settings.enabled('races')))
+    ? yield* Races.use((service) => service.list)
+    : []
+  return yield* projectionsTo(races)
+})
+export type ProjectionsView = Effect.Success<typeof projections>
+
+// The /analyses page: the nights against bedtime, duration, regularity, the training load of the
+// day before, dinner and the notes, and against the caffeine left at bedtime
+export const analyses = (days: (typeof ANALYSIS_PERIODS)[number]) =>
+  Effect.all({
+    sleep: Stats.use((stats) => stats.sleepInsights(days)),
+    caffeine: Caffeine.use((service) => Effect.map(service.sleep, (sleep) => sleep.comparison)),
+  })
+export type AnalysesView = Effect.Success<ReturnType<typeof analyses>>
 
 // A map area of IGN relief and photos (races/areas.ts): a race's course or a past run's track,
 // named by the server and boxed from its own course or track, never from anything the page sends

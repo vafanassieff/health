@@ -262,6 +262,7 @@ describe('HomePage', () => {
 
       // The day's
       const day = yield* emptyWith(['today'])
+      assert.strictEqual(day.root.head().title, 'Aujourd’hui')
       yield* day.expect(HtmlLocator.role('heading', { level: 1 })).toHaveText('mardi 10 mars')
       yield* day.expect(text('Ta journée, ta forme')).toExist()
       yield* day
@@ -303,7 +304,10 @@ describe('HomePage', () => {
       yield* play
         .expect(Locator.inside(Locator.className('home-morning'), Locator.className('tile')))
         .toHaveCount(4)
-      yield* play.expect(text('body battery 88')).toExist()
+      yield* play.expect(text('Body Battery 88')).toExist()
+      // Garmin's codes in words
+      yield* play.expect(text('statut équilibré')).toExist()
+      yield* play.expect(text('Disponibilité')).toExist()
 
       // Today: the plan with the strength session's player, the energy, the caffeine
       yield* play.expect(heading("Aujourd'hui")).toExist()
@@ -344,7 +348,7 @@ describe('HomePage', () => {
 
       // The races to come, the nearest first; the past and the broken ones left out
       yield* play.expect(heading('Objectifs')).toExist()
-      yield* play.expect(link('toutes les courses →')).toHaveAttribute('href', '/races')
+      yield* play.expect(link('tous les objectifs →')).toHaveAttribute('href', '/races')
       yield* play.expect(Locator.className('race-ahead')).toHaveCount(2)
       yield* play
         .expect(link(/Trail des Crêtes/u))
@@ -379,7 +383,7 @@ describe('HomePage', () => {
       yield* play.expect(HtmlLocator.role('img', { name: /^HRV/u })).toExist()
       yield* play.expect(HtmlLocator.role('img', { name: /^FC au repos/u })).toExist()
       yield* play.expect(HtmlLocator.role('img', { name: /^Sommeil/u })).toExist()
-      yield* play.expect(link('toutes les activités →')).toHaveAttribute('href', '/activities')
+      yield* play.expect(link('toutes les séances →')).toHaveAttribute('href', '/activities')
       yield* play.expect(link(/Sortie des crêtes/u)).toHaveAttribute('href', '/activities/77')
       yield* play
         .expect(link(/Sortie des crêtes/u))
@@ -434,11 +438,11 @@ describe('HomePage', () => {
 
       yield* play.expect(text('mardi 10 mars ·')).toHaveText('mardi 10 mars · tout le sommeil →')
       yield* play.expect(text('HRV de la nuit')).toExist()
-      yield* play.expect(text('body battery au réveil 88')).toExist()
-      yield* play.expect(text('Training readiness')).toExist()
+      yield* play.expect(text('Body Battery au réveil 88')).toExist()
+      yield* play.expect(text('Disponibilité')).toExist()
 
       // The latest activities in a table, a row an activity
-      yield* play.expect(link('toutes les courses →')).toHaveAttribute('href', '/runs')
+      yield* play.expect(link('toutes les séances →')).toHaveAttribute('href', '/activities')
       const recent = Locator.className('table-wrap')
       yield* play.expect(Locator.inside(recent, Locator.tag('th'))).toHaveCount(8)
       yield* play
@@ -459,7 +463,7 @@ describe('HomePage', () => {
       yield* play.expect(heading('Ce matin')).toExist()
       yield* play.expect(heading('Dernière nuit')).toBeAbsent()
       yield* play.expect(Locator.className('table-wrap')).toBeAbsent()
-      yield* play.expect(link('toutes les activités →')).toHaveAttribute('href', '/activities')
+      yield* play.expect(link('toutes les séances →')).toHaveAttribute('href', '/activities')
       // The calendar's strength workout is a workout like any other
       yield* play.expect(text('Renfo bas du corps')).toHaveText('Renfo bas du corps · 30 min')
       yield* play.expect(text('Squat bulgare')).toBeAbsent()
